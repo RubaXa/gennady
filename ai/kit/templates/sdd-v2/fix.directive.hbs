@@ -8,7 +8,7 @@
     audit finding. Several findings are taken one by one through the same steps; findings sharing
     one cause share one red test and one fix.
 
-    The request to fix is the approval. The flow has no ticket, no plan table, no reviewer subagent;
+    The request to fix is the approval. The flow has no ticket, no plan table, and a reviewer subagent only when the flow edited a spec;
     the regression test is the evidence. The root session does the work itself. Restoring a
     desynced spec ⟷ ticket ⟷ code triangle, or continuing an open ticket, is the reconcile flow.
 
@@ -86,9 +86,9 @@
     |---|---|
     | `H_NO_BUG` | The context names nothing to fix — ask what is wrong |
     | `H_CANNOT_REPRODUCE` | The reported behaviour cannot be reproduced from the code or a run — ask for the missing step or data |
-    | `H_BEHAVIOR_CHANGE` | Spec verdict C: the code does what the spec says — offer the feature flow |
+    | `H_BEHAVIOR_CHANGE` | Spec verdict C: the code does what the spec says — offer the feature flow; on «да» return to router `STEP_2_ROUTE` with intent `feature` and this request as payload, keeping what was already read |
     | `H_RED_NOT_RED` | The regression test passes before the fix, or fails for a reason other than the bug |
-    | `H_NOT_A_SMALL_FIX` | The fix needs a design decision, a new entity, a contract change, or spreads past the cause (roughly more than five production files) — offer the feature flow or the full flow |
+    | `H_NOT_A_SMALL_FIX` | The fix needs a design decision, a new entity, a contract change, or spreads past the cause (roughly more than five production files) — offer the feature flow (return to router `STEP_2_ROUTE` with intent `feature`) or the full flow (return to router `STEP_1_CLASSIFY` with the forced intent released); either way this request is the payload |
     | `H_SPEC_CONFLICT` | `AX_CHECK_AGAINST_SPEC_AFTER` found a contradiction — the operator decides |
   </HaltConditions>
 
@@ -129,6 +129,12 @@
           line in «На потом».
         - C → `H_BEHAVIOR_CHANGE`. When the operator answers that the spec itself is wrong, treat
           it as verdict B plus an edit of the stale statement.
+        A spec edit in this step — the added scenario, the corrected stale statement — needs the
+        operator's own word: when the expected behaviour came from anyone else (a bot, a review
+        finding, a failing scenario), ask the one-line confirmation even if the report is
+        unambiguous. That word is the operator decision of approval #1 for the edited spec: set its
+        marker per `ARTIFACT_APPROVAL_MARKER` to `Operator decision: approved`,
+        `Independent review: pending`, `Status: pending`, with `Reviewed set` naming that spec.
       </Action>
     </Step>
 
@@ -158,8 +164,17 @@
         Per `AX_CHECK_AGAINST_SPEC_AFTER`, answer the three questions against the owning specs. Any
         «yes» → `H_SPEC_CONFLICT`: one `AskUserQuestion` with both quotes and the options «Править
         спеку под новое поведение» · «Править код под спеку» · «Оставить, записать как известное
-        расхождение». Apply the answer. A spec edited by this flow has its approval marker updated
-        by that same operator answer; other specs keep their markers.
+        расхождение». Apply the answer. A spec edited on that answer gets the same marker state as
+        an edit in `STEP_2_SPEC_VERDICT`.
+
+        When this flow edited any spec, dispatch ONE fresh read-only reviewer with the `git diff`
+        (spec edit, test, fix) and the path of that spec, and these questions: is the new or changed
+        statement testable and free of contradiction with the rest of the spec; does the test
+        assert it; does the fix implement it. It returns `CLEAN` or at most five findings with
+        `file:line` evidence and never edits. Fix real findings in one pass; a behaviour choice goes
+        to the operator. Then set the marker's review field to `clean` or `findings resolved` and,
+        with it, `Status: approved`. A flow that edited no spec dispatches no reviewer; other specs
+        keep their markers.
       </Action>
     </Step>
 
@@ -174,6 +189,7 @@
   </ExecutionPlan>
 
   <Contracts>
+    {{> "contract/process/artifact-approval-marker"}}
     {{> "contract/process/halt-format"}}
 
     <Contract id="FIX_REPORT_FORMAT">

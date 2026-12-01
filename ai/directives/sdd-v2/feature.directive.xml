@@ -22,14 +22,15 @@
   </Mission>
 
   <BeliefState deps="AX_READER_WITHOUT_SESSION_CONTEXT">
-    Inherited from the loading directive (already in context): AX_NO_PROCESS_NARRATION, AX_OPERATOR_DIALOGUE_STYLE, AX_OPERATOR_LANGUAGE, AX_OPERATOR_OUTPUT_LIVE_TEXT, AX_TOOL_INVOCATION, HALT_FORMAT
+    Inherited from the loading directive (already in context): ARTIFACT_APPROVAL_MARKER, AX_NO_PROCESS_NARRATION, AX_OPERATOR_DIALOGUE_STYLE, AX_OPERATOR_LANGUAGE, AX_OPERATOR_OUTPUT_LIVE_TEXT, AX_TOOL_INVOCATION, HALT_FORMAT
 
     <Axiom id="AX_REUSE_FIRST">Orchestrator holds full project context — the ONLY actor able to detect duplication against existing code/specs (the isolated critic cannot). For every entity/type/method/contract the artifact introduces, reconcile before accepting it: REUSE existing (adapt artifact to it) > EXTEND existing > JUSTIFY new (record one-line rationale in artifact: why existing surface is insufficient) > ESCALATE to operator. Unjustified new surface is a finding to resolve, not to wave through. Bias toward consolidation — do not let the system grow a duplicate entity each round.</Axiom>
 
     <Axiom id="AX_SIZE_CONFIRMED">
       The operator confirms the size before any design question. A size trigger is any of: a new
       scope or module; a new public entity in a spec inventory; an architecture alternative that
-      must be chosen; a change to a contract another scope consumes; a new external dependency; a
+      must be chosen; a change to a contract another scope consumes; a new external dependency; an
+      owning scope whose task index holds tickets not yet DONE; a
       spec delta beyond about 60 lines or three spec files; an expected diff beyond about 15 code
       files. A trigger found at any step is reported as it is, with its evidence; the operator may
       still answer «делаем здесь», and that answer is recorded in the report.
@@ -103,8 +104,8 @@
   <HaltConditions>
     | ID | Trigger |
     |---|---|
-    | `H_TOO_BIG` | A size trigger of `AX_SIZE_CONFIRMED` fired — name it, offer the full flow; continue here only on the operator's explicit «делаем здесь» |
-    | `H_NOT_A_FEATURE` | The request is a defect: observed behaviour differs from intended and nothing new is designed — hand to the fix flow |
+    | `H_TOO_BIG` | A size trigger of `AX_SIZE_CONFIRMED` fired — name it, offer the full flow; when the operator picks it, return to router `STEP_1_CLASSIFY` with the forced intent released and this request as payload; continue here only on the operator's explicit «делаем здесь» |
+    | `H_NOT_A_FEATURE` | The request is a defect: observed behaviour differs from intended and nothing new is designed — say so in one line and return to router `STEP_2_ROUTE` with intent `fix` and this request as payload, keeping what was already read |
     | `H_NO_OWNING_SPEC` | No spec owns the touched behaviour and the operator declined a thin spec for it |
     | `H_DELTA_REJECTED` | The operator rejected the delta twice — ask what the target behaviour is |
     | `H_RED_NOT_RED` | A new test passes before any code change, or fails for a reason other than the missing behaviour |
@@ -141,9 +142,18 @@
         `H_TOO_BIG`.
 
         When no spec owns the touched code — the normal state of legacy code — the delta goes into a
-        thin spec that covers this behaviour only: propose its path in the `STEP_3_SPEC_DELTA` card.
-        Recovering the whole module's spec from code is separate work and goes to «На потом». The
-        operator declining a thin spec → `H_NO_OWNING_SPEC`.
+        thin spec that covers this behaviour only. Where it lives depends on the repository:
+        - a specs portal exists and one of its scopes covers this area → that scope's spec is the
+          owning spec, and the delta is an ordinary `Edit` of it;
+        - a specs portal exists and no scope covers this area → a new spec directory needs a portal
+          row, which is a new scope: `H_TOO_BIG`, with recovery of the spec from code as the route
+          to offer;
+        - no specs portal → a new file `specs/<area>/<area>.spec.md`, created with one `Write` that
+          holds a one-paragraph purpose, the requirement lines, the scenarios, and a Decision Log
+          with the approval marker. `sdd-check` does not apply to this file; say so in the card.
+        Propose the path in the `STEP_3_SPEC_DELTA` card. Recovering the whole module's spec from
+        code is separate work and goes to «На потом». The operator declining a thin spec →
+        `H_NO_OWNING_SPEC`.
       </Action>
     </Step>
 
@@ -165,7 +175,8 @@
     <Step id="STEP_3_SPEC_DELTA">
       <Goal>The agreed behaviour is written down and approved once.</Goal>
       <Action>
-        Write the delta into the owning spec per `AX_DELTA_BEFORE_CODE`, as a surgical `Edit`. Keep
+        Write the delta into the owning spec per `AX_DELTA_BEFORE_CODE`, as a surgical `Edit`
+        (a new thin spec is the one `Write` defined in `STEP_1_NARROW_RECON`). Keep
         it readable per `AX_READER_WITHOUT_SESSION_CONTEXT`: the delta names behaviour, not this
         conversation. For an existing V2 spec, check its structure:
         <ToolCall owner="this-step" result="deltaReceipt">npx gennady sdd-check --spec <spec-path> --authoring</ToolCall> Inputs <spec-path>: exact path of the spec edited in this step. Use deltaReceipt.
@@ -178,10 +189,11 @@
         On «Есть правки» apply them, show only the changed lines, ask again; a second rejection →
         `H_DELTA_REJECTED`.
 
-        This approval is approval #1 for the edited spec. Record it in that spec's approval marker
-        with `Reviewed set` naming that spec and `Independent review: pending`; `STEP_6_CHECK`
-        updates the review field. Other specs keep their markers. No task index and no approval #2
-        marker is written in this flow.
+        This answer is the operator decision of approval #1 for the edited spec. Record it in that
+        spec's approval marker per `ARTIFACT_APPROVAL_MARKER`: `Reviewed set` naming that spec,
+        `Operator decision: approved`, `Independent review: pending`, and `Status: pending` — the
+        spec is not approved until `STEP_6_CHECK` records the review. Other specs keep their
+        markers. No task index and no approval #2 marker is written in this flow.
       </Action>
     </Step>
 
@@ -217,12 +229,15 @@
         (spec delta, tests, code), the paths of the owning specs, and these questions: does the code
         implement each scenario and the fallback path; does any test assert code shape instead of
         the outcome; does the diff contradict another statement of the owning spec; is anything in
-        the diff inside «Не делаем»; does a new entity duplicate an existing one. It returns `CLEAN`
+        the diff inside «Не делаем»; does a new entity duplicate an existing one; is every
+        new requirement line of the delta testable as written. It returns `CLEAN`
         or at most five findings with `file:line` evidence, never edits, and is not retained.
 
         Verify each finding against the code: real → fix in one pass and re-run the affected tests;
         not real → reject with the line that resolves it; needs a behaviour choice → an operator
-        question in `STEP_7_REPORT`. Set the marker's review field to `clean` or `findings resolved`.
+        question in `STEP_7_REPORT`. Set the marker's review field to `clean` or `findings resolved`
+        and, with it, `Status: approved`; while a behaviour-choice finding waits for the operator,
+        both stay `pending`.
       </Action>
     </Step>
 

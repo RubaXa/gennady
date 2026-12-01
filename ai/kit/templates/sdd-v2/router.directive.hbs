@@ -90,7 +90,7 @@
 
         Otherwise classify from current message plus `routerState`: project-setup · new-scope ·
         evolve-scope · module-decomposition · multi-scope · recover-from-code · execute · feature ·
-        fix. Resolve scope type for scope work. Ask one concise question only when alternatives
+        fix · reconcile. Resolve scope type for scope work. Ask one concise question only when alternatives
         would change the owner or artifact boundary.
 
         Weight follows what the change ADDS, per `AX_SCALE_PROPORTIONAL_DEPTH`. The full authoring
@@ -103,9 +103,13 @@
         - `fix` — observed behaviour differs from intended and nothing new is designed: a bug
           report, a failing scenario, a single review finding.
         A request to restore a desynced spec ⟷ ticket ⟷ code triangle, to continue an open ticket,
-        or to formalize code that ran ahead of its spec stays `reconcile`. When a request could be
-        either a light route or `evolve-scope`, choose the light route: it carries its own size
-        check and hands back to the full flow when structure turns out to be needed.
+        or to formalize code that ran ahead of its spec stays `reconcile`. A change to behaviour
+        whose owning scope has a task index with tickets not yet DONE is not a light route either:
+        it is `evolve-scope` (spec first, then scaffold extends the tickets), or `reconcile` when
+        the code already ran ahead; the operator may still choose the light route in so many words.
+        When neither applies and a request could be either a light route or `evolve-scope`, choose
+        the light route: it carries its own size check and hands back to the full flow when
+        structure turns out to be needed.
 
         Apply the artifact reader test from `AX_READER_WITHOUT_SESSION_CONTEXT`: the selected owner
         must produce artifacts understandable without memory of this conversation.
@@ -119,7 +123,9 @@
 
         Apply `READINESS_PREFLIGHT_GATE` once to the read-only snapshot. Missing repository gate
         scripts return to their owning infrastructure/spec authoring path; they never create a
-        session or migration branch.
+        session or migration branch. `feature` and `fix` take the gate's light-route row instead:
+        they run on the commands the repository already has and are never sent to infrastructure
+        authoring.
 
         `FLOW_VERSION=v1` may route to the explicit V1→V2 migration directive after operator
         confirmation. `FLOW_VERSION=v2` never routes to migration. Invalid V2 structure is
@@ -138,7 +144,7 @@
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/execute.directive.xml")
           WHEN forced intent = critic
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/critic.directive.xml")
-          WHEN forced intent = reconcile
+          WHEN forced intent = reconcile OR intent = reconcile
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/reconcile.directive.xml")
           WHEN forced intent = fix OR intent = fix
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/fix.directive.xml")

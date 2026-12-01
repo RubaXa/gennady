@@ -37,6 +37,12 @@
   semantic edit of that spec. If staleness of an edited artifact is uncertain, treat its marker as
   pending and repeat the boundary.
 
+  The light `feature` and `fix` flows take the operator decision before the independent review.
+  Until that review ends their marker reads `Status: pending` with `Operator decision: approved`
+  and `Independent review: pending`; the flow sets `Status: approved` only together with the
+  review field. A marker left in that intermediate state is not approved: scaffold and every
+  other reader treat it as pending.
+
   Mechanical checks own only marker presence, accepted field values, path existence, and membership.
   The model owns the semantic question whether current Git changes make an apparently approved marker
   stale. Git diff/history are evidence for that judgment, not a cryptographic gate. The agent never

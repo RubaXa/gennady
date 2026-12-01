@@ -267,7 +267,9 @@
          checks, and receives one fresh independent semantic review of the current artifacts. The author
          resolves findings. Any semantic edit invalidates the old review and requires one fresh review
          of the changed set. The operator then approves the specs themselves and the canonical specs
-         record `ARTIFACT_APPROVAL_MARKER` approval #1.
+         record `ARTIFACT_APPROVAL_MARKER` approval #1. The light `feature` and `fix` flows keep both
+         halves in the other order — operator decision first, one independent review of the diff
+         after — and approval #1 holds only when both are recorded.
       2. **Ticket approval.** Actual tickets and indexes exist, each ticket passes the mechanical
          authoring check, and one fresh independent reviewer checks the complete actual ticket set
          against the approved specs. The operator then approves task decomposition and the test plan in
@@ -321,6 +323,12 @@
       semantic edit of that spec. If staleness of an edited artifact is uncertain, treat its marker as
       pending and repeat the boundary.
 
+      The light `feature` and `fix` flows take the operator decision before the independent review.
+      Until that review ends their marker reads `Status: pending` with `Operator decision: approved`
+      and `Independent review: pending`; the flow sets `Status: approved` only together with the
+      review field. A marker left in that intermediate state is not approved: scaffold and every
+      other reader treat it as pending.
+
       Mechanical checks own only marker presence, accepted field values, path existence, and membership.
       The model owns the semantic question whether current Git changes make an apparently approved marker
       stale. Git diff/history are evidence for that judgment, not a cryptographic gate. The agent never
@@ -333,6 +341,7 @@
       - WHEN `FLOW_VERSION=v1` AND the request is a bounded edit of a mechanically checked V2 owning spec (`AX_PREFLIGHT_BLAST_RADIUS_SCOPED`)         -> continue that V2 spec edit; check scope migration from absent `tasks/<scope>/` plus existing `specs/<scope>/<scope>.3-tasks.md`; unrelated legacy scopes remain migration input
       - WHEN any requested scaffold target has `AUTHORING_SCOPE=<target> READY=no|not-applicable`                                                       -> STOP with that target's exact `AUTHORING_SCOPE_DIAG` and `AUTHORING_SCOPE_NEXT`; the named owning spec flow remains allowed to repair evidence, but scaffold never edits it
       - WHEN every requested scaffold target has `AUTHORING_SCOPE=<target> READY=yes`                                                                   -> continue scaffold authoring; unrelated red scope lines and aggregate `AUTHORING_READY=no` do not block a narrower target set; missing runtime gates are declared bootstrap work, not a reason to load readiness setup
+      - WHEN the intent is `feature` or `fix` AND `FLOW_VERSION` is not `v1` -> continue the light flow whatever `EXECUTION_READY` and `AUTHORING_READY` say: it opens no ticket and runs no SDD phase, uses the test and lint commands the repository already has, and names missing gennady gates in one «На потом» line; it never loads readiness setup or infrastructure authoring
       - WHEN `EXECUTION_READY=no` AND the ticket/phase about to run is itself the exact owner listed in `GATE_QUEUE`                               -> continue only that phase: `sdd-task --phase` and `sdd-verify --task … --phase …` independently derive the setup exemption; it expires when the ticket is no longer TODO/IN_PROGRESS
       - WHEN `EXECUTION_READY=no` AND the request would execute any other product/library phase                                                        -> STOP: work the exact `GATE_QUEUE` first; a missing/vacuous runtime gate can never authorize product execution
       - WHEN `GATE_QUEUE_DIAG: infra-спека … одобрена, тикетов пока нет …` is printed (kind `infra-spec-no-tickets`)                                 -> tell the operator that infra scope has no tickets yet and point at the `/sdd-scaffold` skill to cut them — a separate process, never READ_AND_USE_DIRECTIVE'd from here (scaffold itself hands off back into this flow, so loading it in-place would cycle)
@@ -387,7 +396,7 @@
 
         Otherwise classify from current message plus `routerState`: project-setup · new-scope ·
         evolve-scope · module-decomposition · multi-scope · recover-from-code · execute · feature ·
-        fix. Resolve scope type for scope work. Ask one concise question only when alternatives
+        fix · reconcile. Resolve scope type for scope work. Ask one concise question only when alternatives
         would change the owner or artifact boundary.
 
         Weight follows what the change ADDS, per `AX_SCALE_PROPORTIONAL_DEPTH`. The full authoring
@@ -400,9 +409,13 @@
         - `fix` — observed behaviour differs from intended and nothing new is designed: a bug
           report, a failing scenario, a single review finding.
         A request to restore a desynced spec ⟷ ticket ⟷ code triangle, to continue an open ticket,
-        or to formalize code that ran ahead of its spec stays `reconcile`. When a request could be
-        either a light route or `evolve-scope`, choose the light route: it carries its own size
-        check and hands back to the full flow when structure turns out to be needed.
+        or to formalize code that ran ahead of its spec stays `reconcile`. A change to behaviour
+        whose owning scope has a task index with tickets not yet DONE is not a light route either:
+        it is `evolve-scope` (spec first, then scaffold extends the tickets), or `reconcile` when
+        the code already ran ahead; the operator may still choose the light route in so many words.
+        When neither applies and a request could be either a light route or `evolve-scope`, choose
+        the light route: it carries its own size check and hands back to the full flow when
+        structure turns out to be needed.
 
         Apply the artifact reader test from `AX_READER_WITHOUT_SESSION_CONTEXT`: the selected owner
         must produce artifacts understandable without memory of this conversation.
@@ -416,7 +429,9 @@
 
         Apply `READINESS_PREFLIGHT_GATE` once to the read-only snapshot. Missing repository gate
         scripts return to their owning infrastructure/spec authoring path; they never create a
-        session or migration branch.
+        session or migration branch. `feature` and `fix` take the gate's light-route row instead:
+        they run on the commands the repository already has and are never sent to infrastructure
+        authoring.
 
         `FLOW_VERSION=v1` may route to the explicit V1→V2 migration directive after operator
         confirmation. `FLOW_VERSION=v2` never routes to migration. Invalid V2 structure is
@@ -435,7 +450,7 @@
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/execute.directive.xml")
           WHEN forced intent = critic
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/critic.directive.xml")
-          WHEN forced intent = reconcile
+          WHEN forced intent = reconcile OR intent = reconcile
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/reconcile.directive.xml")
           WHEN forced intent = fix OR intent = fix
             -> READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/fix.directive.xml")
