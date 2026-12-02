@@ -2228,12 +2228,14 @@ export function loadGolden(path: string): BenchFinding[] {
  * @param dir Per-MR report dir.
  * @param [goldenPath] Optional golden JSON (findings or discussions.json).
  * @param [exclude] Golden `file:line` entries not actionable at the reviewed head (stale).
+ * @param [opts] Tuning: `classOverlap` (tokens for class match, default 4), `lineTol` (line tolerance, default 20).
  * @returns Benchmark result; empty golden → recall 0.
  */
 export function runBenchmark(
   dir: string,
   goldenPath?: string,
-  exclude: string[] = []
+  exclude: string[] = [],
+  opts: { classOverlap?: number; lineTol?: number } = {}
 ): BenchResult {
   const state = buildReviewState(dir);
   const cands = state.findings.filter((f) => f.file);
@@ -2287,7 +2289,8 @@ export function runBenchmark(
       if (norm(c.file) !== norm(g.file)) return;
       const cl = rangeStart(c.line);
       const gl = g.line ?? Number.NaN;
-      const lineClose = Number.isNaN(gl) || Number.isNaN(cl) ? true : Math.abs(cl - gl) <= 20;
+      const lineClose =
+        Number.isNaN(gl) || Number.isNaN(cl) ? true : Math.abs(cl - gl) <= (opts.lineTol ?? 20);
       const textClose = overlap(tokens(c.problem), tokens(g.text ?? '')) >= 2;
       if (!lineClose && !textClose) return;
       matchedGolden.add(gi);
@@ -2303,7 +2306,7 @@ export function runBenchmark(
     const b = tokens(g.text ?? '');
     return cands.some((c) => {
       const a = tokens(c.problem);
-      return overlap(a, b) >= 4;
+      return overlap(a, b) >= (opts.classOverlap ?? 4);
     });
   }).length;
   return {
@@ -2321,8 +2324,13 @@ export function runBenchmark(
   };
 }
 
-function runBench(dir: string, golden?: string, exclude: string[] = []): number {
-  const r = runBenchmark(dir, golden, exclude);
+function runBench(
+  dir: string,
+  golden?: string,
+  exclude: string[] = [],
+  opts: { classOverlap?: number; lineTol?: number } = {}
+): number {
+  const r = runBenchmark(dir, golden, exclude, opts);
   console.info(JSON.stringify(r));
   return r.recall >= 0.8 ? 0 : 1;
 }
@@ -2577,7 +2585,12 @@ export async function run(): Promise<number> {
   const benchDir = getFlagValue(argv, '--benchmark');
   if (benchDir) {
     const ex = getFlagValue(argv, '--exclude');
-    return runBench(benchDir, getFlagValue(argv, '--golden'), ex ? ex.split(',') : []);
+    const co = getFlagValue(argv, '--class-overlap');
+    const lt = getFlagValue(argv, '--line-tol');
+    return runBench(benchDir, getFlagValue(argv, '--golden'), ex ? ex.split(',') : [], {
+      classOverlap: co ? Number(co) : undefined,
+      lineTol: lt ? Number(lt) : undefined,
+    });
   }
   const stateDir = getFlagValue(argv, '--state');
   if (stateDir) return runState(stateDir);
