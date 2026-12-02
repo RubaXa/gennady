@@ -1,5 +1,6 @@
-// @file: review-plan command — deterministic file-to-track classification for fan-out review,
-//   plus the document-pipeline scaffold/validate modes (PLAN.md, per-track task files, gates).
+// @file: review-plan command — deterministic file-to-track classification for one sequential worker
+//   (fixed order, mandatory docs/specification track first), plus the document-pipeline
+//   scaffold/validate modes (PLAN.md, per-track task files, gates).
 // @consumers: agent-inbox skill (inbox-flow.directive.xml)
 // @tasks: TSK-102, TSK-103, TSK-113, TSK-122, TSK-134
 
@@ -9,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveStateDir, mrReportsDir } from '../inbox/_core/logic/state-paths.logic.ts';
 import { findStopWords } from '../../../shared/prompt-lint/stop-words.ts';
+import { checkSpecMermaid } from '../../../shared/sdd/mermaid-check.ts';
 import {
   buildTrackContext,
   type InjectedEntity,
@@ -165,12 +167,21 @@ type ReviewTrack = {
     | 'arch-interrogation + code-interrogation'
     | 'code-interrogation'
     | 'security-interrogation'
-    | 'contract-interrogation';
+    | 'contract-interrogation'
+    | 'specification-interrogation'
+    | 'test-interrogation';
+};
+
+type ReviewGroup = {
+  id: 'A' | 'B' | 'C';
+  tracks: string[];
 };
 
 type ReviewPlan = {
   mode: 'inline' | 'fan_out';
+  barrier: 'docs';
   tracks: ReviewTrack[];
+  groups: ReviewGroup[];
   summary: {
     totalFiles: number;
     totalLines: number;
@@ -188,13 +199,13 @@ const TRACK_RULES: Record<
 > = {
   tests: {
     patterns: [/\.(test|spec)\.(ts|tsx|js|jsx)$/, /__tests__\//],
-    focus: 'TEST probe',
-    directive: 'code-interrogation',
+    focus: 'Покрытие основного сценария, достижимость переходов, наблюдаемый результат',
+    directive: 'test-interrogation',
   },
   docs: {
     patterns: [/\.(md|mdx|xml)$/, /^docs\//, /^specs\//, /^ai\/(directives|skills)\//],
-    focus: 'docs — skip probes, только структура',
-    directive: 'code-interrogation',
+    focus: 'Спецификация поведения, граф сценариев и свойства системы',
+    directive: 'specification-interrogation',
   },
   config: {
     patterns: [/\.(json|yaml|yml|toml)$/, /^\./, /Dockerfile/, /Makefile/],
@@ -369,8 +380,34 @@ function isMeaningfulTrack(name: string): boolean {
 const INLINE_MAX_FILES = 6;
 const INLINE_MAX_LINES = 300;
 
+/** @purpose Fixed track order — the sequential worker always walks tracks in this order, docs first. */
+const TRACK_ORDER = [
+  'docs',
+  'config',
+  'deps',
+  'logic',
+  'ui',
+  'tests',
+  'contract',
+  'security',
+  'assets',
+];
+
+/**
+ * @purpose Post-docs parallel groups: one worker per group, tracks sequential inside; A/B/C in parallel (max 3).
+ * @invariant `docs` is the barrier. `tests` follows `logic` in A; `deps` joins `security` in B.
+ */
+const GROUP_ORDER: { id: ReviewGroup['id']; names: string[] }[] = [
+  { id: 'A', names: ['logic', 'ui', 'tests'] },
+  { id: 'B', names: ['deps', 'security'] },
+  { id: 'C', names: ['config', 'contract', 'assets'] },
+];
+
 /**
  * @purpose Classify a changeset into inline/fan_out review tracks — deterministic, no LLM.
+ * @invariant The specification track (`docs`) always exists and comes first, even without changed
+ *   documentation — the worker recovers behavior/graph before any other track.
+ * @invariant Track order is fixed by `TRACK_ORDER`, not by changeset file order.
  * @invariant `contractFiles` non-empty adds one mandatory `contract` overlay track spanning them
  *   all — separate vector, not a file partition, so it never shifts inline/fan_out mode.
  * @param changeset File-level diff stats to classify.
@@ -379,7 +416,9 @@ const INLINE_MAX_LINES = 300;
  * @consumer inbox-review-plan.cmd `run`, reviewer.role.ts `node_prepare` (TSK-122)
  */
 export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = []): ReviewPlan {
-  const tracks = new Map<string, { files: string[]; lineCount: number }>();
+  const tracks = new Map<string, { files: string[]; lineCount: number }>([
+    ['docs', { files: [], lineCount: 0 }],
+  ]);
 
   for (const file of changeset.files) {
     let track: string;
@@ -408,7 +447,7 @@ export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = 
       : 'fan_out';
 
   const reviewTracks: ReviewTrack[] = [...tracks.entries()]
-    .filter(([, entry]) => entry.files.length > 0)
+    .filter(([name, entry]) => entry.files.length > 0 || name === 'docs')
     .map(([name, entry]) => ({
       name,
       files: entry.files,
@@ -431,9 +470,33 @@ export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = 
     });
   }
 
+  const orderIndex = (name: string): number => {
+    const index = TRACK_ORDER.indexOf(name);
+    return index === -1 ? TRACK_ORDER.length : index;
+  };
+  reviewTracks.sort((a, b) => orderIndex(a.name) - orderIndex(b.name));
+
+  const present = new Set(reviewTracks.map((t) => t.name));
+  const groups: ReviewGroup[] = [];
+  const grouped = new Set<string>(['docs']);
+  for (const spec of GROUP_ORDER) {
+    const tracks = spec.names.filter((name) => present.has(name));
+    if (tracks.length === 0) continue;
+    groups.push({ id: spec.id, tracks });
+    for (const name of tracks) grouped.add(name);
+  }
+  const leftovers = reviewTracks.map((t) => t.name).filter((name) => !grouped.has(name));
+  if (leftovers.length > 0) {
+    const hygiene = groups.find((g) => g.id === 'C');
+    if (hygiene) hygiene.tracks.push(...leftovers);
+    else groups.push({ id: 'C', tracks: leftovers });
+  }
+
   return {
     mode,
+    barrier: 'docs',
     tracks: reviewTracks,
+    groups,
     summary: {
       totalFiles: changeset.totals.files,
       totalLines: changeset.totals.plus + changeset.totals.minus,
@@ -592,7 +655,7 @@ function renderTaskTemplate(
     `ref: ${ref}`,
     `headSha: ${headSha}`,
     `track: ${track}`,
-    'files:',
+    files.length > 0 ? 'files:' : 'files: []',
     ...files.map((f) => `  - ${f}`),
     'status: scaffolded',
     '---',
@@ -604,10 +667,30 @@ function renderTaskTemplate(
     return `- \`${f}\`${delta}`;
   });
 
+  const trackInstructions =
+    track === 'docs'
+      ? 'Выполни этот трек первым по `specification-interrogation.directive.xml`. При отсутствии изменённых документов найди связанные спецификации и графы по целям MR и затронутым точкам входа.'
+      : 'Сначала прочитай заполненный `docs.task.md` из этого каталога. Сопоставь свой вывод с его графом и свойствами системы.';
+  const testInstructions =
+    track === 'tests' || track === 'review'
+      ? '\nПроверь тесты или отсутствие покрытия по `test-interrogation.directive.xml`.\n'
+      : '';
+  const specificationSections =
+    track === 'docs'
+      ? '\n## Спецификация поведения\n\n<!-- FILL: agent -->\n\n## Граф сценариев\n\n<!-- FILL: agent — Mermaid: точка входа → основной успешный путь → наблюдаемый результат; достижимые альтернативы и ошибки; пометь восстановленные переходы -->\n\n## Свойства системы\n\n<!-- FILL: agent — инварианты и ограничения с источниками -->\n'
+      : '';
+  const duplicationSections =
+    track === 'logic' || track === 'review'
+      ? '\n## Дубли\n\n<!-- FILL: agent — прогони `gennady dup-check --path <worktree> --base <base> --json`. Новые дубли в изменённых строках → находка; уже существующие → техдолг (не блокер). Нет дублей → «Дублей не найдено». -->\n\n## Обоснование объёма\n\n<!-- FILL: agent — обязательно при приросте SLOC: назови узел графа из docs.task.md (достижим от точки входа, должен существовать), объясни, почему нельзя рефакторингом без прироста. Прироста нет → «n/a — прироста SLOC нет». Сомнение в необходимости роста → находка. -->\n'
+      : '';
+
   return `${frontmatterLines.join('\n')}
 
 > **Первый шаг:** один раз выполни \`ls\` корня worktree (путь — в «## Контекст»). Этот единственный
 > запрос откроет доступ ко всей папке, дальше файлы ниже читаются без запроса прав на каждый.
+
+${trackInstructions}
+${testInstructions}
 
 ## Область
 
@@ -618,6 +701,8 @@ ${scopeLines.join('\n')}
 ## Контекст
 
 ${contextMarkdown ?? '<!-- FILL: orchestrator — смысл, сущности, prior threads, цели -->'}
+${specificationSections}
+${duplicationSections}
 
 ## Находки
 
@@ -656,7 +741,8 @@ function renderPlanTemplate(
   base: string,
   mode: ReviewPlan['mode'],
   createdAt: string,
-  rows: { track: string; files: number; lines: number; focus: string; status: string }[]
+  rows: { track: string; files: number; lines: number; focus: string; status: string }[],
+  groups: ReviewGroup[]
 ): string {
   const frontmatterLines = [
     '---',
@@ -664,12 +750,17 @@ function renderPlanTemplate(
     `headSha: ${headSha}`,
     `base: ${base}`,
     `mode: ${mode}`,
+    'specificationTrack: required',
     `createdAt: ${createdAt}`,
     '---',
   ];
   const tableRows = rows.map(
     (r) => `| ${r.track} | ${r.files} | ${r.lines} | ${r.focus} | ${r.status} |`
   );
+  const groupRows = [
+    '| barrier | — | `docs` |',
+    ...groups.map((g) => `| ${g.id} | параллельно | ${g.tracks.join(' → ')} |`),
+  ];
 
   return `${frontmatterLines.join('\n')}
 
@@ -678,6 +769,12 @@ function renderPlanTemplate(
 | Дорожка | Файлов | Строк | Фокус | Статус |
 | --- | --- | --- | --- | --- |
 ${tableRows.join('\n')}
+
+## Группы (barrier \`docs\` → параллельные группы; внутри группы — строго по порядку)
+
+| Группа | Режим | Треки (в этом порядке) |
+| --- | --- | --- |
+${groupRows.join('\n')}
 `;
 }
 
@@ -703,8 +800,7 @@ function readTaskStatus(taskPath: string): string | null {
 
 /**
  * @purpose Build the `Changeset` a track's Context-section should be scoped to.
- * @invariant `security` sees the FULL MR changeset (NFC-SV-09), never narrowed; every other
- *   track sees exactly its own file list from the Scope section.
+ * @invariant `security` and `docs` see the FULL MR changeset; every other track sees only its own files.
  * @param track Track name.
  * @param trackFiles This track's own file list (from the review plan).
  * @param changeset Full MR changeset (all tracks).
@@ -717,7 +813,7 @@ function scopeChangesetForTrack(
   changeset: Changeset,
   fileStats: Map<string, FileChange>
 ): Changeset {
-  if (track === 'security') return changeset;
+  if (track === 'security' || track === 'docs') return changeset;
   return {
     files: trackFiles.map((f) => {
       const stat = fileStats.get(f);
@@ -764,10 +860,10 @@ export async function scaffoldReviewReports(
   mkdirSync(tasksDir, { recursive: true });
 
   const fileStats = new Map(changeset.files.map((f) => [f.path, f]));
-  // contract is a mandatory OVERLAY vector, never folded into the inline review blob — its own
-  // task file in both modes so the check runs as a distinct track over all changed contracts.
+  // docs (specification) is mandatory and first; contract stays a separate overlay in both modes.
+  const specificationTrack = plan.tracks.find((t) => t.name === 'docs');
   const contractTracks = plan.tracks.filter((t) => t.name === 'contract');
-  const partitionTracks = plan.tracks.filter((t) => t.name !== 'contract');
+  const partitionTracks = plan.tracks.filter((t) => t.name !== 'docs' && t.name !== 'contract');
   const taskSpecs: { track: string; files: string[]; focus: string; taskPath: string }[] =
     plan.mode === 'inline'
       ? [
@@ -784,6 +880,14 @@ export async function scaffoldReviewReports(
           focus: t.focus,
           taskPath: join(tasksDir, `${t.name}.task.md`),
         }));
+  if (specificationTrack) {
+    taskSpecs.unshift({
+      track: specificationTrack.name,
+      files: specificationTrack.files,
+      focus: specificationTrack.focus,
+      taskPath: join(tasksDir, 'docs.task.md'),
+    });
+  }
   for (const t of contractTracks) {
     taskSpecs.push({
       track: t.name,
@@ -853,7 +957,7 @@ export async function scaffoldReviewReports(
 
   writeFileSync(
     planPath,
-    renderPlanTemplate(ref, headSha, base, plan.mode, new Date().toISOString(), rows)
+    renderPlanTemplate(ref, headSha, base, plan.mode, new Date().toISOString(), rows, plan.groups)
   );
 
   const readmePath = join(dir, 'README.md');
@@ -902,6 +1006,9 @@ const VALID_AXES = new Set([
   'SEC',
   'BIZ',
   'TYPO',
+  'DUP',
+  'SLOC',
+  'SPEC',
   'CAUSE',
   'LAYER',
   'CHURN',
@@ -1030,12 +1137,15 @@ function validateTaskFile(
   stage: 'enriched' | 'filled',
   planHeadSha: string | undefined,
   errors: ValidateError[],
-  requireWebResearch = false
+  requireWebResearch = false,
+  requireSpecification = false
 ): void {
   const { frontmatter, body } = parseDocument(readFileSync(taskPath, 'utf8'));
 
   const status = typeof frontmatter.status === 'string' ? frontmatter.status : undefined;
-  const requiredStatuses = stage === 'enriched' ? ['enriched', 'filled'] : ['filled'];
+  const track = typeof frontmatter.track === 'string' ? frontmatter.track : undefined;
+  const requiredStatuses =
+    stage === 'enriched' && !requireSpecification ? ['enriched', 'filled'] : ['filled'];
   if (!status || !requiredStatuses.includes(status)) {
     errors.push({
       file: taskPath,
@@ -1056,11 +1166,24 @@ function validateTaskFile(
   if (stage === 'enriched' && requireWebResearch) {
     validateSectionFilled(taskPath, body, 'Веб-исследование', errors);
   }
-  if (stage === 'filled') {
+  if (requireSpecification) {
+    for (const heading of ['Спецификация поведения', 'Граф сценариев', 'Свойства системы']) {
+      validateSectionFilled(taskPath, body, heading, errors);
+    }
+    const graph = extractSection(body, 'Граф сценариев') ?? '';
+    if (!hasClosedMermaidBlock(graph)) {
+      errors.push({ file: taskPath, error: '## Граф сценариев must include a Mermaid graph' });
+    }
+  }
+  if (stage === 'filled' || requireSpecification) {
     validateSectionFilled(taskPath, body, 'Находки', errors);
     validateSectionFilled(taskPath, body, 'Доказательства', errors);
     validateSectionFilled(taskPath, body, 'Вердикт', errors);
     validateCandidatesTable(taskPath, body, errors);
+  }
+  if (stage === 'filled' && (track === 'logic' || track === 'review')) {
+    validateSectionFilled(taskPath, body, 'Дубли', errors);
+    validateSectionFilled(taskPath, body, 'Обоснование объёма', errors);
   }
 
   if (findUnclosedMermaidBlock(body)) {
@@ -1088,9 +1211,10 @@ function pushStopWordErrors(path: string, text: string, errors: ValidateError[])
 /**
  * @purpose Deterministic schema gate over a scaffolded report dir: structure/dictionaries only,
  *   never text length or quality (that is the directives' job, per D57).
+ * @invariant `PLAN.md specificationTrack: required` forces the spec gate at `filled` and via the flag.
  * @param dir Per-MR, per-head report directory to validate.
  * @param stage `enriched` gates dispatch (Context filled); `filled` gates synthesis (all sections).
- * @param [opts] `requireWebResearch` — enriched stage only, also gate on a web-research section.
+ * @param [opts] `requireSpecification` — also gate `docs.task.md` (spec + graph) as a completed track.
  * @returns `{ ok: true }` or `{ ok: false, errors }` — one entry per violation, file-scoped.
  * @sideEffect Reads PLAN.md and every `tasks/*.task.md` file under `dir`.
  * @consumers inbox-review-plan.cmd `run`, ArtifactValidator (agent-inbox, TSK-113)
@@ -1098,7 +1222,7 @@ function pushStopWordErrors(path: string, text: string, errors: ValidateError[])
 export function validateReviewReports(
   dir: string,
   stage: 'enriched' | 'filled',
-  opts?: { requireWebResearch?: boolean }
+  opts?: { requireWebResearch?: boolean; requireSpecification?: boolean }
 ): { ok: true } | { ok: false; errors: ValidateError[] } {
   const errors: ValidateError[] = [];
 
@@ -1109,6 +1233,9 @@ export function validateReviewReports(
   const { frontmatter: planFrontmatter } = parseDocument(readFileSync(planPath, 'utf8'));
   const planHeadSha =
     typeof planFrontmatter.headSha === 'string' ? planFrontmatter.headSha : undefined;
+  const requireSpecification =
+    planFrontmatter.specificationTrack === 'required' &&
+    (stage === 'filled' || opts?.requireSpecification === true);
 
   const tasksDir = join(dir, 'tasks');
   const taskFiles = existsSync(tasksDir)
@@ -1120,9 +1247,20 @@ export function validateReviewReports(
   if (taskFiles.length === 0) {
     errors.push({ file: tasksDir, error: 'no task files found' });
   }
+  const specificationPath = join(tasksDir, 'docs.task.md');
+  if (requireSpecification && !taskFiles.includes(specificationPath)) {
+    errors.push({ file: tasksDir, error: 'docs.task.md missing (specification track required)' });
+  }
 
   for (const taskPath of taskFiles) {
-    validateTaskFile(taskPath, stage, planHeadSha, errors, opts?.requireWebResearch ?? false);
+    validateTaskFile(
+      taskPath,
+      stage,
+      planHeadSha,
+      errors,
+      opts?.requireWebResearch ?? false,
+      requireSpecification && taskPath === specificationPath
+    );
   }
 
   // #region START_VALIDATE_README_DIAGRAM — synthesis must carry a diagram, never just prose.
@@ -1211,12 +1349,26 @@ async function runScaffold(argv: string[]): Promise<number> {
   return 0;
 }
 
-function runValidate(argv: string[], dir: string): number {
+async function runValidate(argv: string[], dir: string): Promise<number> {
   const stageArg = getFlagValue(argv, '--stage');
   const stage: 'enriched' | 'filled' = stageArg === 'enriched' ? 'enriched' : 'filled';
-  const result = validateReviewReports(dir, stage);
-  console.info(JSON.stringify(result));
-  return result.ok ? 0 : 1;
+  const result = validateReviewReports(dir, stage, {
+    requireSpecification: hasFlag(argv, '--require-spec'),
+  });
+  let ok = result.ok;
+  const errors: ValidateError[] = result.ok ? [] : [...result.errors];
+  // #region START_VALIDATE_MERMAID — syntax, not presence: README diagrams must parse via the real grammar.
+  if (stage === 'filled') {
+    const readmePath = join(dir, 'README.md');
+    if (existsSync(readmePath)) {
+      const findings = await checkSpecMermaid(readmePath, readFileSync(readmePath, 'utf8'));
+      for (const f of findings) errors.push({ file: f.file, error: f.message });
+      if (findings.length > 0) ok = false;
+    }
+  }
+  // #endregion END_VALIDATE_MERMAID
+  console.info(JSON.stringify(ok ? { ok: true } : { ok: false, errors }));
+  return ok ? 0 : 1;
 }
 
 /**
@@ -1253,26 +1405,32 @@ export async function run(): Promise<number> {
     );
     console.info('    --stage <stage>     enriched|filled (default filled) — только с --validate');
     console.info(
+      '    --require-spec      Требовать готовый docs.task.md (спека + граф) — только с --validate'
+    );
+    console.info(
       '    --state-dir <dir>   Корень состояния, default ~/.gennady — только с --scaffold'
     );
     console.info('    --help              Этот текст');
     console.info('');
     console.info('  ' + b('Вывод:'));
     console.info(
-      '    Без флагов: JSON с ReviewPlan: mode (inline|fan_out), tracks[] с name/focus/directive/files/lineCount.'
+      '    Без флагов: JSON с ReviewPlan: mode (inline|fan_out), barrier (docs), tracks[], groups[] (A/B/C) с name/focus/directive/files/lineCount.'
+    );
+    console.info(
+      '    Трек docs (спецификация + граф) идёт первым всегда, даже без изменённых документов; порядок треков фиксирован.'
     );
     console.info('    --scaffold: { scaffolded: true, dir, plan, tasks: [...] }.');
     console.info(
       '    --validate: { ok: true } либо { ok: false, errors: [{ file, error }] }, exit ≠ 0 при ошибках.'
     );
     console.info(
-      '    Агент механически диспетчерит сабагентов по трекам — ни одного решения не принимает.'
+      '    Один воркер на MR проходит треки последовательно; агент не принимает решений — раскладку задаёт команда.'
     );
     return 0;
   }
 
   const validateDir = getFlagValue(argv, '--validate');
-  if (validateDir) return runValidate(argv, validateDir);
+  if (validateDir) return await runValidate(argv, validateDir);
 
   if (hasFlag(argv, '--scaffold')) return await runScaffold(argv);
 

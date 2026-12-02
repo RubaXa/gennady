@@ -1,0 +1,97 @@
+<WritingStyle keywords="writing style, operator voice, messenger dm, envelope, abs mr link, no iid, waiting 2 days, mermaid color, finding trace, details" type="directive" ver="1.2">
+  <Mission>
+    ЕДИНСТВЕННЫЙ владелец стиля сообщений agent-inbox (DM и MR). `posting-rules` держит только 5 инвариантов-указателей.
+    Основано на 3 мес. переписки (≈5800 msg): собеседник — медиана 44 знака, 0% приветствий, ссылка первой строкой.
+    Оператор-язык — русский (AX_OPERATOR_LANGUAGE). Примеры — только здесь; остальные директивы ссылаются сюда.
+  </Mission>
+
+  <Envelope>
+    Первая строка ЛЮБОГО отправляемого сообщения:
+    ```
+    🤖 🔀 <abs-mr-link>
+    ```
+    - `🤖` — бот; `🔀` — mr-icon; `<abs-mr-link>` — АБСОЛЮТНАЯ ссылка.
+    - MR-тред: `🤖 🔀 [group/proj MR <iid>](https://…/-/merge_requests/<iid>)`.
+    - DM: `🤖 🔀 https://…/-/merge_requests/<iid>` (голый URL).
+    - `!<IID>` без проекта запрещён. Заголовок не пропускается.
+    - **Scope:** MR-треды и DM в мессенджер. Чат-отчёт оператору — НЕ сообщение (у него свой скелет в golden-chat-output); Envelope к нему не применяется.
+  </Envelope>
+
+  <Waiting>
+    Ждём ответа >2 дней → ОБЯЗАТЕЛЬНА строка `⏳ ждём ответа N дн. (с DD.MM)`.
+  </Waiting>
+
+  <Rules>
+    1. Без приветствий/подписей/«спасибо/надеюсь».
+    2. Строка 2 — вердикт/цель одной строкой.
+    3. DM ≤3 короткие строки; списки — для 3+ однотипных; ссылки голым URL.
+    4. MR: иконки статуса (✅⚠️❌🔴🟠🟡); Mermaid для процессов/«было→стало»; один из ReplyTypes.
+    5. Правки — «было → стало» (diff/Mermaid), не проза. Один вопрос в конце.
+    6. Иконки — только статус/структура, не украшение.
+    7. 🤖 — всегда, когда говорит агент.
+    8. Цвета — только <ColorCoding>. 9. Тяжёлое — только <Details>.
+  </Rules>
+
+  <ColorCoding>
+    Фиксированные classDef (копировать как есть), один смысл — один цвет:
+    - ok / new: `fill:#dafbe1,stroke:#2da44e,color:#24292f`
+    - changed / suspect: `fill:#fff8c5,stroke:#bf8700,color:#24292f`
+    - break / deleted: `fill:#ffebe9,stroke:#cf222e,color:#24292f`
+    - related: `fill:#f6f8fa,stroke:#999,color:#24292f`
+    Defect-path: рабочий путь зелёный, непроверенный шаг жёлтый, обрыв красный. Лимит узлов: ≤7 (в комментарии ≤5).
+  </ColorCoding>
+
+  <FindingTrace>
+    Одна строка под находкой (AI-first):
+    ```
+    цепочка: <entry> → <файл:строка> → <симптом> | триггер: <условия> | контрпроверка: <что исключили> | вердикт: proven|plausible (+локус, если причина выше)
+    ```
+    Полное доказательство — в <Details>. Цель — чтобы автор проследил и провалидировал.
+  </FindingTrace>
+
+  <Details>
+    Видимы: Envelope, вердикт, одна схема, цепочка, вопрос/ожидание.
+    В `<details><summary>…</summary>`: полное доказательство, длинные таблицы, доп. схемы, логи. `<summary>` — с гістом.
+  </Details>
+
+  <AntiPatterns>
+    - Без Envelope; `!IID`; markdown-ссылки/таблицы в VK Teams.
+    - «Привет/спасибо/надеюсь/как удобнее?», «согласен/принято/сейчас исправим».
+    - Молчание про ожидание >2 дней; находка без цепочки; стена текста без `<details>`.
+  </AntiPatterns>
+
+  <Examples>
+    <Example id="dm-waiting">
+      <Before><![CDATA[Жду ревью по 594.]]></Before>
+      <After><![CDATA[
+🤖 🔀 https://gitlab.corp.mail.ru/mail/messenger/-/merge_requests/594
+⏳ ждём ревью 3 дн. (с 29.11) — аппрувнешь или что поправить?
+      ]]></After>
+    </Example>
+
+    <Example id="thread-defect">
+      <Before><![CDATA[
+🤖 Согласен, сейчас исправим — добавим release для forward/sticker и обновим тесты, спасибо за замечание!
+      ]]></Before>
+      <After><![CDATA[
+🤖 🔀 [messenger MR 726](https://gitlab.corp.mail.ru/mail/messenger/-/merge_requests/726)
+✅ Исправлено: `forward`/стикер освобождаются при отказе независимого файла.
+**цепочка:** order-only → `handler:299` не ставил release для forward/sticker → `wedged` | триггер: pending `attachments.send` + forward-ответ | контрпроверка: `outgoing-send-predecessor.ts:48` release без исключения | вердикт: proven
+
+<details><summary>Схема · было → стало</summary>
+
+```mermaid
+flowchart LR
+  F[Отказ файла] --> A{forward/sticker?}
+  A -- было --> W[wedged]
+  A -- стало --> OK[освобождён]
+  classDef break fill:#ffebe9,stroke:#cf222e,color:#24292f
+  classDef ok fill:#dafbe1,stroke:#2da44e,color:#24292f
+  class W break
+  class OK ok
+```
+</details>
+      ]]></After>
+    </Example>
+  </Examples>
+</WritingStyle>
