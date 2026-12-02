@@ -101,6 +101,14 @@ status: ${status}
 
 ${context}
 
+## Дубли
+
+Дублей не найдено.
+
+## Обоснование объёма
+
+n/a — прироста SLOC нет.
+
 ## Находки
 
 ${findings}
@@ -293,6 +301,66 @@ describe('inbox-review-plan', () => {
   });
 });
 
+describe('inbox-review-plan specification track', () => {
+  it('docs track is always first, even in a code-only MR with no documentation change', () => {
+    const repo = makeGitRepo('spec-first');
+    try {
+      writeFileSync(join(repo, 'foo.ts'), 'export const x = 1;\n');
+      commitAll(repo, 'base');
+      writeFileSync(join(repo, 'foo.ts'), 'export const x = 2;\n');
+      commitAll(repo, 'change');
+
+      const r = runPlan(['--path', repo, '--base', 'HEAD~1']);
+      assert.strictEqual(r.status, 0);
+      const plan = JSON.parse(r.stdout.trim());
+      assert.strictEqual(plan.tracks[0].name, 'docs');
+      assert.strictEqual(plan.tracks[0].directive, 'specification-interrogation');
+      assert.deepStrictEqual(plan.tracks[0].files, []);
+      assert.strictEqual(plan.tracks[1].name, 'logic');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('docs barrier + parallel groups A/B/C (tests after logic, deps with security)', () => {
+    const repo = makeGitRepo('groups');
+    try {
+      writeFileSync(join(repo, 'auth.ts'), 'export const a = 1;\n');
+      writeFileSync(join(repo, 'foo.ts'), 'export const b = 1;\n');
+      writeFileSync(join(repo, 'foo.test.ts'), "import 'node:test';\n");
+      writeFileSync(join(repo, 'package.json'), '{}\n');
+      writeFileSync(join(repo, 'tsconfig.json'), '{}\n');
+      commitAll(repo, 'base');
+      writeFileSync(join(repo, 'auth.ts'), 'export const a = 2;\n');
+      writeFileSync(join(repo, 'foo.ts'), 'export const b = 2;\n');
+      writeFileSync(join(repo, 'foo.test.ts'), "import 'node:test';\nexport const t = 1;\n");
+      writeFileSync(join(repo, 'package.json'), '{"name":"x"}\n');
+      writeFileSync(join(repo, 'tsconfig.json'), '{"compilerOptions":{}}\n');
+      commitAll(repo, 'change');
+
+      const r = runPlan(['--path', repo, '--base', 'HEAD~1']);
+      assert.strictEqual(r.status, 0);
+      const plan = JSON.parse(r.stdout.trim());
+      assert.strictEqual(plan.barrier, 'docs', 'docs is the barrier');
+      const groupOf = (track: string) =>
+        plan.groups.find((g: { tracks: string[] }) => g.tracks.includes(track))?.id;
+      assert.ok(!plan.groups.some((g: { tracks: string[] }) => g.tracks.includes('docs')));
+      assert.strictEqual(groupOf('logic'), 'A');
+      assert.strictEqual(groupOf('tests'), 'A');
+      assert.strictEqual(groupOf('security'), 'B');
+      assert.strictEqual(groupOf('deps'), 'B');
+      assert.strictEqual(groupOf('config'), 'C');
+      const a = plan.groups.find((g: { id: string }) => g.id === 'A');
+      assert.ok(
+        a.tracks.indexOf('logic') < a.tracks.indexOf('tests'),
+        'tests must follow logic inside group A'
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('inbox-review-plan contract track', () => {
   it('changed JSDoc/comment → mandatory contract track over those files', () => {
     const repo = makeGitRepo('contract');
@@ -406,12 +474,13 @@ describe('inbox-review-plan --scaffold', () => {
       const result = JSON.parse(r.stdout.trim());
       assert.strictEqual(result.scaffolded, true);
       assert.ok(existsSync(result.plan));
-      assert.strictEqual(result.tasks.length, 3);
+      assert.strictEqual(result.tasks.length, 4);
+      assert.strictEqual(result.tasks[0].split('/').pop(), 'docs.task.md', 'docs task first');
 
       const names = result.tasks.map((t: string) => t.split('/').pop());
       assert.deepStrictEqual(
         new Set(names),
-        new Set(['security.task.md', 'logic.task.md', 'tests.task.md'])
+        new Set(['docs.task.md', 'security.task.md', 'logic.task.md', 'tests.task.md'])
       );
 
       const mrDir = dirname(result.plan);
@@ -448,10 +517,12 @@ describe('inbox-review-plan --scaffold', () => {
       ]);
       assert.strictEqual(r.status, 0);
       const result = JSON.parse(r.stdout.trim());
-      assert.strictEqual(result.tasks.length, 1);
-      assert.strictEqual(result.tasks[0].split('/').pop(), 'review.task.md');
+      assert.strictEqual(result.tasks.length, 2);
+      assert.strictEqual(result.tasks[0].split('/').pop(), 'docs.task.md', 'docs task first');
+      const reviewTask = result.tasks.find((t: string) => t.endsWith('review.task.md'));
+      assert.ok(reviewTask, 'inline review blob present alongside docs');
 
-      const content = readFileSync(result.tasks[0], 'utf8');
+      const content = readFileSync(reviewTask!, 'utf8');
       assert.match(content, /status: scaffolded/);
       assert.match(content, /## Область[\s\S]*foo\.ts[\s\S]*\(\+1\/-1\)/);
       // --scaffold always passes worktreePath (TSK-134): ## Контекст is filled with real
@@ -496,7 +567,7 @@ describe('inbox-review-plan --scaffold', () => {
       ]);
       assert.strictEqual(r.status, 0);
       const result = JSON.parse(r.stdout.trim());
-      assert.strictEqual(result.tasks.length, 2); // security (auth.ts) + logic (foo.ts)
+      assert.strictEqual(result.tasks.length, 3); // docs + security (auth.ts) + logic (foo.ts)
 
       for (const taskPath of result.tasks) {
         const content = readFileSync(taskPath, 'utf8');
@@ -669,6 +740,41 @@ describe('inbox-review-plan --validate', () => {
       const r = runValidate(dir);
       assert.strictEqual(r.status, 0);
       assert.deepStrictEqual(JSON.parse(r.stdout.trim()), { ok: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('SPEC axis (spec drift) is a valid candidate axis', () => {
+    const { dir } = setupReportDir({
+      candidatesRow:
+        '| C1 | foo.ts | 10 | код новее документа | SPEC | new-line-comment | minor | point-fix | — | proven |',
+    });
+    try {
+      const r = runValidate(dir);
+      assert.strictEqual(r.status, 0);
+      assert.deepStrictEqual(JSON.parse(r.stdout.trim()), { ok: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('--require-spec with a missing docs.task.md → {ok:false}, exit != 0', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'inbox-spec-gate-'));
+    mkdirSync(join(dir, 'tasks'), { recursive: true });
+    try {
+      writeFileSync(
+        join(dir, 'PLAN.md'),
+        '---\nref: group/project!1\nheadSha: abc1234\nbase: HEAD~1\nmode: fan_out\nspecificationTrack: required\n---\n'
+      );
+      writeFileSync(join(dir, 'tasks', 'logic.task.md'), taskContent());
+      const r = runPlan(['--validate', dir, '--stage', 'enriched', '--require-spec']);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.strictEqual(result.ok, false);
+      assert.ok(
+        result.errors.some((e: { error: string }) => /docs\.task\.md missing/.test(e.error))
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

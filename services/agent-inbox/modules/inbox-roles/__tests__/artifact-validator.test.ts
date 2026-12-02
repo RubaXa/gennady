@@ -481,14 +481,39 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
         repo
       );
 
-      const trackKey = Object.keys(scaffold.injectedEntities)[0];
-      const injectedEntities = scaffold.injectedEntities[trackKey];
+      const injectedEntities = scaffold.injectedEntities['review'];
       assert.ok(
         injectedEntities && injectedEntities.length > 0,
         'buildTrackContext should have produced injectedEntities'
       );
 
-      const taskPath = scaffold.tasks[0];
+      // The mandatory spec track must be complete before validate(filled) passes; fill its
+      // recovered sections alongside the review task.
+      const docsPath = scaffold.tasks.find((t) => t.endsWith('docs.task.md'));
+      assert.ok(docsPath, 'docs.task.md must be scaffolded first');
+      const docsFilled = readFileSync(docsPath!, 'utf8')
+        .replace('status: scaffolded', 'status: filled')
+        .replace(
+          /## Спецификация поведения\n\n<!-- FILL: agent -->/,
+          '## Спецификация поведения\n\nВызывающий код получает realFn.'
+        )
+        .replace(
+          /## Граф сценариев\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Граф сценариев\n\n```mermaid\nflowchart TD\n  A[caller] --> B[realFn]\n```'
+        )
+        .replace(
+          /## Свойства системы\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Свойства системы\n\nrealFn идемпотентен.'
+        )
+        .replace(/## Находки\n\n<!-- FILL: agent -->/, '## Находки\n\nПротиворечий не найдено.')
+        .replace(
+          /## Доказательства\n\n<!-- FILL: agent[\s\S]*?-->/,
+          '## Доказательства\n\nНет находок — доказывать нечего.'
+        )
+        .replace(/## Вердикт\n\n<!-- FILL: agent -->/, '## Вердикт\n\nСпецификация восстановлена.');
+      writeFileSync(docsPath!, docsFilled);
+
+      const taskPath = scaffold.tasks.find((t) => t.endsWith('review.task.md'))!;
       const scaffolded = readFileSync(taskPath, 'utf8');
       assert.match(scaffolded, /## Контекст/);
       assert.match(scaffolded, /realFn/, 'real Context markdown must mention the real new symbol');
@@ -510,7 +535,12 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
           `${CANDIDATES_HEADER}\n${CANDIDATES_SEPARATOR}\n`,
           `${CANDIDATES_HEADER}\n${CANDIDATES_SEPARATOR}\n${goodRow}\n`
         )
-        .replace(/## Вердикт\n\n<!-- FILL: agent -->\n$/, '## Вердикт\n\nОдобрено.\n');
+        .replace(/## Вердикт\n\n<!-- FILL: agent -->\n$/, '## Вердикт\n\nОдобрено.\n')
+        .replace(/## Дубли\n\n<!-- FILL: agent[^\n]*-->/, '## Дубли\n\nДублей не найдено.')
+        .replace(
+          /## Обоснование объёма\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Обоснование объёма\n\nn/a — прироста SLOC нет.'
+        );
       writeFileSync(taskPath, filled);
       writeFileSync(join(reportDir, 'README.md'), readmeWithMermaid());
 
