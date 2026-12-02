@@ -20,7 +20,13 @@ export type RepoStackDetection = {
 };
 
 /** D-64's stable default primary/tail order, including Swift before its detector arrives. */
-export const DEFAULT_STACK_PRIORITY: readonly StackId[] = ['swift', 'golang', 'node', 'anystack'];
+export const DEFAULT_STACK_PRIORITY: readonly StackId[] = [
+  'swift',
+  'golang',
+  'rust',
+  'node',
+  'anystack',
+];
 
 /**
  * @purpose Order an already detected set without ever adding a stack.

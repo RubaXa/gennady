@@ -74,8 +74,10 @@ describe('registry composition', () => {
       'anystack',
       'golang',
       'node',
+      'rust',
       'swift',
     ]);
+    assert.deepStrictEqual(BUILTIN_GATE_IDS.rust, ['fmt', 'check', 'clippy', 'test', 'deny']);
     assert.deepStrictEqual(
       BUILTIN_GATE_IDS.anystack,
       [],

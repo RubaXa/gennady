@@ -18,6 +18,9 @@ import {
   materializeNodeVerifyConfig,
   nodeDetectedConfig,
 } from '../../../plugins/node/node-target.logic.ts';
+import type { RustProject } from '../../../plugins/rust/rust-detect.logic.ts';
+import { isRustScopePath, resolveRustScope } from '../../../plugins/rust/rust-scope.logic.ts';
+import { createRustVerifyPreset } from '../../../plugins/rust/rust-target.logic.ts';
 import type { SwiftProject } from '../../../plugins/swift/swift-detect.logic.ts';
 import {
   createSwiftVerifyPreset,
@@ -328,6 +331,16 @@ function prepareStack(
     });
     const preset = createGolangVerifyPreset(detection, goScope);
     return { active, preset, detected: golangDetectedConfig(preset, goScope), goScope };
+  }
+  if (plugin.id === 'rust') {
+    // Exact `.rs` phase files narrow cargo to `-p <crate>`; any build definition in scope (or an
+    // unowned file) widens back to the whole workspace inside resolveRustScope.
+    const widened = forceAll || scope.mode === 'all' || scope.files.length === 0;
+    const rustScope = resolveRustScope(detection.details as RustProject, {
+      mode: widened ? 'all' : 'files',
+      targets: widened ? [] : scope.files.filter(isRustScopePath),
+    });
+    return { active, preset: createRustVerifyPreset(detection, rustScope) };
   }
   if (plugin.id === 'swift') {
     const swiftTargetFiles = targetFiles.filter((file) => file.endsWith('.swift'));

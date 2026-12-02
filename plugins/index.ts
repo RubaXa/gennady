@@ -8,6 +8,7 @@ import type { StackPlugin } from 'gennady/stack';
 import { anystackPlugin } from './anystack/anystack-plugin.ts';
 import { golangPlugin } from './golang/golang-plugin.ts';
 import { nodePlugin } from './node/node-plugin.ts';
+import { rustPlugin } from './rust/rust-plugin.ts';
 import { swiftPlugin } from './swift/swift-plugin.ts';
 
 /**
@@ -19,5 +20,6 @@ export const BUILTIN_PLUGINS: readonly StackPlugin[] = [
   anystackPlugin,
   golangPlugin,
   nodePlugin,
+  rustPlugin,
   swiftPlugin,
 ];

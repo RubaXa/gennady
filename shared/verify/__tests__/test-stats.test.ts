@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { parseVerifyTestStats } from '../test-stats.ts';
+import { parseVerifyTestStats, verifyTestStatsCapability } from '../test-stats.ts';
 
 it('parses machine-readable Vitest JSON only when its complete count contract is present', () => {
   const parsed = parseVerifyTestStats(
@@ -145,4 +145,39 @@ it('normalizes Go JSON and Swift/XCTest summaries without deriving counts from e
     ),
     null
   );
+});
+
+it('parses cargo test and cargo-nextest summaries, and refuses output without one', () => {
+  const policy = {
+    policy: 'optional',
+    protocol: 'cargo-test-summary-v1',
+    runner: 'cargo-test',
+    source: 'builtin:rust',
+  } as const;
+  assert.equal(verifyTestStatsCapability(policy).supported, true);
+  const libtest = [
+    'running 3 tests',
+    'test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s',
+    '   Doc-tests app_core',
+    'test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s',
+  ].join('\n');
+  assert.deepEqual(parseVerifyTestStats(policy, libtest, ''), {
+    schema: 'gennady.verify-test-stats.v1',
+    ...policy,
+    executed: 7,
+    passed: 4,
+    failed: 2,
+    skipped: 1,
+  });
+  const nextest =
+    '------------\n     Summary [   0.812s] 5 tests run: 3 passed (1 slow), 2 failed, 4 skipped\n';
+  assert.deepEqual(parseVerifyTestStats(policy, '', nextest), {
+    schema: 'gennady.verify-test-stats.v1',
+    ...policy,
+    executed: 9,
+    passed: 3,
+    failed: 2,
+    skipped: 4,
+  });
+  assert.equal(parseVerifyTestStats(policy, 'error: could not compile `app-core`', ''), null);
 });

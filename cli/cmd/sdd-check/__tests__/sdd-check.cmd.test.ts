@@ -1432,6 +1432,62 @@ describe('SddCheckCommand', () => {
     }
   });
 
+  it('indexes an inline Rust unit test by the doc comment above its attribute block', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'sdd-check-cwd-'));
+    const prevCwd = process.cwd();
+    try {
+      writeFileSync(join(cwd, 'package.json'), '{}', 'utf-8');
+      mkdirSync(join(cwd, 'crates', 'core', 'src'), { recursive: true });
+      // A Cargo build-output copy must never satisfy (or ambiguate) the declared test file.
+      mkdirSync(join(cwd, 'target', 'package', 'core', 'src'), { recursive: true });
+      writeFileSync(
+        join(cwd, 'target', 'CACHEDIR.TAG'),
+        'Signature: 8a477f597d28d172789f06886806bc55\n'
+      );
+      const source = [
+        'pub fn doctor() {}',
+        '',
+        '#[cfg(test)]',
+        'mod tests {',
+        '    /// [IB-REQ-3] doctor reports a missing toolchain',
+        '    #[test]',
+        '    fn doctor_reports_missing_toolchain() {}',
+        '}',
+        '',
+      ].join('\n');
+      writeFileSync(join(cwd, 'crates', 'core', 'src', 'doctor.rs'), source, 'utf-8');
+      writeFileSync(join(cwd, 'target', 'package', 'core', 'src', 'doctor.rs'), source, 'utf-8');
+      process.chdir(cwd);
+      const t = join(cwd, 'ticket.md');
+      writeFileSync(
+        t,
+        ticketWithCoverage(
+          'cli-foo',
+          '- scenario → `crates/core/src/doctor.rs` :: `[IB-REQ-3] doctor reports a missing toolchain`',
+          '[x] DONE'
+        ),
+        'utf-8'
+      );
+      const traced = await mod.run(argv(`--task=${t}`));
+      assert.doesNotMatch(traced.text, /SDD_BDD_SCENARIO_UNTESTED|SDD_BDD_TESTFILE_AMBIGUOUS/);
+
+      writeFileSync(
+        t,
+        ticketWithCoverage(
+          'cli-foo',
+          '- scenario → `doctor.rs` :: `[IB-REQ-4] a claim no Rust test carries`',
+          '[x] DONE'
+        ),
+        'utf-8'
+      );
+      const untraced = await mod.run(argv(`--task=${t}`));
+      assert.match(untraced.text, /SDD_BDD_SCENARIO_UNTESTED/);
+    } finally {
+      process.chdir(prevCwd);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('--task warns SDD_BDD_TESTFILE_AMBIGUOUS when a declared basename matches >1 file', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'sdd-check-cwd-'));
     const prevCwd = process.cwd();

@@ -637,6 +637,7 @@ describe('readiness engine — adapters (V-06)', () => {
     assert.strictEqual(resolveReadinessAdapter('node'), nodeReadinessAdapter);
     assert.strictEqual(resolveReadinessAdapter('anystack'), anystackReadinessAdapter);
     assert.strictEqual(resolveReadinessAdapter('golang')?.stack, 'golang');
+    assert.strictEqual(resolveReadinessAdapter('rust')?.stack, 'rust');
     assert.strictEqual(resolveReadinessAdapter('swift')?.stack, 'swift');
   });
 
@@ -654,6 +655,55 @@ describe('readiness engine — adapters (V-06)', () => {
       );
       assert.equal(result.executionReady, true);
     } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rust readiness needs only cargo + rustfmt on PATH and names rustup when they are missing', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'readiness-rust-'));
+    const bin = path.join(root, 'bin');
+    const previousPath = process.env['PATH'];
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(root, 'Cargo.toml'), '[package]\nname = "ready"\n');
+    // A script-less package.json next to Cargo.toml must not pull in any npm-script brick.
+    fs.writeFileSync(path.join(root, 'package.json'), '{ "name": "ready" }\n');
+    try {
+      const adapter = resolveReadinessAdapter('rust');
+      assert.ok(adapter);
+      process.env['PATH'] = bin;
+      const missing = adapter.evaluate(adapter.gather(root));
+      assert.equal(missing.level, 'not-ready');
+      assert.equal(missing.executionReady, false);
+      assert.deepEqual(missing.missingGates, ['fix', 'type-check', 'test']);
+      assert.match(
+        missing.missing.join('; '),
+        /cargo \(.*rustup.*\); rustfmt \(rustup component add rustfmt\)/
+      );
+
+      fs.writeFileSync(path.join(bin, 'cargo'), '#!/bin/sh\nexit 0\n');
+      fs.chmodSync(path.join(bin, 'cargo'), 0o755);
+      const noRustfmt = adapter.evaluate(adapter.gather(root));
+      assert.deepEqual(noRustfmt.missingGates, ['fix']);
+      assert.equal(noRustfmt.ready, false);
+
+      fs.writeFileSync(path.join(bin, 'rustfmt'), '#!/bin/sh\nexit 0\n');
+      fs.chmodSync(path.join(bin, 'rustfmt'), 0o755);
+      const ready = adapter.evaluate(adapter.gather(root));
+      assert.equal(ready.packageJsonPresent, false);
+      assert.deepEqual(
+        ready.required.map((gate) => [gate.name, gate.present]),
+        [
+          ['fix', true],
+          ['type-check', true],
+          ['test', true],
+        ]
+      );
+      assert.deepEqual(ready.missing, []);
+      assert.equal(ready.level, 'ready');
+      assert.equal(ready.executionReady, true);
+    } finally {
+      if (previousPath === undefined) delete process.env['PATH'];
+      else process.env['PATH'] = previousPath;
       fs.rmSync(root, { recursive: true, force: true });
     }
   });

@@ -130,7 +130,7 @@ flowchart LR
   end
 
   subgraph presets["Пресеты — реальный вызов есть (V-04/V-04a/V-08)"]
-    NODE["presets/node.ts\nresolvePreset(stack,…) dispatcher — node + anystack + golang + swift"]
+    NODE["presets/node.ts\nresolvePreset(stack,…) dispatcher — node + anystack + golang + rust + swift"]
     ANYP["presets/anystack.ts\nresolveAnystackPreset — extraGates, fixed order, never required (V-08)"]
   end
 
@@ -501,8 +501,8 @@ aggregate (`gennady-test-topology-v1`/`gennady-test-topology`, selected only by 
 contract; its single runner-owned terminal record is read from a separate bounded stdout tail so a
 verbose successful corpus cannot erase the proof or make policy capture unbounded), Vitest machine JSON
 (`vitest-json-v1`/`vitest`, only with proven package facts), Go JSON events (`go-test-json-v1`/`go-test`),
-Swift test summary (`swift-test-summary-v1`/`swift-test`) and XCTest summary
-(`xctest-summary-v1`/`xcodebuild`). Required policy without a supported adapter is BLOCKED
+Swift test summary (`swift-test-summary-v1`/`swift-test`), XCTest summary
+(`xctest-summary-v1`/`xcodebuild`) and cargo libtest/nextest summaries (`cargo-test-summary-v1`/`cargo-test`). Required policy without a supported adapter is BLOCKED
 before spawn; required malformed/missing adapter output is VIOLATION. Repeated repair/recheck results
 reduce to the latest terminal result per qualified step in deterministic plan order.
 
@@ -579,9 +579,11 @@ _Полный список файлов-сущностей, перенесённ
 | `plugins/anystack/**`               | Adapter      | Legacy config gates plus config-only target selectors/steps; empty target stays visibly blocked                        |
 | `plugins/golang/**`                 | Adapter      | Стек-плагин Go: детект, scope, план (`gofmt`, `go vet`, `go generate`)                                                 |
 | `plugins/swift/**`                  | Plugin       | SwiftPM/Xcode/Tuist target DAG, Xcode identity readiness and read-only planner                                         |
+| `plugins/rust/**`                   | Plugin       | Cargo workspace/crate: detect без процессов, `-p <crate>` scope, legacy gates и target DAG (rust.spec.md)              |
 | `shared/verify/presets/node.ts`     | Service      | `resolvePreset(stack, …)` — dispatcher; node inline, anystack delegated (V-04/V-08)                                    |
 | `shared/verify/presets/anystack.ts` | Service      | `resolveAnystackPreset` — config-authored gates, fixed order, never required (V-08)                                    |
 | `shared/verify/presets/swift.ts`    | Service      | Swift phase/full mapping and manifest+tool-version `environmentState` (V-11)                                           |
+| `shared/verify/presets/rust.ts`     | Service      | Rust phase/full mapping (`fix` = clippy --fix, затем cargo fmt) и manifest `environmentState`                          |
 | `shared/verify/stack-detection.ts`  | Service      | `detectRepoStack(root, config)` — один общий факт `StackDetection`, подключён к `sdd-state` (V-05)                     |
 | `shared/verify/model/**`            | Types        | Target `PluginId`, step/preset/context/readiness/report data contracts                                                 |
 | `BUILTIN_SDD_KIND_SELECTORS`        | Constant     | Explicit zero-YAML SDD-kind defaults shared by built-in presets                                                        |
@@ -773,7 +775,7 @@ no-spawn plan projection and real local execution. Legacy stays frozen until U4.
 
 ### `DEFAULT_STACK_PRIORITY`
 
-- **Usage Waiver:** экспортированный test seam фиксирует утверждённый D-64 default order `swift > golang > node > anystack`, включая будущий Swift до появления его detector/preset. Production использует константу через `orderDetectedStacks`; прямой экспорт нужен только точному regression-тесту, а не искусственному второму production usage (VERIFY-DL-2).
+- **Usage Waiver:** экспортированный test seam фиксирует утверждённый D-64 default order `swift > golang > rust > node > anystack`, включая будущий Swift до появления его detector/preset. Production использует константу через `orderDetectedStacks`; прямой экспорт нужен только точному regression-тесту, а не искусственному второму production usage (VERIFY-DL-2).
 
 ### `orderDetectedStacks`
 
@@ -905,6 +907,7 @@ plugins/
 ├── anystack/**
 ├── golang/**
 ├── node/**
+├── rust/**
 └── swift/**
 ```
 
@@ -930,7 +933,7 @@ amendment open-vocabulary mapping и ACKed Evidence/Receipt checkpoint.
 ### VERIFY-DL-2 / D-64 — Legacy primary и full-profile в мультистек-репозитории
 
 - **Status:** compatibility-only through U4; superseded in target planning by VERIFY-DL-8.
-- **Decision:** без `stack.use` detected-множество упорядочивается `swift > golang > node > anystack`, где anystack — default last-resort. `stack.use` задаёт порядок только пересечения с реально detected стеками: сужает и приоритизирует, но не назначает отсутствующий стек. Явно перечисленный `anystack` является реально applicable always-match и участвует ровно на позиции списка (`[anystack, node]` на Node-репозитории делает anystack primary); markerless корень без `stack.use` сохраняет отдельный `bootstrapNode` fallback.
+- **Decision:** без `stack.use` detected-множество упорядочивается `swift > golang > rust > node > anystack`, где anystack — default last-resort. `stack.use` задаёт порядок только пересечения с реально detected стеками: сужает и приоритизирует, но не назначает отсутствующий стек. Явно перечисленный `anystack` является реально applicable always-match и участвует ровно на позиции списка (`[anystack, node]` на Node-репозитории делает anystack primary); markerless корень без `stack.use` сохраняет отдельный `bootstrapNode` fallback.
 - **Full profile:** primary единолично владеет блокирующим full-profile. После него идут гейты остальных detected стеков: read-only, с qualified именами `stack:gate`, стабильным порядком и non-blocking verdict. Они видимы в JSON/текстовом отчёте и выбираются общим `--only`/`--skip` matcher.
 - **Historical single model through V-16a:** `sdd-verify --profile full` исполнял, а старый
   `gennady verify --plan --json` отображал один `AssembledFullProfile`. UV-11 intentionally moves the

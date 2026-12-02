@@ -303,11 +303,11 @@
     "scripts/v1-eradication.policy.json",
     "scripts/__tests__/v1-eradication.test.ts"
   ],
-  "expectedInventoryDigest": "f4ae0df8c1130b79db6686b5273e83f32e90cc6d46314453e24e3aa711c7a2cc",
+  "expectedInventoryDigest": "4955ccc61607be9db0752ce0584eae008d683d6319bff0960409f3c29c75ea39",
   "expectedCounts": {
     "canonical-v2": 234,
     "required-v1-to-v2-migration-boundary": 15,
     "historical-test-evidence": 787,
-    "unrelated-product-version": 72
+    "unrelated-product-version": 74
   }
 }

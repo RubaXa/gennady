@@ -19,6 +19,7 @@ export const SDD_SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.cjs',
   '.py',
   '.go',
+  '.rs',
   '.rb',
   '.java',
   '.swift',
@@ -74,7 +75,8 @@ export function sourceEvidenceLevel(path: string): SourceEvidenceLevel | null {
 /**
  * @purpose Recognize language-conventional test files inside the shared source corpus.
  * @param path Repository-relative or absolute source path.
- * @returns True for supported JS/TS, Swift, Go, Python, Ruby, Java, and Kotlin test naming.
+ * @returns True for supported JS/TS, Swift, Go, Rust, Python, Ruby, Java, and Kotlin test naming;
+ *   inline Rust `#[cfg(test)]` modules stay invisible to this path-only policy.
  */
 export function isSddTestFile(path: string): boolean {
   if (!isSddSourceFile(path)) return false;
@@ -84,6 +86,7 @@ export function isSddTestFile(path: string): boolean {
     /\.(?:test|spec)\.[^.]+$/i.test(name) ||
     /Tests?\.swift$/.test(name) ||
     /_test\.go$/i.test(name) ||
+    /(?:^|_)tests?\.rs$/.test(name) ||
     /^(?:test_.*|.*_test)\.py$/i.test(name) ||
     /_(?:spec|test)\.rb$/i.test(name) ||
     /Tests?\.java$/.test(name) ||

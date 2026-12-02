@@ -8,6 +8,7 @@ import {
   checkBddCoverage,
   checkBddRequirementTraceability,
   checkUnparsedCoverageRows,
+  extractRustTestCaseNames,
   extractTestCaseNames,
   findUnparsedCoverageRows,
   parseTestCoverage,
@@ -398,5 +399,130 @@ describe('findUnparsedCoverageRows / checkUnparsedCoverageRows', () => {
     assert.strictEqual(findings.length, 1);
     assert.strictEqual(findings[0]?.code, 'SDD_BDD_COVERAGE_ROW_UNPARSED');
     assert.strictEqual(findings[0]?.severity, 'error');
+  });
+});
+
+describe('extractRustTestCaseNames', () => {
+  it('names a test by the doc comment immediately above its attribute', () => {
+    const src = `
+/// [IB-REQ-3] doctor reports a missing toolchain
+#[test]
+fn doctor_reports_missing_toolchain() {
+    assert!(true);
+}
+`;
+    assert.deepStrictEqual(extractRustTestCaseNames(src), [
+      '[IB-REQ-3] doctor reports a missing toolchain',
+    ]);
+  });
+
+  it('accepts a plain // line comment and falls back to the fn name when no comment exists', () => {
+    const src = `
+// [IB-REQ-4] doctor passes on a complete toolchain
+#[test]
+fn doctor_passes() {}
+
+#[test]
+fn bare_name_is_the_case_name() {}
+`;
+    assert.deepStrictEqual(extractRustTestCaseNames(src), [
+      '[IB-REQ-4] doctor passes on a complete toolchain',
+      'bare_name_is_the_case_name',
+    ]);
+  });
+
+  it('reads the comment above a STACK of attributes, including multi-line ones', () => {
+    const src = `
+/// [IB-REQ-5] retries are bounded
+#[rstest]
+#[case(1)]
+#[case::three(3)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::unwrap_used)]
+async fn retries_are_bounded(#[case] attempts: u32) {}
+
+/// [IB-REQ-6] parses every listed version
+#[test_case(
+    "1.83.0";
+    "stable"
+)]
+#[test_case("nightly-2026-01-01"; "nightly")]
+fn parses_version(input: &str) {}
+`;
+    assert.deepStrictEqual(extractRustTestCaseNames(src), [
+      '[IB-REQ-5] retries are bounded',
+      '[IB-REQ-6] parses every listed version',
+    ]);
+  });
+
+  it('finds indented tests inside #[cfg(test)] mod tests and async runtime attributes', () => {
+    const src = `
+pub fn answer() -> u32 { 42 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [IB-REQ-7] answer is forty-two
+    #[test]
+    fn answer_is_forty_two() {
+        assert_eq!(answer(), 42);
+    }
+
+    /// [IB-REQ-8] the client reconnects
+    #[tokio::test]
+    async fn client_reconnects() {}
+
+    #[async_std::test]
+    pub(crate) async fn uncommented_async() {}
+}
+`;
+    assert.deepStrictEqual(extractRustTestCaseNames(src), [
+      '[IB-REQ-7] answer is forty-two',
+      '[IB-REQ-8] the client reconnects',
+      'uncommented_async',
+    ]);
+  });
+
+  it('offers every line of a contiguous doc block, and a blank line breaks the block', () => {
+    const src = `
+/// [IB-REQ-9] title line
+/// longer explanation
+#[test]
+fn documented() {}
+
+/// [IB-REQ-10] detached by a blank line
+
+#[test]
+fn detached() {}
+`;
+    assert.deepStrictEqual(extractRustTestCaseNames(src), [
+      '[IB-REQ-9] title line',
+      'longer explanation',
+      'detached',
+    ]);
+  });
+
+  it('never observes non-tests, #[ignore]d tests, or module docs', () => {
+    const src = `
+//! [IB-REQ-11] crate-level doc is not a case name
+
+/// [IB-REQ-12] a documented helper is not a test
+#[inline]
+fn helper() {}
+
+/// [IB-REQ-13] an ignored test cannot run
+#[test]
+#[ignore = "needs network"]
+fn ignored() {}
+
+/// [IB-REQ-14] cfg(test) alone is not a test attribute
+#[cfg(test)]
+fn test_support() {}
+
+#[derive(Debug)]
+struct Fixture;
+`;
+    assert.deepStrictEqual(extractRustTestCaseNames(src), []);
   });
 });
