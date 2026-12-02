@@ -15,6 +15,7 @@ import {
   buildTrackContext,
   focusRankingForWorktree,
   suggestTracksForWorktree,
+  type FocusItem,
   type InjectedEntity,
 } from '../../../services/agent-inbox/modules/inbox-core/context-builder.ts';
 import {
@@ -662,7 +663,8 @@ function renderTaskTemplate(
   focus: string,
   fileStats: Map<string, FileChange>,
   contextMarkdown?: string,
-  dynamicRequirements?: InjectedRequirement[]
+  dynamicRequirements?: InjectedRequirement[],
+  focusItems?: FocusItem[]
 ): string {
   const frontmatterLines = [
     '---',
@@ -710,6 +712,12 @@ function renderTaskTemplate(
     dynamicRequirements && dynamicRequirements.length > 0
       ? `\n## Динамические требования\n\n${renderDynamicRequirements(dynamicRequirements)}\n`
       : '';
+  const focusSection =
+    focusItems && focusItems.length > 0
+      ? `\n## Фокус (по риску)\n\n${focusItems
+          .map((f) => `- ${f.score} · \`${f.path}\` — ${f.rules.join(', ') || '—'}`)
+          .join('\n')}\n`
+      : '';
 
   return `${frontmatterLines.join('\n')}
 
@@ -732,6 +740,7 @@ ${specificationSections}
 ${duplicationSections}
 ${reachabilitySections}
 ${dynamicRequirementsSection}
+${focusSection}
 
 ## Находки
 
@@ -823,6 +832,8 @@ type ScaffoldResult = {
   dynamicRequirements: Record<string, InjectedRequirement[]>;
   /** @purpose Existing tracks the orchestrator should ensure are present (reuse, never invent new) */
   suggestedTracks: string[];
+  /** @purpose Risk-ranked focus areas for the whole MR (top first). */
+  focus: FocusItem[];
 };
 
 function readTaskStatus(taskPath: string): string | null {
@@ -942,6 +953,8 @@ export async function scaffoldReviewReports(
   const injectedEntities: Record<string, InjectedEntity[]> = {};
   const dynamicRequirements: Record<string, InjectedRequirement[]> = {};
 
+  const focus = worktreePath ? await focusRankingForWorktree(base, worktreePath) : [];
+
   // #region START_WRITE_TASK_FILES — skip-with-warning on filled files (same head); fresh on new head
   for (const spec of taskSpecs) {
     const existingStatus = readTaskStatus(spec.taskPath);
@@ -973,7 +986,8 @@ export async function scaffoldReviewReports(
           spec.focus,
           fileStats,
           contextMarkdown,
-          dynamicRequirements[spec.track]
+          dynamicRequirements[spec.track],
+          focus.filter((f) => spec.files.includes(f.path))
         )
       );
     }
@@ -1011,6 +1025,7 @@ export async function scaffoldReviewReports(
     injectedEntities,
     dynamicRequirements,
     suggestedTracks,
+    focus,
   };
 }
 
@@ -2232,7 +2247,9 @@ export function runRetro(dir: string, goldenPath?: string): number {
   const suggestions = [...counts.entries()]
     .map(([rule, count]) => ({ rule, count }))
     .sort((a, b) => b.count - a.count);
-  console.info(JSON.stringify({ candidates: state.findings.length, golden: golden.length, suggestions }));
+  console.info(
+    JSON.stringify({ candidates: state.findings.length, golden: golden.length, suggestions })
+  );
   return 0;
 }
 

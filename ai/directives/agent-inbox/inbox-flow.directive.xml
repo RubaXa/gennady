@@ -698,6 +698,7 @@
     - **Barrier + binding:** docs первым; воркер = (этот MR, одна единица docs/группа); воркеры не видят друг друга; анализ НЕ в этой сессии (`AX_INDEPENDENT_ANALYSIS`). Первое действие воркера — `ls <worktree>`.
     - **Long grep list → `--all`:** discussions `--all`; diff `--numstat`; pipeline `--all --json`; retry ≤1 с логом (`AX_FLAKY_EVIDENCE`).
     - **DYN:** каждый `[DYN-*]` в task-файле → вердикт (✅/❗/➖); не ответили → `--validate` fail.
+    - **FOCUS:** `## Фокус (по риску)` в task-файле — начинай с верхних зон (runtime/security/state/spec), низкорисковое ским; если фокуса нет — общий порядок.
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.
