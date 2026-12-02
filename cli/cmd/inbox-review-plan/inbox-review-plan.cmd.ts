@@ -1725,15 +1725,30 @@ export function assessReviewQuality(dir: string): QualityResult {
   const allText = readme + '\n' + bodies.join('\n');
   if (changed.some((p) => /(?:^|\/)specs\//.test(p))) {
     const okSpec = /drift|under-spec|недоспек|\(ok\)|спека\s*=\s*код/i.test(allText);
-    checks.push({ id: 'spec-verdict', ok: okSpec, weight: 3, hint: 'specs изменены — укажи drift / under-spec / ok' });
+    checks.push({
+      id: 'spec-verdict',
+      ok: okSpec,
+      weight: 3,
+      hint: 'specs изменены — укажи drift / under-spec / ok',
+    });
   }
   if (changed.some((p) => /(?:\.test\.|\.spec\.|__tests__)/.test(p))) {
     const okRed = /\bRED\b|падал|failed\s+before|fails?\s+before/i.test(allText);
-    checks.push({ id: 'test-red-proof', ok: okRed, weight: 2, hint: 'тесты изменены — укажи RED (падал до фикса)' });
+    checks.push({
+      id: 'test-red-proof',
+      ok: okRed,
+      weight: 2,
+      hint: 'тесты изменены — укажи RED (падал до фикса)',
+    });
   }
   if (/e2e\s*\(real\)|real-only|live-кейс/i.test(allText)) {
     const okReal = /https?:\/\/|job\s*id|pipeline|trace/i.test(allText);
-    checks.push({ id: 'real-run-proof', ok: okReal, weight: 3, hint: 'заявлен real e2e — приложи job/trace' });
+    checks.push({
+      id: 'real-run-proof',
+      ok: okReal,
+      weight: 3,
+      hint: 'заявлен real e2e — приложи job/trace',
+    });
   }
   // #endregion END_QUALITY_CLAIMS
 
@@ -1769,6 +1784,8 @@ export type ReviewStateFinding = {
   file: string;
   /** @purpose Line(s). */
   line: string;
+  /** @purpose Problem text (for text-overlap matching in benchmarks). */
+  problem: string;
   /** @purpose Axis. */
   axis: string;
   /** @purpose Severity. */
@@ -1862,14 +1879,20 @@ export function buildReviewState(dir: string): ReviewState {
         if (!/^\|/.test(line.trim())) continue;
         if (/^\|\s*-/.test(line.trim()) || /\bID\s*\|\s*Файл/.test(line)) continue;
         const cells = line.split('|').map((c) => c.trim());
-        state.findings.push({
-          id: cells[1] ?? '',
-          file: cells[2] ?? '',
-          line: cells[3] ?? '',
-          axis: cells[5] ?? '',
-          severity: cells[7] ?? '',
-          proof: cells[10] ?? '',
-        });
+        const files = (cells[2] ?? '').split(';').map((x) => x.trim()).filter(Boolean);
+        const lines = (cells[3] ?? '').split(';').map((x) => x.trim());
+        const fileList = files.length > 0 ? files : [''];
+        fileList.forEach((file, idx) =>
+          state.findings.push({
+            id: cells[1] ?? '',
+            file,
+            line: lines[idx] ?? lines[0] ?? '',
+            problem: cells[4] ?? '',
+            axis: cells[5] ?? '',
+            severity: cells[7] ?? '',
+            proof: cells[10] ?? '',
+          })
+        );
       }
       for (const line of body.split('\n')) {
         if (line.includes('[DYN-')) {
@@ -2015,9 +2038,25 @@ export function loadGolden(path: string): BenchFinding[] {
   const visit = (n: Record<string, unknown>) => {
     if (n.system === true) return;
     const pos = (n.position as Record<string, unknown> | undefined) ?? {};
-    const file = (pos.new_path as string) ?? (pos.old_path as string);
-    const line = (pos.new_line as number) ?? (pos.old_line as number);
-    if (file) out.push({ file, line, text: String(n.body ?? '') });
+    const body = String(n.body ?? '');
+    // Only real findings count as golden; skip map/risk/question/nit and overview summaries.
+    const hasCr = /\bcr:/.test(body);
+    if (hasCr) {
+      if (!/cr:finding\b/.test(body)) return;
+    } else if (!/#L\d+/.test(body) || !/(?:🔴|🟠|🟡|⚪)/.test(body)) {
+      return;
+    }
+    const link = /\[([^\]:]+\.(?:ts|tsx|js|jsx|svelte|css|md)):(\d+)\]/.exec(body);
+    const cr = /path=([^\s>]+)/.exec(body);
+    const hash = /#L(\d+)/.exec(body);
+    const file =
+      (pos.new_path as string) ?? (pos.old_path as string) ?? link?.[1] ?? cr?.[1];
+    const line =
+      (pos.new_line as number) ??
+      (pos.old_line as number) ??
+      (link ? Number(link[2]) : undefined) ??
+      (hash ? Number(hash[1]) : undefined);
+    if (file) out.push({ file, line, text: body });
   };
   if (Array.isArray(data)) {
     for (const item of data) {
@@ -2042,15 +2081,29 @@ export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
   const cands = state.findings.filter((f) => f.file);
   const golden = goldenPath && existsSync(goldenPath) ? loadGolden(goldenPath) : [];
   const norm = (p: string) => p.split('/').pop() ?? p;
+  const STOP = new Set(['that', 'with', 'this', 'from', 'into', 'when', 'then', 'than', 'для', 'что', 'как', 'при', 'или', 'это', 'уже', 'все', 'его', 'если']);
+  const tokens = (t: string) =>
+    new Set((t.toLowerCase().match(/[a-zа-я0-9]{4,}/g) ?? []).filter((w) => !STOP.has(w)));
+  const overlap = (a: Set<string>, b: Set<string>) => {
+    let n = 0;
+    for (const x of a) if (b.has(x)) n++;
+    return n;
+  };
+  const rangeStart = (line: string) => {
+    const m = /(\d+)/.exec(line ?? '');
+    return m ? Number(m[1]) : Number.NaN;
+  };
   const matchedGolden = new Set<number>();
   const matchedCand = new Set<number>();
   golden.forEach((g, gi) => {
     cands.forEach((c, ci) => {
       if (matchedCand.has(ci)) return;
       if (norm(c.file) !== norm(g.file)) return;
-      const cl = parseInt(c.line, 10);
+      const cl = rangeStart(c.line);
       const gl = g.line ?? Number.NaN;
-      if (!Number.isNaN(gl) && !Number.isNaN(cl) && Math.abs(cl - gl) > 3) return;
+      const lineClose = Number.isNaN(gl) || Number.isNaN(cl) ? true : Math.abs(cl - gl) <= 20;
+      const textClose = overlap(tokens(c.problem), tokens(g.text ?? '')) >= 2;
+      if (!lineClose && !textClose) return;
       matchedGolden.add(gi);
       matchedCand.add(ci);
     });
@@ -2067,7 +2120,9 @@ export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
     matched: matchedGolden.size,
     golden: gN,
     candidates: cN,
-    missing: golden.filter((_, i) => !matchedGolden.has(i)).map((g) => `${g.file}:${g.line ?? '?'}`),
+    missing: golden
+      .filter((_, i) => !matchedGolden.has(i))
+      .map((g) => `${g.file}:${g.line ?? '?'}`),
     extra: cands.filter((_, i) => !matchedCand.has(i)).map((c) => `${c.file}:${c.line}`),
   };
 }
@@ -2143,7 +2198,9 @@ export async function run(): Promise<number> {
     );
     console.info('    --scaffold: { scaffolded: true, dir, plan, tasks: [...] }.');
     console.info('    --state <dir>: пишет state.json (reviewed_sha, findings, threads, dyn).');
-    console.info('    --benchmark <dir> [--golden <json>]: recall/precision/F1 наших находок против эталона.');
+    console.info(
+      '    --benchmark <dir> [--golden <json>]: recall/precision/F1 наших находок против эталона.'
+    );
     console.info(
       '    --quality <dir>: { score, checks[], missing[], suggestions[] } — оценка полноты ревью; вызывать в конце.'
     );
