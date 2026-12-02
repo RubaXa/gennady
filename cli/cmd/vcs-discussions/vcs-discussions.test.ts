@@ -195,6 +195,71 @@ describe('vcs-discussions run', () => {
   });
 
   // ────────────────────────────────────────────────────────────────────────────
+  // system notes ("changed this line…") are machine markers, not replies
+  // ────────────────────────────────────────────────────────────────────────────
+
+  it('system notes are filtered out and never count as a reply', async () => {
+    mockGetAllImpl = async () => [
+      {
+        id: 201,
+        notes: [
+          {
+            id: 11,
+            author: { username: 'other', name: 'Other' },
+            body: 'real finding',
+            created_at: '2025-02-01T00:00:00Z',
+            position: { new_path: 'a.ts', new_line: 5 },
+          },
+          {
+            id: 12,
+            author: { username: 'author', name: 'Author' },
+            system: true,
+            body: 'changed this line in version 2 of the diff',
+            created_at: '2025-02-02T00:00:00Z',
+          },
+          {
+            id: 13,
+            author: { username: 'author', name: 'Author' },
+            body: 'changed this line in version 3 of the diff',
+            created_at: '2025-02-03T00:00:00Z',
+          },
+        ],
+        resolved: false,
+      },
+      {
+        id: 202,
+        notes: [
+          {
+            id: 21,
+            author: { username: 'author', name: 'Author' },
+            system: true,
+            body: 'added 2 commits',
+            created_at: '2025-02-04T00:00:00Z',
+          },
+        ],
+        resolved: false,
+      },
+    ];
+
+    const result = await captureRun(
+      [
+        ...BASE_ARGS,
+        '--url',
+        'https://gitlab.company.com/group/repo/-/merge_requests/42',
+        '--json',
+      ],
+      () => DEFAULT_CONTEXT
+    );
+
+    const parsed = JSON.parse(result.stdout);
+    assert.strictEqual(result.exitCode, 0);
+    assert.strictEqual(parsed.length, 1, 'a thread with only system notes is dropped');
+    assert.strictEqual(parsed[0].id, 201);
+    assert.strictEqual(parsed[0].notes.length, 1, 'system markers removed from notes');
+    assert.strictEqual(parsed[0].notes[0].id, 11, 'only the human note survives');
+  });
+
+  // ────────────────────────────────────────────────────────────────────────────
   // vcs-discussions --url <URL> --json --my → только дискуссии с моими нотами
   // ────────────────────────────────────────────────────────────────────────────
 

@@ -156,6 +156,7 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
         resultDiscussions = resultDiscussions.filter((d) => {
           const notes = (d.notes as Array<Record<string, unknown>>) ?? [];
           return notes.some((n) => {
+            if (isSystemNote(n)) return false;
             const author = n.author as { username?: string } | undefined;
             return author?.username === me.login;
           });
@@ -195,6 +196,10 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
       }
     }
 
+    // System notes ("changed this line in version N of the diff", approvals, resolves…) are machine
+    // markers, never human replies — drop them, and drop any thread left without a human note.
+    resultDiscussions = resultDiscussions.filter((d) => humanNotes(d).length > 0);
+
     if (jsonFile) {
       // #region START_JSON_FILE — write clean JSON (no banner) to <reportsDir>/discussions.json + compact summary.
       const fullRef = `${context.project}!${resolvedIid}`;
@@ -213,7 +218,7 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
 
       const summary = resultDiscussions.map((d) => {
         const shortId = String(d.id ?? '').slice(0, 8);
-        const notes = (d.notes as Array<Record<string, unknown>> | undefined) ?? [];
+        const notes = humanNotes(d);
         const firstNote = notes[0];
         const author = firstNote?.author as { name?: string; username?: string } | undefined;
         const authorName = author?.name ?? author?.username ?? 'unknown';
@@ -263,7 +268,7 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
 
     for (const d of resultDiscussions) {
       const shortId = String(d.id ?? '').slice(0, 8);
-      const notes = (d.notes as Array<Record<string, unknown>> | undefined) ?? [];
+      const notes = humanNotes(d);
       const firstNote = notes[0];
       if (!firstNote) continue;
 
@@ -297,9 +302,32 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
   deps.exit(0);
 }
 
+/**
+ * @purpose True for a GitLab/GitHub system note — a machine marker, never a human reply.
+ * @invariant `system: true` is authoritative; the body phrase is a fallback for API oddities.
+ * @param note Raw discussion note from the VCS API.
+ * @returns true when the note is a system marker ("changed this line…", approvals, resolves).
+ */
+function isSystemNote(note: Record<string, unknown>): boolean {
+  if (note.system === true) return true;
+  const body = typeof note.body === 'string' ? note.body : '';
+  return /changed this line in version \d+ of the diff/i.test(body);
+}
+
+/**
+ * @purpose Human-authored notes of a discussion — system markers removed.
+ * @param d Raw discussion object.
+ * @returns Notes written by a person (the only ones that count as replies).
+ */
+function humanNotes(d: Record<string, unknown>): Array<Record<string, unknown>> {
+  return ((d.notes as Array<Record<string, unknown>> | undefined) ?? []).filter(
+    (n) => !isSystemNote(n)
+  );
+}
+
 function mapToJson(d: Record<string, unknown>) {
   const shortId = String(d.id ?? '').slice(0, 8);
-  const notes = (d.notes as Array<Record<string, unknown>> | undefined) ?? [];
+  const notes = humanNotes(d);
   const firstNote = notes[0];
   const author = firstNote?.author as { name?: string; username?: string } | undefined;
   const position = firstNote?.position as Record<string, unknown> | undefined;
