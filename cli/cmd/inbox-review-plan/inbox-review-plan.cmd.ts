@@ -1858,7 +1858,7 @@ export function assessReviewQuality(dir: string): QualityResult {
     justification.length > 0 &&
     !justification.startsWith('<!-- FILL') &&
     !/^n\/a/i.test(justification);
-  if (codePlus > 300) {
+  if (codePlus > 1200) {
     checks.push({
       id: 'code-bloat',
       ok: justificationOk,
@@ -1866,7 +1866,7 @@ export function assessReviewQuality(dir: string): QualityResult {
       hint: `код +${codePlus} — обоснуй объём (reachable-узел/декомпозиция), иначе раздутие`,
     });
   }
-  if (testsPlus > 200 && testsPlus > codePlus * 1.5) {
+  if (testsPlus > 400 && testsPlus > codePlus * 2) {
     checks.push({
       id: 'test-bloat',
       ok: false,
@@ -1875,7 +1875,7 @@ export function assessReviewQuality(dir: string): QualityResult {
     });
   }
   const topDirs = new Set(changed.map((p) => p.split('/')[0]));
-  if (filesCount > 40 || topDirs.size > 6) {
+  if (filesCount > 50 || topDirs.size > 5) {
     checks.push({
       id: 'scope-bloat',
       ok: false,
@@ -2427,6 +2427,62 @@ function runOrphans(dir: string): number {
   }
 }
 
+function pct(a: number[], q: number): number {
+  if (a.length === 0) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  return s[Math.min(s.length - 1, Math.floor((q / 100) * (s.length - 1)))];
+}
+
+/**
+ * @purpose Calibrate bloat thresholds from real report contexts (percentiles).
+ * @param root Reports root (default ~/.gennady/agent-inbox/mrs).
+ * @returns Process exit code.
+ */
+function runCalibrate(root: string): number {
+  const files: number[] = [];
+  const codePlus: number[] = [];
+  const testsPlus: number[] = [];
+  const topDirs: number[] = [];
+  if (existsSync(root)) {
+    for (const name of readdirSync(root)) {
+      const ctx = join(root, name, 'report', 'context.json');
+      if (!existsSync(ctx)) continue;
+      try {
+        const c = JSON.parse(readFileSync(ctx, 'utf8')) as {
+          changeset?: {
+            files?: Array<{ path?: string } | string>;
+            byCategory?: Record<string, { plus?: number }>;
+          };
+        };
+        const list = (c.changeset?.files ?? [])
+          .map((f) => (typeof f === 'string' ? f : f.path))
+          .filter((x): x is string => Boolean(x));
+        files.push(list.length);
+        codePlus.push(c.changeset?.byCategory?.code?.plus ?? 0);
+        testsPlus.push(c.changeset?.byCategory?.tests?.plus ?? 0);
+        topDirs.push(new Set(list.map((x) => x.split('/')[0])).size);
+      } catch {
+        /* skip */
+      }
+    }
+  }
+  const out = {
+    samples: files.length,
+    files: { p50: pct(files, 50), p75: pct(files, 75), p90: pct(files, 90) },
+    codePlus: { p50: pct(codePlus, 50), p75: pct(codePlus, 75), p90: pct(codePlus, 90) },
+    testsPlus: { p50: pct(testsPlus, 50), p75: pct(testsPlus, 75), p90: pct(testsPlus, 90) },
+    topDirs: { p50: pct(topDirs, 50), p75: pct(topDirs, 75), p90: pct(topDirs, 90) },
+    recommended: {
+      scopeFiles: pct(files, 75),
+      codePlus: pct(codePlus, 75),
+      topDirs: pct(topDirs, 75),
+      testRatio: 1.5,
+    },
+  };
+  console.info(JSON.stringify(out));
+  return 0;
+}
+
 function runState(dir: string): number {
   const state = buildReviewState(dir);
   const path = join(dir, 'state.json');
@@ -2508,6 +2564,10 @@ export async function run(): Promise<number> {
   }
 
   const validateDir = getFlagValue(argv, '--validate');
+  if (hasFlag(argv, '--calibrate'))
+    return runCalibrate(
+      getFlagValue(argv, '--calibrate') || join(process.env.HOME ?? '', '.gennady/agent-inbox/mrs')
+    );
   const orphansDir = getFlagValue(argv, '--orphans');
   if (orphansDir) return runOrphans(orphansDir);
   const focusDir = getFlagValue(argv, '--focus');

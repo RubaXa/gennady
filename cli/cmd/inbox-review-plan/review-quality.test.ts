@@ -85,8 +85,8 @@ test('quality — bloat (scope/code/test) + reachability', () => {
     join(dir, 'context.json'),
     JSON.stringify({
       changeset: {
-        files: Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.ts` })),
-        byCategory: { code: { plus: 400 }, tests: { plus: 700 } },
+        files: Array.from({ length: 60 }, (_, i) => ({ path: `f${i}.ts` })),
+        byCategory: { code: { plus: 1500 }, tests: { plus: 4000 } },
       },
     })
   );
@@ -96,6 +96,9 @@ test('quality — bloat (scope/code/test) + reachability', () => {
   );
   const r = assessReviewQuality(dir);
   for (const id of ['code-bloat', 'test-bloat', 'scope-bloat', 'reachability']) {
-    assert.ok(r.missing.some((m) => m.startsWith(id)), `${id} missing in ${JSON.stringify(r.missing)}`);
+    assert.ok(
+      r.missing.some((m) => m.startsWith(id)),
+      `${id} missing in ${JSON.stringify(r.missing)}`
+    );
   }
 });
