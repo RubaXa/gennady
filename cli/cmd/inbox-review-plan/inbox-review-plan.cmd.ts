@@ -231,6 +231,11 @@ const TRACK_RULES: Record<
     focus: 'assets — skip review',
     directive: 'code-interrogation',
   },
+  data: {
+    patterns: [/\.sql$/, /(?:^|\/)(?:migrations?|schema)\//, /(?:schema|migration)\.(ts|js)$/],
+    focus: 'Схема/миграции: обратная совместимость, rollback, backfill, идемпотентность, безопасность данных',
+    directive: 'code-interrogation',
+  },
 };
 
 const SECURITY_PATTERNS: RegExp[] = [
@@ -389,6 +394,7 @@ const INLINE_MAX_LINES = 300;
 const TRACK_ORDER = [
   'docs',
   'config',
+  'data',
   'deps',
   'logic',
   'ui',
@@ -405,7 +411,7 @@ const TRACK_ORDER = [
 const GROUP_ORDER: { id: ReviewGroup['id']; names: string[] }[] = [
   { id: 'A', names: ['logic', 'ui', 'tests'] },
   { id: 'B', names: ['deps', 'security'] },
-  { id: 'C', names: ['config', 'contract', 'assets'] },
+  { id: 'C', names: ['config', 'data', 'contract', 'assets'] },
 ];
 
 /**
@@ -1672,12 +1678,22 @@ export function assessReviewQuality(dir: string): QualityResult {
       /* ignore malformed context */
     }
   }
-  checks.push({ id: 'head-sha', ok: headOk, weight: 3, hint: 'README: укажи reviewed head <sha> (diffRefs.head_sha)' });
+  checks.push({
+    id: 'head-sha',
+    ok: headOk,
+    weight: 3,
+    hint: 'README: укажи reviewed head <sha> (diffRefs.head_sha)',
+  });
 
   const anchorOk = rows.every(
     (r) => /\.(?:ts|tsx|js|jsx|svelte|css|md|json)\b/.test(r) && /\d/.test(r)
   );
-  checks.push({ id: 'code-anchor', ok: anchorOk, weight: 2, hint: 'у каждого кандидата — путь файла и строка (file#L)' });
+  checks.push({
+    id: 'code-anchor',
+    ok: anchorOk,
+    weight: 2,
+    hint: 'у каждого кандидата — путь файла и строка (file#L)',
+  });
 
   const hardUnproven = rows.filter((r) => /blocker/i.test(r) && !/proven/i.test(r));
   const hardFail = hardUnproven.length > 0;
@@ -1696,6 +1712,143 @@ export function assessReviewQuality(dir: string): QualityResult {
   const score = hardFail ? 0 : baseScore;
   const missing = checks.filter((c) => !c.ok).map((c) => `${c.id}: ${c.hint}`);
   return { score, checks, missing, suggestions: missing, hardFail };
+}
+
+/** @purpose One discussion thread recorded in the review state. */
+export type ReviewStateThread = {
+  /** @purpose Full discussion id. */
+  id: string;
+  /** @purpose Short id (first 8 chars). */
+  shortId: string;
+  /** @purpose Whether resolved on the VCS. */
+  resolved: boolean;
+  /** @purpose First human author username. */
+  author?: string;
+  /** @purpose File the thread is attached to. */
+  file?: string;
+  /** @purpose Line the thread is attached to. */
+  line?: number;
+};
+
+/** @purpose One candidate finding recorded from the task files. */
+export type ReviewStateFinding = {
+  /** @purpose Finding id (e.g. F1 / C1). */
+  id: string;
+  /** @purpose File. */
+  file: string;
+  /** @purpose Line(s). */
+  line: string;
+  /** @purpose Axis. */
+  axis: string;
+  /** @purpose Severity. */
+  severity: string;
+  /** @purpose Proof verdict. */
+  proof: string;
+};
+
+/** @purpose Structured per-MR review state (machine source; HISTORY stays the append-only log). */
+export type ReviewState = {
+  /** @purpose MR ref. */
+  ref: string;
+  /** @purpose Role. */
+  myRole?: string;
+  /** @purpose Reviewed head SHA. */
+  reviewedHeadSha?: string;
+  /** @purpose ISO timestamp. */
+  updatedAt: string;
+  /** @purpose Head-change kind from inbox-context. */
+  headChanged?: unknown;
+  /** @purpose Threads snapshot. */
+  threads: ReviewStateThread[];
+  /** @purpose Findings snapshot. */
+  findings: ReviewStateFinding[];
+  /** @purpose DYN obligations: total and answered. */
+  dyn: { total: number; answered: number };
+};
+
+/**
+ * @purpose Build a structured review state from report files (context/discussions/tasks).
+ * @param dir Per-MR report dir.
+ * @returns Machine-readable state; best-effort (missing files yield empty sections).
+ * @sideEffect Reads report files only; no writes.
+ */
+export function buildReviewState(dir: string): ReviewState {
+  const state: ReviewState = {
+    ref: '',
+    updatedAt: new Date().toISOString(),
+    threads: [],
+    findings: [],
+    dyn: { total: 0, answered: 0 },
+  };
+  const ctxPath = join(dir, 'context.json');
+  if (existsSync(ctxPath)) {
+    try {
+      const ctx = JSON.parse(readFileSync(ctxPath, 'utf8')) as {
+        ref?: string;
+        myRole?: string;
+        headChanged?: unknown;
+        worktree?: { diffRefs?: { head_sha?: string } };
+      };
+      state.ref = ctx.ref ?? '';
+      state.myRole = ctx.myRole;
+      state.reviewedHeadSha = ctx.worktree?.diffRefs?.head_sha;
+      state.headChanged = ctx.headChanged;
+    } catch {
+      /* ignore malformed context */
+    }
+  }
+  const discPath = join(dir, 'discussions.json');
+  if (existsSync(discPath)) {
+    try {
+      const discs = JSON.parse(readFileSync(discPath, 'utf8')) as Array<Record<string, unknown>>;
+      state.threads = discs.map((d) => {
+        const notes = ((d.notes as Array<Record<string, unknown>>) ?? []).filter(
+          (n) => n.system !== true && !/changed this line/i.test(String(n.body ?? ''))
+        );
+        const first = notes[0] ?? {};
+        const author =
+          (first.username as string) ??
+          (first.author as { username?: string } | undefined)?.username;
+        return {
+          id: String(d.id ?? ''),
+          shortId: String(d.id ?? '').slice(0, 8),
+          resolved: d.resolved === true,
+          author,
+          file: first.file as string | undefined,
+          line: first.line as number | undefined,
+        };
+      });
+    } catch {
+      /* ignore malformed discussions */
+    }
+  }
+  const tasksDir = join(dir, 'tasks');
+  if (existsSync(tasksDir)) {
+    for (const f of readdirSync(tasksDir).filter((x) => x.endsWith('.task.md'))) {
+      const body = readFileSync(join(tasksDir, f), 'utf8');
+      const cand = extractSection(body, 'Кандидаты') ?? '';
+      for (const line of cand.split('\n')) {
+        if (!/^\|/.test(line.trim())) continue;
+        if (/^\|\s*-/.test(line.trim()) || /\bID\s*\|\s*Файл/.test(line)) continue;
+        const cells = line.split('|').map((c) => c.trim());
+        state.findings.push({
+          id: cells[1] ?? '',
+          file: cells[2] ?? '',
+          line: cells[3] ?? '',
+          axis: cells[5] ?? '',
+          severity: cells[7] ?? '',
+          proof: cells[10] ?? '',
+        });
+      }
+      for (const line of body.split('\n')) {
+        if (line.includes('[DYN-')) {
+          state.dyn.total++;
+          if (/→\s*(?:✅|❗|➖)/.test(line)) state.dyn.answered++;
+        }
+      }
+    }
+  }
+  return state;
 }
 
 // #endregion END_VALIDATE
@@ -1786,7 +1939,22 @@ function runQuality(dir: string): number {
 }
 
 /**
- * @purpose CLI entry for `inbox-review-plan`: dispatches --help / --scaffold / --validate / --quality / default-plan modes off `process.argv`.
+ * @purpose Write a structured state.json for a review report and print a compact summary.
+ * @param dir Per-MR report dir.
+ * @returns Process exit code (0).
+ */
+function runState(dir: string): number {
+  const state = buildReviewState(dir);
+  const path = join(dir, 'state.json');
+  writeFileSync(path, JSON.stringify(state, null, 2));
+  console.info(
+    JSON.stringify({ state: path, findings: state.findings.length, threads: state.threads.length, dyn: state.dyn })
+  );
+  return 0;
+}
+
+/**
+ * @purpose CLI entry for `inbox-review-plan`: dispatches --help / --scaffold / --validate / --quality / --state / default-plan modes off `process.argv`.
  * @returns Process exit code — 0 on success, non-zero on argument, worktree, or validation errors.
  */
 export async function run(): Promise<number> {
@@ -1834,6 +2002,7 @@ export async function run(): Promise<number> {
       '    Трек docs (спецификация + граф) идёт первым всегда, даже без изменённых документов; порядок треков фиксирован.'
     );
     console.info('    --scaffold: { scaffolded: true, dir, plan, tasks: [...] }.');
+    console.info('    --state <dir>: пишет state.json (reviewed_sha, findings, threads, dyn).');
     console.info(
       '    --quality <dir>: { score, checks[], missing[], suggestions[] } — оценка полноты ревью; вызывать в конце.'
     );
@@ -1847,6 +2016,8 @@ export async function run(): Promise<number> {
   }
 
   const validateDir = getFlagValue(argv, '--validate');
+  const stateDir = getFlagValue(argv, '--state');
+  if (stateDir) return runState(stateDir);
   const qualityDir = getFlagValue(argv, '--quality');
   if (qualityDir) return runQuality(qualityDir);
   if (validateDir) return await runValidate(argv, validateDir);

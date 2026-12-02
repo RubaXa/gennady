@@ -244,7 +244,8 @@
     </Axiom>
     <Axiom id="AX_REVIEW_STATE">
       Состояние MR в report dir (`state.json`): reviewed_sha, стабильные ID находок, привязка тредов; обзор/риск —
-      versioned threads (`map v1/v2`, `risk v1`), чтобы переживать дописывание.
+      versioned threads (`map v1/v2`, `risk v1`), чтобы переживать дописывание. Машинный источник — `inbox-review-plan --state <dir>`
+      → `state.json`; `HISTORY.md` — журнал, не источник истины.
     </Axiom>
     <Axiom id="AX_REGRESSION_FROM_FIXES">
       После правок проверить, что фиксы не привнесли нового (regression-from-fixes) — не только «проблема закрыта».
