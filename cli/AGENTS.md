@@ -25,6 +25,7 @@
 | vcs-worktree      | [cmd/vcs-worktree/](cmd/vcs-worktree/)           | Подготовка read-only git worktree для MR review                                     |
 | inbox             | [cmd/inbox/](cmd/inbox/)                         | Интерактивный разбор входящих GitLab MR                                             |
 | inbox-context     | [cmd/inbox-context/](cmd/inbox-context/)         | Атомарный сбор контекста MR (worktree+changeset+threads)                            |
+| dup-check         | [cmd/dup-check/](cmd/dup-check/)                 | Дубли (jscpd) + прирост SLOC в изменённых файлах MR                                 |
 | review-verify     | [cmd/review-verify/](cmd/review-verify/)         | Верификация по MR (общий core: [cmd/review/](cmd/review/))                          |
 | review-issues     | [cmd/review-issues/](cmd/review-issues/)         | XML-артефакт issues по MR (общий core: [cmd/review/](cmd/review/))                  |
 | resolve-conflicts | [cmd/resolve-conflicts/](cmd/resolve-conflicts/) | Генерация prompt для confidence-aware разрешения merge-конфликтов                   |

@@ -98,7 +98,17 @@ if (restArgs.some((a) => helpFlags.has(a))) {
         '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree> --base <sha>'
       );
       console.info(
-        '  Возвращает ReviewPlan { mode, tracks[] } с готовым планом диспетчеризации сабагентов.'
+        '  Возвращает ReviewPlan { barrier: docs, tracks[], groups[] } — docs-барьер, затем параллельные группы A/B/C; фиксированный порядок внутри групп.'
+      );
+      helpLoaded = true;
+      break;
+    case 'dup-check':
+      console.info('gennady dup-check — дубли (jscpd) и прирост SLOC в изменённых файлах MR');
+      console.info(
+        '  npx tsx ~/Developer/gennady/cli/gennady.ts dup-check --path <worktree> --base <sha> [--files a,b]'
+      );
+      console.info(
+        '  Возвращает JSON { files[], summary } — дубли (new/existing) + прирост SLOC и флаг обоснования объёма.'
       );
       helpLoaded = true;
       break;
@@ -304,6 +314,10 @@ switch (command) {
 
   case 'inbox-review-plan':
     await import('./cmd/inbox-review-plan/index.ts');
+    break;
+
+  case 'dup-check':
+    await import('./cmd/dup-check/index.ts');
     break;
 
   case 'inbox-eval':

@@ -1,6 +1,6 @@
 # cli/cmd — Команды CLI
 
-28 команд для AI-агентов: работа с git, генерация commit-сообщений, ревью, merge-конфликты, линтинг, навигация по коду, синхронизация, мониторинг, покрытие тестами, VCS-операции (GitLab MR).
+29 команд для AI-агентов: работа с git, генерация commit-сообщений, ревью, merge-конфликты, линтинг, навигация по коду, синхронизация, мониторинг, покрытие тестами, VCS-операции (GitLab MR).
 
 ---
 
@@ -217,6 +217,7 @@ npx gennady peer send TestClaudeSess "Начни рефакторинг моду
 | `vcs-worktree`      | Подготовка read-only git worktree для MR review                                        |
 | `inbox`             | Интерактивный разбор входящих GitLab MR                                                |
 | `inbox-context`     | Атомарный сбор контекста MR (worktree+changeset+threads)                               |
+| `dup-check`         | Дубли (jscpd) + прирост SLOC в изменённых файлах MR                                    |
 | `run`               | Запуск задания через AI-движок (opencode)                                              |
 | `resolve-conflicts` | Промпт для AI-разрешения merge-конфликтов                                              |
 | `remote-console`    | Зеркалирование браузерной консоли в stdout                                             |
