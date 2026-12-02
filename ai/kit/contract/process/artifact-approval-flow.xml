@@ -6,7 +6,9 @@
      checks, and receives one fresh independent semantic review of the current artifacts. The author
      resolves findings. Any semantic edit invalidates the old review and requires one fresh review
      of the changed set. The operator then approves the specs themselves and the canonical specs
-     record `ARTIFACT_APPROVAL_MARKER` approval #1.
+     record `ARTIFACT_APPROVAL_MARKER` approval #1. The light `feature` and `fix` flows keep both
+     halves in the other order — operator decision first, one independent review of the diff
+     after — and approval #1 holds only when both are recorded.
   2. **Ticket approval.** Actual tickets and indexes exist, each ticket passes the mechanical
      authoring check, and one fresh independent reviewer checks the complete actual ticket set
      against the approved specs. The operator then approves task decomposition and the test plan in

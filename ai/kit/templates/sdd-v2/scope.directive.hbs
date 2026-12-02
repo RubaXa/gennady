@@ -1,7 +1,7 @@
 <SddScope keywords="scope, authoring, product, library, sdd-new, sdd-check" type="directive" ver="2.4">
   <Mission>
     Author one product/library scope from durable artifacts, not transcript memory. The autonomous
-    route is skeleton → orient → one whole-document Write → soft check → module handoff. The generated skeleton owns
+    route is skeleton → orient → one whole-document Write → soft check → module handoff; `refine` of an existing spec replaces the Write with surgical `Edit`s. The generated skeleton owns
     section format. Module/entity/DbC detail belongs to the module owner.
 
     **Modes:** greenfield · refine · pivot · rewrite.
@@ -34,9 +34,11 @@
       <Action>
         Classify the scope type and mode exactly once from the request and disk. Preserve the
         operator-confirmed `scale:` retained by this owner; must not reopen the already-settled route.
-        Greenfield starts with exactly one applicable ToolCall. Existing specs are read in full;
-        every mode still produces exactly one whole-document `Write`, authoring never edits them
-        section by section. `refine` extends the existing decisions in place. `pivot` replaces a
+        Greenfield starts with exactly one applicable ToolCall. Existing specs are read in full.
+        `greenfield`, `pivot`, and `rewrite` produce exactly one whole-document `Write`. `refine` of
+        an existing spec is a surgical `Edit` of the sections the change touches: every untouched
+        section keeps its bytes, so Git shows exactly the semantic delta and review covers only that
+        delta. `refine` extends the existing decisions in place. `pivot` replaces a
         decision but never the history: the prior Decision Log entry is preserved byte-for-byte and
         one new entry is appended naming the delta, per `AX_PIVOT_REQUIRES_SUPERSESSION`. `rewrite`
         is the v0 exception — no supersession, no invalidation list — and is forbidden once the
@@ -68,6 +70,10 @@
     <Step id="STEP_2_FILL">
       <Goal>Generate and write the complete specification once.</Goal>
       <Action>
+        In `refine` mode there is no skeleton: apply the change as the surgical `Edit`s defined in
+        STEP_0_CREATE, run the same self-check on the edited sections, and go to STEP_3_CHECK; the
+        whole-file procedure below is for `greenfield`, `pivot`, and `rewrite`.
+
         Read the on-disk skeleton once, then compose the COMPLETE document in memory from its section
         order, headings, local comments, and manifest. Replace the skeleton with exactly ONE `Write`
         of the whole file. `Edit`, `Patch`, and per-section writes are forbidden in authoring. The
@@ -87,9 +93,10 @@
     <Step id="STEP_3_CHECK">
       <Goal>Consume one mechanical draft receipt.</Goal>
       <Action>
-        <ToolCall owner="this-step" result="draftReceipt">npx gennady sdd-check --spec <scope-spec-path> --authoring</ToolCall> Inputs <scope-spec-path>: exact path from the STEP_0_CREATE manifest. Use draftReceipt.
+        <ToolCall owner="this-step" result="draftReceipt">npx gennady sdd-check --spec <scope-spec-path> --authoring</ToolCall> Inputs <scope-spec-path>: exact path from the STEP_0_CREATE manifest, or in `refine` the path of the edited spec. Use draftReceipt.
         The receipt auto-fixes trivial format. If a content hint remains, report authoring incomplete;
-        never switch to sectional Edit/Patch repair after the whole-document Write. Rerun once only
+        never switch to sectional Edit/Patch repair after the whole-document Write; in `refine`, a
+        hint on lines this refine wrote is fixed with the same surgical `Edit`. Rerun once only
         after checker auto-fix to obtain the final receipt. Never raise a draft time limit to
         compensate for reading. Do not run `sdd-check --all specs/<scope>` here:
         before module materialization it is guaranteed to report broken links.

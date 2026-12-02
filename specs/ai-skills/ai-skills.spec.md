@@ -36,7 +36,7 @@ library
 
 Навыки разрабатываются в `ai/skills/`, деплоятся в проекты через `npx gennady sync-skills` в `.claude/skills/`. Директивы — в `ai/directives/`, переиспользуются между навыками.
 
-12 навыков: 8 SDD (`sdd` — единая дверь-роутер, `sdd-scaffold`, `sdd-execute` — включая batch-режим intent'ом внутри навыка, `sdd-audit`, `sdd-check`, `sdd-code-review`, `sdd-critic`, `sdd-reconcile` — режимы fix и from-code) + 4 non-SDD (`agent-inbox`, `opencode-get-session`, `prd-interview`, `workspace-permission-setup`). `agent-inbox` — продуктовый навык-оркестратор над командами `inbox`/`vcs-worktree`/`vcs-reply`; принадлежит scope [`agent-inbox`](../agent-inbox/agent-inbox.spec.md), здесь учтён как навык. См. D-005/D-006/D-007 — состав набора менялся после первичного discovery (`alt-opinion` удалён — см. D-006; `sdd-hooks-install` удалён — см. D-007).
+15 навыков: 10 SDD (`sdd` — единая дверь-роутер, `sdd-scaffold`, `sdd-execute` — включая batch-режим intent'ом внутри навыка, `sdd-audit`, `sdd-check`, `sdd-code-review`, `sdd-critic`, `sdd-reconcile` — режимы fix и from-code, `sdd-feature` и `sdd-bugfix` — лёгкие маршруты) + 5 non-SDD (`agent-inbox`, `opencode-get-session`, `prd-interview`, `session-context-recover`, `workspace-permission-setup`). `agent-inbox` — продуктовый навык-оркестратор над командами `inbox`/`vcs-worktree`/`vcs-reply`; принадлежит scope [`agent-inbox`](../agent-inbox/agent-inbox.spec.md), здесь учтён как навык. См. D-005/D-006/D-007 — состав набора менялся после первичного discovery (`alt-opinion` удалён — см. D-006; `sdd-hooks-install` удалён — см. D-007).
 
 <!--/SECTION:VISION-->
 
@@ -376,7 +376,7 @@ Spec hierarchy is materialized at `specs/ai-skills/`. Module specs are at `specs
 
 ### 8.1 Modules
 - [`skill-contract`](./skill-contract/skill-contract.spec.md) — Контракт навыка: frontmatter, naming, паттерны активации, файловая структура
-- [`sdd-skills`](./sdd-skills/sdd-skills.spec.md) — 8 SDD-навыков: полный воркфлоу Specification-Driven Development
+- [`sdd-skills`](./sdd-skills/sdd-skills.spec.md) — 10 SDD-навыков: полный воркфлоу Specification-Driven Development
 - [`directive-assembly`](./directive-assembly/directive-assembly.spec.md) — Ленивая сборка SDD-директив: скелет + пакеты шагов, доставляемые путём+Read (CLI-инструмент `sdd-step`, scope `cli`, — отложенный инструмент, DEFERRED_DECISION), рядом с существующей monolith-сборкой
 
 `alt-opinion` (CLI-delegation модуль) удалён — см. D-006.

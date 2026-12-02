@@ -1,7 +1,8 @@
 <SddModule keywords="module, authoring, decomposition, entity, dbc, sdd-new, sdd-check" type="directive" ver="2.4">
   <Mission>
     Materialize the smallest cohesive module hierarchy from an actual scope draft. The autonomous
-    route is skeleton → orient → one whole-document Write → soft check → handoff. Tasks belong to
+    route is skeleton → orient → one whole-document Write → soft check → handoff; `refine` of an existing module
+    replaces the Write with surgical `Edit`s. Tasks belong to
     scaffold; dialogue ceremony belongs to the optional interactive profile.
   </Mission>
 
@@ -70,7 +71,10 @@
     <Step id="STEP_0_CREATE">
       <Goal>Create actual module artifacts first.</Goal>
       <Action>
-        Resolve initial/add/refine from disk once. For each new cohesive module, call the ToolCall
+        Resolve initial/add/refine from disk once. `refine` of an existing module spec is a surgical
+        `Edit` of the sections the change touches: every untouched section keeps its bytes, so Git
+        shows exactly the semantic delta and review covers only that delta; it needs no `sdd-new`
+        call. For each new cohesive module, call the ToolCall
         before reading optional formats. A function/fix scope creates one Function/Service module
         without invented Port or parallel owner.
         <ToolCall owner="this-step" result="moduleManifest">npx gennady sdd-new module --scope <scope> --module <module></ToolCall> Inputs <scope>, <module>: scope and cohesive module name resolved in this step. Use moduleManifest.
@@ -96,6 +100,11 @@
     <Step id="STEP_2_FILL">
       <Goal>Generate and write the complete module specification once.</Goal>
       <Action>
+        In `refine` mode there is no skeleton: apply the surgical `Edit`s defined in STEP_0_CREATE,
+        run the same self-check on the edited sections, and go to STEP_3_RECONCILE_MAP. The
+        whole-file procedure below is for a new module; `AX_REFINE_MODULE_PRESERVES_CONTRACTS` at
+        its end governs every refine and is applied before the first `Edit`.
+
         Read the on-disk skeleton once and compose the COMPLETE module document in memory. Before
         writing, run the self-check pass per `AX_ARTIFACT_STYLE_SELF_CHECK`. Replace
         the skeleton with exactly ONE `Write` of the whole file. `Edit`, `Patch`, and per-section
@@ -122,16 +131,19 @@
       <Action>
         Validate that the scope's already generated whole document names the exact relative module
         links and dependency direction. Do not patch its Module Map here: the scope writer owns that
-        map, and authoring never creates a second sectional writer.
+        map, and authoring never creates a second sectional writer. In `refine`, a module link or
+        dependency direction the map no longer matches is handed to the scope owner as a `refine`
+        of the scope spec.
       </Action>
     </Step>
 
     <Step id="STEP_4_CHECK">
       <Goal>Consume mechanical draft receipts.</Goal>
       <Action>
-        <ToolCall owner="this-step" result="moduleReceipt">npx gennady sdd-check --spec <module-spec-path> --authoring</ToolCall> Inputs <module-spec-path>: exact path from moduleManifest. Use moduleReceipt.
+        <ToolCall owner="this-step" result="moduleReceipt">npx gennady sdd-check --spec <module-spec-path> --authoring</ToolCall> Inputs <module-spec-path>: exact path from moduleManifest, or in `refine` the path of the edited module spec. Use moduleReceipt.
         The receipt auto-fixes trivial format. If a content hint remains, report authoring incomplete;
-        never switch to sectional Edit/Patch repair. Rerun once only after checker auto-fix for the
+        never switch to sectional Edit/Patch repair of a new document; in `refine`, a hint on lines
+        this refine wrote is fixed with the same surgical `Edit`. Rerun once only after checker auto-fix for the
         final receipt. For scale=function|fix, check
         the scope and its one module in this same pass and treat both receipts as one manifest result.
       </Action>
