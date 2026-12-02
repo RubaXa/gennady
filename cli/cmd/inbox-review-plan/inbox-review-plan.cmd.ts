@@ -1483,6 +1483,138 @@ export function validateReviewReports(
   return errors.length > 0 ? { ok: false, errors } : { ok: true };
 }
 
+/** @purpose One deterministic quality check over a review report. */
+export type QualityCheck = {
+  /** @purpose Stable check id, e.g. `dyn-answered`. */
+  id: string;
+  /** @purpose Whether the check passed. */
+  ok: boolean;
+  /** @purpose Weight in the total score. */
+  weight: number;
+  /** @purpose Actionable hint shown when the check fails. */
+  hint: string;
+};
+
+/** @purpose Deterministic review-quality assessment (score + what is missing). */
+export type QualityResult = {
+  /** @purpose Weighted completeness score, 0–100. */
+  score: number;
+  /** @purpose Per-check results with weights and hints. */
+  checks: QualityCheck[];
+  /** @purpose Failed checks as actionable hints. */
+  missing: string[];
+  /** @purpose Next-step suggestions (same as missing, kept explicit). */
+  suggestions: string[];
+};
+
+/**
+ * @purpose Assess how completely a review report is filled; the agent calls this before finishing.
+ * @param dir Per-MR report dir (PLAN.md, tasks/*.task.md, README.md, optional context.json/discussions.json).
+ * @returns Score 0–100, per-check results, missing hints and next-step suggestions.
+ * @sideEffect Reads report files only; no writes.
+ */
+export function assessReviewQuality(dir: string): QualityResult {
+  const checks: QualityCheck[] = [];
+  const tasksDir = join(dir, 'tasks');
+  const taskFiles = existsSync(tasksDir)
+    ? readdirSync(tasksDir)
+        .filter((f) => f.endsWith('.task.md'))
+        .map((f) => join(tasksDir, f))
+    : [];
+  const bodies = taskFiles.map((p) => readFileSync(p, 'utf8'));
+  const readmePath = join(dir, 'README.md');
+  const readme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : '';
+
+  const filled = bodies.length > 0 && bodies.every((b) => /status:\s*filled/.test(b));
+  checks.push({ id: 'tasks-filled', ok: filled, weight: 3, hint: 'task-файлы не filled — прогони треки до конца' });
+
+  const dynBad = bodies.some((b) =>
+    b.split('\n').some((l) => l.includes('[DYN-') && !/→\s*(?:✅|❗|➖)/.test(l))
+  );
+  checks.push({ id: 'dyn-answered', ok: !dynBad, weight: 3, hint: 'есть неотвеченные [DYN-*] — дай ✅/❗/➖' });
+
+  const section = (name: string) => (extractSection(readme, name) ?? '').trim();
+  const filledSection = (name: string) => {
+    const s = section(name);
+    return s.length > 0 && !s.startsWith('<!-- FILL');
+  };
+  const ladder =
+    filledSection('Карта изменения') &&
+    filledSection('Архитектура') &&
+    filledSection('Поведение') &&
+    filledSection('Сценарии');
+  checks.push({ id: 'ladder', ok: ladder, weight: 3, hint: 'README: нужна карта изменения + C4 + поведение + сценарии' });
+
+  const checksLine = readme.split('\n').find((l) => l.includes('**Проверки:**')) ?? '';
+  const gauges = ['🚦', '🔀', '🔁', '🧪'].every((g) => checksLine.includes(g));
+  checks.push({ id: 'checks-line', ok: gauges, weight: 2, hint: '**Проверки:** должен нести 🚦🔀🔁🧪' });
+
+  const doneLine = /\*\*DONE:\*\*/.test(readme);
+  checks.push({ id: 'done-line', ok: doneLine, weight: 2, hint: 'добавь **DONE:** (треды/боты/пайплайн/конфликты/открыто)' });
+
+  const cand = extractSection(readme, 'Кандидаты') ?? '';
+  const rows = cand
+    .split('\n')
+    .filter((l) => /^\|/.test(l.trim()))
+    .filter((l) => !/^\|\s*-/.test(l.trim()) && !/ID\s*\|\s*Файл/.test(l));
+  const proofOk = rows.every((r) => /proven|plausible/.test(r));
+  checks.push({ id: 'candidates-proof', ok: proofOk, weight: 3, hint: 'у каждого кандидата нужен proof (proven|plausible)' });
+
+  let threadsOk = true;
+  let threadsHint = '';
+  const discPath = join(dir, 'discussions.json');
+  if (existsSync(discPath)) {
+    try {
+      const ctxPath = join(dir, 'context.json');
+      const myLogin = existsSync(ctxPath)
+        ? ((JSON.parse(readFileSync(ctxPath, 'utf8')) as { myLogin?: string }).myLogin ?? 'k.lebedev')
+        : 'k.lebedev';
+      const discs = JSON.parse(readFileSync(discPath, 'utf8')) as Array<Record<string, unknown>>;
+      const unanswered = discs.filter((d) => {
+        if (d.resolved === true) return false;
+        const notes = ((d.notes as Array<Record<string, unknown>>) ?? []).filter(
+          (n) => n.system !== true && !/changed this line/i.test(String(n.body ?? ''))
+        );
+        const mine = notes.some(
+          (n) =>
+            ((n.username as string) ??
+              (n.author as { username?: string } | undefined)?.username) === myLogin
+        );
+        return notes.length > 0 && !mine;
+      });
+      threadsOk = unanswered.length === 0;
+      threadsHint = threadsOk ? '' : `не отвечено в тредах: ${unanswered.length} — ответь или объясни`;
+    } catch {
+      /* ignore malformed discussions */
+    }
+  }
+  checks.push({ id: 'threads-answered', ok: threadsOk, weight: 3, hint: threadsHint || 'треды: все, где нужен мой ответ, отвечены' });
+
+  const logicLike = taskFiles.filter((p) => /(logic|review)\.task\.md$/.test(p));
+  const dupOk = logicLike.every((p) => {
+    const b = readFileSync(p, 'utf8');
+    const d = (extractSection(b, 'Дубли') ?? '').trim();
+    const s = (extractSection(b, 'Обоснование объёма') ?? '').trim();
+    return d.length > 0 && s.length > 0 && !d.startsWith('<!-- FILL') && !s.startsWith('<!-- FILL');
+  });
+  if (logicLike.length > 0)
+    checks.push({ id: 'dup-sloc', ok: dupOk, weight: 2, hint: 'logic: заполни «Дубли» и «Обоснование объёма»' });
+
+  const testLike = taskFiles.filter((p) => /(tests|review)\.task\.md$/.test(p));
+  const reachOk = testLike.every((p) => {
+    const t = (extractSection(readFileSync(p, 'utf8'), 'Достижимость тестов') ?? '').trim();
+    return t.length > 0 && !t.startsWith('<!-- FILL');
+  });
+  if (testLike.length > 0)
+    checks.push({ id: 'tests-reachability', ok: reachOk, weight: 2, hint: 'tests: заполни «Достижимость тестов»' });
+
+  const totalW = checks.reduce((a, c) => a + c.weight, 0);
+  const gotW = checks.reduce((a, c) => a + (c.ok ? c.weight : 0), 0);
+  const score = totalW ? Math.round((gotW / totalW) * 100) : 0;
+  const missing = checks.filter((c) => !c.ok).map((c) => `${c.id}: ${c.hint}`);
+  return { score, checks, missing, suggestions: missing };
+}
+
 // #endregion END_VALIDATE
 
 // #region START_MAIN
@@ -1560,7 +1692,18 @@ async function runValidate(argv: string[], dir: string): Promise<number> {
 }
 
 /**
- * @purpose CLI entry for `inbox-review-plan`: dispatches --help / --scaffold / --validate / default-plan modes off `process.argv`.
+ * @purpose Print a deterministic quality assessment for a review report; exit non-zero below threshold.
+ * @param dir Per-MR report dir.
+ * @returns Process exit code — 0 when score ≥ 80, else 1.
+ */
+function runQuality(dir: string): number {
+  const result = assessReviewQuality(dir);
+  console.info(JSON.stringify(result));
+  return result.score >= 80 ? 0 : 1;
+}
+
+/**
+ * @purpose CLI entry for `inbox-review-plan`: dispatches --help / --scaffold / --validate / --quality / default-plan modes off `process.argv`.
  * @returns Process exit code — 0 on success, non-zero on argument, worktree, or validation errors.
  */
 export async function run(): Promise<number> {
@@ -1608,6 +1751,7 @@ export async function run(): Promise<number> {
       '    Трек docs (спецификация + граф) идёт первым всегда, даже без изменённых документов; порядок треков фиксирован.'
     );
     console.info('    --scaffold: { scaffolded: true, dir, plan, tasks: [...] }.');
+    console.info('    --quality <dir>: { score, checks[], missing[], suggestions[] } — оценка полноты ревью; вызывать в конце.');
     console.info(
       '    --validate: { ok: true } либо { ok: false, errors: [{ file, error }] }, exit ≠ 0 при ошибках.'
     );
@@ -1618,6 +1762,8 @@ export async function run(): Promise<number> {
   }
 
   const validateDir = getFlagValue(argv, '--validate');
+  const qualityDir = getFlagValue(argv, '--quality');
+  if (qualityDir) return runQuality(qualityDir);
   if (validateDir) return await runValidate(argv, validateDir);
 
   if (hasFlag(argv, '--scaffold')) return await runScaffold(argv);

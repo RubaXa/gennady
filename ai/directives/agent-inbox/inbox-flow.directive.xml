@@ -665,12 +665,14 @@
     | 8 | Synthesis | README + HISTORY | golden skeleton, 4 схемы, `**Проверки:**` + `**DONE:**` | validate filled FAIL → STOP |
     | 9 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
     | 10 | Post/threads | posting-rules | ThreadDecisionGraph + ReplyTypes; DM после тредов | Ask; публикация только после ✅ |
+    | 11 | Quality gate | report dir | `inbox-review-plan --quality <dir>` → `{score, missing[]}` | score < 80 или `missing[]` не пуст → НЕ завершать, устрани |
 
     ## Essential rules (не терять)
     - **Load map (lazy):** visual-vocabulary (change map) · specification (docs) · test (tests/logic) · arch+code (review) · contract (contract track) · golden (synthesis) · update-review (fast_forward + мой review) · posting-rules + writing-style (posting). `reply_needed` — только posting-rules.
     - **Barrier + binding:** docs первым; воркер = (этот MR, одна единица docs/группа); воркеры не видят друг друга; анализ НЕ в этой сессии (`AX_INDEPENDENT_ANALYSIS`). Первое действие воркера — `ls <worktree>`.
     - **Long grep list → `--all`:** discussions `--all`; diff `--numstat`; pipeline `--all --json`; retry ≤1 с логом (`AX_FLAKY_EVIDENCE`).
     - **DYN:** каждый `[DYN-*]` в task-файле → вердикт (✅/❗/➖); не ответили → `--validate` fail.
+    - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь.
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.
     - **Chat = проекция README:** виджет или ASCII; Mermaid в чат нельзя; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = 4 прибора (🚦 пайплайн · 🔀 конфликты · 🔁 jscpd · 🧪 тесты) + `DONE:`.
@@ -691,6 +693,7 @@
     | 4 схемы + manifest; `Проверки:` 🚦🔀🔁🧪 + `DONE:` | □ |
     | header/footer `[ref](webUrl)`; Артефакты; только pushed head | □ |
     | нет неотвеченных `[DYN-*]` (каждый → ✅/❗/➖) | □ |
+    | `--quality` ≥ 80 и `missing[]` пуст | □ |
     Any □ empty → go back (H_NO_REVIEW_PLAN, если task files не материализованы).
   </ReviewPipeline>
 </InboxFlow>

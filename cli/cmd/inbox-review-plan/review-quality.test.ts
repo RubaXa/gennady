@@ -1,0 +1,45 @@
+// @file: Review-quality gate tests — deterministic score/missing checks over a report dir.
+// @consumers: inbox-review-plan (--quality)
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { assessReviewQuality } from './inbox-review-plan.cmd.ts';
+
+function fixture(status = 'filled') {
+  const dir = mkdtempSync(join(tmpdir(), 'quality-'));
+  mkdirSync(join(dir, 'tasks'));
+  writeFileSync(join(dir, 'PLAN.md'), '---\nheadSha: abc\n---\n');
+  writeFileSync(
+    join(dir, 'tasks', 'logic.task.md'),
+    `---\nstatus: ${status}\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Дубли\nn/a\n\n## Обоснование объёма\nn/a\n`
+  );
+  writeFileSync(
+    join(dir, 'README.md'),
+    '## Карта изменения\nx\n\n## Архитектура\n```mermaid\nflowchart LR\nA-->B\n```\n\n## Поведение\nx\n\n## Сценарии\nx\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\n## Вердикт\nok\n\n**Проверки:** 🚦 🔀 🔁 🧪\n**DONE:** треды 1/1\n'
+  );
+  return dir;
+}
+
+test('quality — filled complete report scores high', () => {
+  const r = assessReviewQuality(fixture('filled'));
+  assert.ok(r.score >= 80, JSON.stringify(r));
+  assert.ok(!r.missing.some((m) => m.startsWith('tasks-filled')));
+});
+
+test('quality — scaffolded tasks are flagged', () => {
+  const r = assessReviewQuality(fixture('scaffolded'));
+  assert.ok(r.missing.some((m) => m.startsWith('tasks-filled')), JSON.stringify(r));
+});
+
+test('quality — unanswered DYN obligation is flagged', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'tasks', 'ui.task.md'),
+    '---\nstatus: filled\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Динамические требования\n- [DYN-TOKEN-TIME] `a.css:1` — token? → 🔲\n'
+  );
+  const r = assessReviewQuality(dir);
+  assert.ok(r.missing.some((m) => m.startsWith('dyn-answered')), JSON.stringify(r));
+});
