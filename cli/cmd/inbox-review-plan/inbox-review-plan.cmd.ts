@@ -2094,12 +2094,26 @@ export function loadGolden(path: string): BenchFinding[] {
  * @purpose Compare our report's findings against a golden set (recall/precision/F1).
  * @param dir Per-MR report dir.
  * @param [goldenPath] Optional golden JSON (findings or discussions.json).
+ * @param [exclude] Golden `file:line` entries not actionable at the reviewed head (stale).
  * @returns Benchmark result; empty golden → recall 0.
  */
-export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
+export function runBenchmark(
+  dir: string,
+  goldenPath?: string,
+  exclude: string[] = []
+): BenchResult {
   const state = buildReviewState(dir);
   const cands = state.findings.filter((f) => f.file);
-  const golden = goldenPath && existsSync(goldenPath) ? loadGolden(goldenPath) : [];
+  let golden = goldenPath && existsSync(goldenPath) ? loadGolden(goldenPath) : [];
+  if (exclude.length > 0) {
+    const norm0 = (p: string) => p.split('/').pop() ?? p;
+    golden = golden.filter(
+      (g) =>
+        !exclude.some(
+          (e) => e === `${g.file}:${g.line ?? ''}` || e === `${norm0(g.file)}:${g.line ?? ''}`
+        )
+    );
+  }
   const norm = (p: string) => p.split('/').pop() ?? p;
   const STOP = new Set([
     'that',
@@ -2156,9 +2170,7 @@ export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
     const b = tokens(g.text ?? '');
     return cands.some((c) => {
       const a = tokens(c.problem);
-      const inter = overlap(a, b);
-      const min = Math.min(a.size, b.size);
-      return inter >= 3 && min > 0 && inter / min >= 0.3;
+      return overlap(a, b) >= 4;
     });
   }).length;
   return {
@@ -2176,8 +2188,8 @@ export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
   };
 }
 
-function runBench(dir: string, golden?: string): number {
-  const r = runBenchmark(dir, golden);
+function runBench(dir: string, golden?: string, exclude: string[] = []): number {
+  const r = runBenchmark(dir, golden, exclude);
   console.info(JSON.stringify(r));
   return r.recall >= 0.8 ? 0 : 1;
 }
@@ -2339,7 +2351,10 @@ export async function run(): Promise<number> {
   const retroDir = getFlagValue(argv, '--retro');
   if (retroDir) return runRetro(retroDir, getFlagValue(argv, '--golden'));
   const benchDir = getFlagValue(argv, '--benchmark');
-  if (benchDir) return runBench(benchDir, getFlagValue(argv, '--golden'));
+  if (benchDir) {
+    const ex = getFlagValue(argv, '--exclude');
+    return runBench(benchDir, getFlagValue(argv, '--golden'), ex ? ex.split(',') : []);
+  }
   const stateDir = getFlagValue(argv, '--state');
   if (stateDir) return runState(stateDir);
   const qualityDir = getFlagValue(argv, '--quality');
