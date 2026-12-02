@@ -6,15 +6,10 @@
   </Mission>
 
   <Envelope>
-    Первая строка ЛЮБОГО отправляемого сообщения:
-    ```
-    🤖 🔀 <abs-mr-link>
-    ```
-    - `🤖` — бот; `🔀` — mr-icon; `<abs-mr-link>` — АБСОЛЮТНАЯ ссылка.
-    - MR-тред: `🤖 🔀 [group/proj MR <iid>](https://…/-/merge_requests/<iid>)`.
-    - DM: `🤖 🔀 https://…/-/merge_requests/<iid>` (голый URL).
-    - `!<IID>` без проекта запрещён. Заголовок не пропускается.
-    - **Scope:** MR-треды и DM в мессенджер. Чат-отчёт оператору — НЕ сообщение (у него свой скелет в golden-chat-output); Envelope к нему не применяется.
+    Ссылку на MR ставим ТОЛЬКО в личке — в самом MR она избыточна.
+    - **DM (личка):** первая строка `🤖 🔀 https://…/-/merge_requests/<iid>` (голый URL) — человек открывает MR из чата.
+    - **Комментарий в MR:** первая строка `🤖` (бот-префикс), БЕЗ ссылки на MR; дальше вердикт/находка.
+    - `!<IID>` без проекта запрещён. Чат-отчёт оператору — НЕ сообщение (свой скелет в golden-chat-output).
   </Envelope>
 
   <Waiting>
@@ -74,7 +69,7 @@
 🤖 Согласен, сейчас исправим — добавим release для forward/sticker и обновим тесты, спасибо за замечание!
       ]]></Before>
       <After><![CDATA[
-🤖 🔀 [messenger MR 726](https://gitlab.corp.mail.ru/mail/messenger/-/merge_requests/726)
+🤖
 ✅ Исправлено: `forward`/стикер освобождаются при отказе независимого файла.
 **цепочка:** order-only → `handler:299` не ставил release для forward/sticker → `wedged` | триггер: pending `attachments.send` + forward-ответ | контрпроверка: `outgoing-send-predecessor.ts:48` release без исключения | вердикт: proven
 

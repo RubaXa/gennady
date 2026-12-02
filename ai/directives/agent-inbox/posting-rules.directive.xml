@@ -77,7 +77,7 @@
   <StyleRules ver="1.2">
     <Owner>Единственный владелец стиля — `INCLUDE_ONCE("writing-style.directive.xml")`. Здесь 5 инвариантов, чтобы не потерялись при ленивой загрузке.</Owner>
     <Rules>
-      1. ENVELOPE: первая строка `🤖 🔀 <abs-link>` (MR md / DM url); `!IID` запрещён; чат оператора — не сообщение.
+      1. ENVELOPE: DM → `🤖 🔀 <abs-link>` (голый URL); MR-комментарий → `🤖`, БЕЗ ссылки на MR (избыточна); `!IID` запрещён; чат оператора — не сообщение.
       2. ЦВЕТ: только палитра из writing-style (ok/new зелёный · suspect/changed жёлтый · break/deleted красный · related серый); непроверенный шаг не зелёный.
       3. TRACE: под находкой `цепочка: путь → триггер → контрпроверка → вердикт (+locus)`.
       4. DETAILS: тяжёлое в `<details>`; видимы заголовок, вердикт, одна схема, цепочка.
@@ -161,7 +161,7 @@
   </Axiom>
 
   <CommentFormat>
-    Все `body` начинаются с Envelope (`🤖 🔀 <abs-link>`), затем содержимое.
+    В MR `body` начинается с `🤖` (без ссылки на MR); в DM — `🤖 🔀 <abs-link>`. Затем содержимое.
     <Section name="general-comment">
       A standalone discussion (new thread, not tied to a code line). JSON shape:
       <![CDATA[
