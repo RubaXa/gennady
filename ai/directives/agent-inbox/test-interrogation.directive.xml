@@ -1,9 +1,25 @@
-<TestInterrogation type="directive" ver="1.0"
-  keywords="test review, realistic user paths, happy path, scenario graph, reachable mocks">
+<TestInterrogation type="directive" ver="1.1"
+  keywords="test review, realistic user paths, happy path, scenario graph, reachable mocks, test reachability, synthetic tests, test-only production code">
   <Mission>
     Check whether the supplied tests, the existing tests, or the missing coverage follow the
     specification track's scenario graph. Apply this check even when the MR contains no test files.
+    A test is evidence only when a real actor can reach it: prove that chain, or report the test as
+    synthetic weight instead of counting it as coverage.
   </Mission>
+
+  <BeliefState>
+    <Axiom id="AX_TEST_REACHABILITY">
+      Every test answers one question first: WHO can reach this behavior in the product — a user
+      through a UI entry point, the application through its own runtime trigger, the backend through a
+      request or event, a timer, or a system-level runtime hook. Name the entry class and the path
+      before reading the assertion. A test that builds a state the product cannot produce (an impossible
+      field combination, a locally invented scenario, an internal method called directly where no user
+      or caller path exists) is `synthetic`: it proves nothing about the product and must be reported as
+      a finding, never counted as coverage. Production code that exists only to serve such a test — an
+      export, injected dependency or flag whose sole consumer is a test file — is the same defect one
+      level up: it is codebase inflation, not a fix.
+    </Axiom>
+  </BeliefState>
 
   <Checks>
     1. Read the completed `docs.task.md` first. Map the main success path from a supported UI, public
@@ -24,11 +40,21 @@
        the actual entry point and guard, the conflicting graph edge or contract, and the asserting
        line. When reachability is uncertain, record the missing evidence — do not classify it as
        proven.
+    5. **Reachability table — mandatory, one row per new or changed test.** Fill
+       `## Достижимость тестов` in the task file: `Тест` | `Узел графа` | `Класс входа` |
+       `Наблюдаемый результат` | `Вердикт`. `Узел графа` is a node of `docs.task.md`, or `—` when the
+       test adds no graph node. `Класс входа` ∈ `user` | `app` | `backend` | `timer` | `system` |
+       `synthetic`. `Вердикт` ∈ `reachable` | `synthetic`. A row whose class is `synthetic`, or whose
+       chain to a real actor cannot be named, is a finding (`TEST`, `major`) with the reason and the
+       proof that the state is unreachable — unless the reviewer can show the chain. When the change
+       adds no tests at all, write `n/a — тестовых файлов в MR нет` with the reason.
   </Checks>
 
   <Output>
-    Record tested transitions, outcomes, and evidence gaps in the task file (`## Находки` /
-    `## Доказательства` / `## Вердикт`). For a blocker, show the minimal valid path and what the test
-    must observe so the developer can repair it.
+    Record tested transitions, outcomes, and evidence gaps in the task file (`## Достижимость тестов`,
+    `## Находки` / `## Доказательства` / `## Вердикт`). For a blocker, show the minimal valid path and
+    what the test must observe so the developer can repair it. For a synthetic test, name the missing
+    entry class, the impossible state or the test-only production code it forces, so the author can
+    delete it instead of growing the codebase around it.
   </Output>
 </TestInterrogation>

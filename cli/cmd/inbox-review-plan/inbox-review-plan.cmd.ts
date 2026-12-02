@@ -681,7 +681,15 @@ function renderTaskTemplate(
       : '';
   const duplicationSections =
     track === 'logic' || track === 'review'
-      ? '\n## Дубли\n\n<!-- FILL: agent — прогони `gennady dup-check --path <worktree> --base <base> --json`. Новые дубли в изменённых строках → находка; уже существующие → техдолг (не блокер). Нет дублей → «Дублей не найдено». -->\n\n## Обоснование объёма\n\n<!-- FILL: agent — обязательно при приросте SLOC: назови узел графа из docs.task.md (достижим от точки входа, должен существовать), объясни, почему нельзя рефакторингом без прироста. Прироста нет → «n/a — прироста SLOC нет». Сомнение в необходимости роста → находка. -->\n'
+      ? '\n## Дубли\n\n<!-- FILL: agent — прогони `gennady dup-check --path <worktree> --base <base> --json`. Новые дубли в изменённых строках → находка; уже существующие → техдолг (не блокер). Нет дублей → «Дублей не найдено». -->\n\n## Обоснование объёма\n\n<!-- FILL: agent — обязательно при приросте SLOC: назови ID узла графа из docs.task.md (достижим от точки входа, обязателен, не [[synthetic]]) и объясни, почему нельзя рефакторингом без прироста. Прироста нет → «n/a — прироста SLOC нет». Сомнение в необходимости роста → находка. -->\n'
+      : '';
+  const reachabilitySections =
+    track === 'tests' || track === 'review'
+      ? '\n## Достижимость тестов\n\n<!-- FILL: agent — одна строка на каждый новый или изменённый тест: кто может дойти до поведения в продукте. Класс входа ∈ user/app/backend/timer/system/synthetic; Вердикт ∈ reachable/synthetic. Тест без реального класса входа или построенный на невозможном состоянии → находка (ось TEST, major). Тестов нет → «n/a — тестовых файлов в MR нет». -->\n\n' +
+        REACHABILITY_HEADER +
+        '\n' +
+        REACHABILITY_SEPARATOR +
+        '\n'
       : '';
 
   return `${frontmatterLines.join('\n')}
@@ -703,6 +711,7 @@ ${scopeLines.join('\n')}
 ${contextMarkdown ?? '<!-- FILL: orchestrator — смысл, сущности, prior threads, цели -->'}
 ${specificationSections}
 ${duplicationSections}
+${reachabilitySections}
 
 ## Находки
 
@@ -1008,6 +1017,7 @@ const VALID_AXES = new Set([
   'TYPO',
   'DUP',
   'SLOC',
+  'ORPHAN',
   'SPEC',
   'CAUSE',
   'LAYER',
@@ -1031,6 +1041,23 @@ const VALID_PROOF = new Set(['proven', 'plausible', 'refuted']);
 
 /** @purpose Candidate severity vocabulary. */
 const VALID_SEVERITY = new Set(['blocker', 'major', 'minor', 'trivial']);
+
+/** @purpose Reachability table columns (test-interrogation AX_TEST_REACHABILITY, Check 5). */
+const REACHABILITY_COLUMNS = [
+  'Тест',
+  'Узел графа',
+  'Класс входа',
+  'Наблюдаемый результат',
+  'Вердикт',
+];
+const REACHABILITY_HEADER = `| ${REACHABILITY_COLUMNS.join(' | ')} |`;
+const REACHABILITY_SEPARATOR = `| ${REACHABILITY_COLUMNS.map(() => '---').join(' | ')} |`;
+
+/** @purpose Entry classes a real actor can reach; `synthetic` means no actor can reach it. */
+const VALID_ENTRY_CLASSES = new Set(['user', 'app', 'backend', 'timer', 'system', 'synthetic']);
+
+/** @purpose Reachability verdicts: reachable by a real actor, or synthetic weight. */
+const VALID_REACHABILITY_VERDICTS = new Set(['reachable', 'synthetic']);
 
 function validateSectionFilled(
   taskPath: string,
@@ -1132,13 +1159,125 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
   }
 }
 
+/**
+ * @purpose Collect stable node IDs from the docs scenario graph for the reachability gate.
+ * @param docsBody Completed `docs.task.md` body.
+ * @returns Node ID set; empty when the graph is absent or unreadable.
+ */
+function collectGraphNodeIds(docsBody: string): Set<string> {
+  const graph = extractSection(docsBody, 'Граф сценариев') ?? '';
+  const fence = graph.match(/```mermaid\n([\s\S]*?)```/);
+  const source = fence ? fence[1]! : graph;
+  const ids = new Set<string>();
+  for (const match of source.matchAll(/([A-Za-z][A-Za-z0-9_]*)\s*[\[({]/g)) ids.add(match[1]!);
+  for (const match of source.matchAll(/([A-Za-z][A-Za-z0-9_]*)\s*-->/g)) ids.add(match[1]!);
+  for (const match of source.matchAll(/-->\s*(?:\|[^|\n]*\|\s*)?([A-Za-z][A-Za-z0-9_]*)/g)) {
+    ids.add(match[1]!);
+  }
+  return ids;
+}
+
+/**
+ * @purpose Gate the reachability table (test-interrogation AX_TEST_REACHABILITY, Check 5).
+ * @param taskPath Task file path for error location.
+ * @param body Task file body.
+ * @param errors Accumulator, mutated in place.
+ * @param docsNodeIds Node IDs from `docs.task.md`; a set smaller than 3 disables membership checks.
+ */
+function validateReachabilityTable(
+  taskPath: string,
+  body: string,
+  errors: ValidateError[],
+  docsNodeIds: ReadonlySet<string>
+): void {
+  const section = extractSection(body, 'Достижимость тестов');
+  if (!section || /^<!--\s*FILL:/.test(section)) {
+    errors.push({ file: taskPath, error: '## Достижимость тестов is empty' });
+    return;
+  }
+  if (/^n\/a\b/i.test(section)) {
+    if (!/^n\/a\s*[—-]\s*\S/i.test(section)) {
+      errors.push({ file: taskPath, error: `## Достижимость тестов has 'n/a' without a reason` });
+    }
+    return;
+  }
+  const rows = section
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|'));
+  if (rows.length === 0) {
+    errors.push({ file: taskPath, error: 'Достижимость тестов: table header missing' });
+    return;
+  }
+  const header = rows[0]!
+    .split('|')
+    .slice(1, -1)
+    .map((c) => c.trim());
+  if (header.join('|') !== REACHABILITY_COLUMNS.join('|')) {
+    errors.push({
+      file: taskPath,
+      error: `Достижимость тестов header mismatch: expected [${REACHABILITY_COLUMNS.join(', ')}]`,
+    });
+    return;
+  }
+  const isEmptyCell = (c: string | undefined) =>
+    c === undefined || c === '' || c === '—' || c === '-';
+  for (const row of rows.slice(2)) {
+    const cells = row
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
+    if (cells.every(isEmptyCell)) continue;
+    const [testName, node, entryClass, outcome, verdict] = cells;
+    if (isEmptyCell(testName)) {
+      errors.push({ file: taskPath, error: 'Достижимость тестов: «Тест» is required' });
+    }
+    if (entryClass === undefined || !VALID_ENTRY_CLASSES.has(entryClass)) {
+      errors.push({
+        file: taskPath,
+        error: `invalid Класс входа: ${entryClass ?? 'missing'} (user|app|backend|timer|system|synthetic)`,
+      });
+    }
+    if (verdict === undefined || !VALID_REACHABILITY_VERDICTS.has(verdict)) {
+      errors.push({
+        file: taskPath,
+        error: `invalid Вердикт: ${verdict ?? 'missing'} (reachable|synthetic)`,
+      });
+    }
+    if (entryClass === 'synthetic' && verdict === 'reachable') {
+      errors.push({
+        file: taskPath,
+        error: 'synthetic class cannot be reachable — mark the row synthetic or name a real actor',
+      });
+    }
+    if (isEmptyCell(outcome)) {
+      errors.push({
+        file: taskPath,
+        error: 'Достижимость тестов: «Наблюдаемый результат» is required',
+      });
+    }
+    if (
+      node !== undefined &&
+      !isEmptyCell(node) &&
+      docsNodeIds.size >= 3 &&
+      !docsNodeIds.has(node)
+    ) {
+      errors.push({
+        file: taskPath,
+        error: `Достижимость тестов: node ${node} is not in docs.task.md ## Граф сценариев`,
+      });
+    }
+  }
+}
+
 function validateTaskFile(
   taskPath: string,
   stage: 'enriched' | 'filled',
   planHeadSha: string | undefined,
   errors: ValidateError[],
   requireWebResearch = false,
-  requireSpecification = false
+  requireSpecification = false,
+  docsNodeIds: ReadonlySet<string> = new Set<string>()
 ): void {
   const { frontmatter, body } = parseDocument(readFileSync(taskPath, 'utf8'));
 
@@ -1184,6 +1323,9 @@ function validateTaskFile(
   if (stage === 'filled' && (track === 'logic' || track === 'review')) {
     validateSectionFilled(taskPath, body, 'Дубли', errors);
     validateSectionFilled(taskPath, body, 'Обоснование объёма', errors);
+  }
+  if (stage === 'filled' && (track === 'tests' || track === 'review')) {
+    validateReachabilityTable(taskPath, body, errors, docsNodeIds);
   }
 
   if (findUnclosedMermaidBlock(body)) {
@@ -1252,6 +1394,10 @@ export function validateReviewReports(
     errors.push({ file: tasksDir, error: 'docs.task.md missing (specification track required)' });
   }
 
+  const docsNodeIds = existsSync(specificationPath)
+    ? collectGraphNodeIds(parseDocument(readFileSync(specificationPath, 'utf8')).body)
+    : new Set<string>();
+
   for (const taskPath of taskFiles) {
     validateTaskFile(
       taskPath,
@@ -1259,7 +1405,8 @@ export function validateReviewReports(
       planHeadSha,
       errors,
       opts?.requireWebResearch ?? false,
-      requireSpecification && taskPath === specificationPath
+      requireSpecification && taskPath === specificationPath,
+      docsNodeIds
     );
   }
 

@@ -1228,3 +1228,120 @@ describe('inbox --reset clears reports', () => {
     }
   });
 });
+
+// #region START_REACHABILITY_GATE_TESTS — AX_TEST_REACHABILITY Check 5 enforced by --validate
+const REACHABILITY_HEADER = '| Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт |';
+const REACHABILITY_SEPARATOR = '| --- | --- | --- | --- | --- |';
+
+function testsTaskContent(reachability: string, track = 'tests'): string {
+  return `---
+ref: group/project!1
+headSha: abc1234
+track: ${track}
+files:
+  - foo.test.ts
+status: filled
+---
+
+## Область
+
+- \`foo.test.ts\`
+
+## Контекст
+
+Контекст задачи.
+
+## Достижимость тестов
+
+${reachability}
+
+## Находки
+
+Найдено 0 проблем.
+
+## Доказательства
+
+Проверено.
+
+## Кандидаты
+
+${CANDIDATES_HEADER}
+${CANDIDATES_SEPARATOR}
+
+## Вердикт
+
+Одобрено.
+`;
+}
+
+function setupTestsReportDir(reachability: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'inbox-reach-'));
+  mkdirSync(join(dir, 'tasks'), { recursive: true });
+  writeFileSync(join(dir, 'PLAN.md'), planContent());
+  writeFileSync(join(dir, 'tasks', 'tests.task.md'), testsTaskContent(reachability));
+  writeFileSync(join(dir, 'README.md'), VALID_README);
+  return dir;
+}
+
+describe('inbox-review-plan --validate reachability gate', () => {
+  it('tests track without the reachability table → {ok:false}', () => {
+    const dir = setupTestsReportDir('');
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.strictEqual(result.ok, false);
+      assert.ok(
+        result.errors.some((e: { error: string }) => /Достижимость тестов is empty/.test(e.error))
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reachable test row → {ok:true}', () => {
+    const dir = setupTestsReportDir(
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка через меню | MENU | user | поле и шапка показывают код | reachable |\n`
+    );
+    try {
+      const r = runValidate(dir);
+      assert.strictEqual(r.status, 0, r.stdout);
+      assert.deepStrictEqual(JSON.parse(r.stdout.trim()), { ok: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('synthetic row marked reachable → {ok:false}', () => {
+    const dir = setupTestsReportDir(
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| внутренний вызов | — | synthetic | нет наблюдения | reachable |\n`
+    );
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /synthetic class cannot be reachable/.test(e.error)
+        )
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('n/a without a reason → {ok:false}', () => {
+    const dir = setupTestsReportDir('n/a');
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) => /n\/a' without a reason/.test(e.error))
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+// #endregion END_REACHABILITY_GATE_TESTS

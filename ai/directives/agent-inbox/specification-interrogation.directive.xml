@@ -15,6 +15,12 @@
        compact scenario graph. Model the available entry point, actor or caller, the normal success
        path, the observable result, and the reachable alternate and failure paths. Identify each
        changed transition and what can trigger it. A small change needs only a few nodes.
+       **Every node names three things:** the entry class that can reach it — `user` (a UI action),
+       `app` (the application's own runtime trigger), `backend` (a request or event), `timer`, or
+       `system` (a runtime hook) — the trigger, and the observable result. A node that no class can
+       reach is marked `[[synthetic]]`: it is not a scenario of the product, it may not justify code
+       growth, and any test built solely around it is synthetic weight (see
+       `test-interrogation` `AX_TEST_REACHABILITY`). Keep node IDs stable — other tracks cite them.
     3. State the invariants and meaningful constraints across paths: ownership, order, data
        preservation, permissions, time bounds, recovery — wherever they affect the change. Compare
        the graph, the prose specification, the ordinary code entry points, and the available test or
@@ -45,7 +51,9 @@
     - `## Спецификация поведения` — recovered goal, actor or caller, normal outcome, and sources.
     - `## Граф сценариев` — a compact Mermaid graph: entry point → main success path → observable
       result, plus reachable alternates and errors. Use stable transition labels the other tracks
-      refer to; mark reconstructed or unverified edges.
+      refer to; mark reconstructed or unverified edges. Node IDs stay stable and every node carries its
+      entry class (`user`/`app`/`backend`/`timer`/`system`), trigger and observable result in the node
+      label; an unreachable node is marked `[[synthetic]]`.
     - `## Свойства системы` — the observable invariants and meaningful constraints, with sources.
     - `## Находки` / `## Доказательства` / `## Вердикт` — proven contradictions, gaps, and a
       concrete repair where useful (each finding needs its proof block per the file schema). Apply

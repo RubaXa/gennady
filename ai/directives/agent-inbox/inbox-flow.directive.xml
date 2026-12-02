@@ -499,8 +499,12 @@
         > `HaltConditions` — mandatory in full, not a subset.
         > **Output contract (the orchestrator's `--validate` enforces it — return nothing that fails it):**
         > fill `## Находки`, `## Кандидаты`, `## Вердикт`; drop every `<!-- FILL -->` marker; `Ось` ∈
-        > `A`–`G` or a probe code (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`), `Вид` ∈
+        > `A`–`G` or a probe code (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`/`SLOC`/`DUP`/`ORPHAN`), `Вид` ∈
         > `new-line-comment`/`reply-to-thread`/`correction-reply`/`awaiting-my-reply`/`suggestion`;
+        > for the `tests`/`review` track also fill `## Достижимость тестов` — one row per new or changed
+        > test: `Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт`, where the entry
+        > class is `user`/`app`/`backend`/`timer`/`system`/`synthetic` and the verdict is
+        > `reachable`/`synthetic`; a test no real actor can reach is a `TEST` finding, not coverage;
         > Russian prose with no banned words (`фикса`, `гейт`, `блокер`, `medium`, calques…); no
         > unescaped `|` inside a table cell.
 
@@ -663,6 +667,7 @@
     | docs барьер пройден 1 воркером; группы A/B/C параллельно, фикс-порядок | □ |
     | воркер = (MR, одна единица), без переиспользования | □ |
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
+    | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + вердикт); `synthetic` → находка `TEST`; код только под тесты → `ORPHAN` | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |
