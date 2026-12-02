@@ -326,7 +326,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-SPEC-DRIFT',
     tracks: ['contract', 'logic', 'review'],
     glob: /(?:^|\/)specs\/.*\.md$/,
-    added: /\b(?:status\s*:|implemented|TO-BE|D-\d{3}|✅|🟡|❌|источник|source|обеща|сохраня|прежн|previous)\b/i,
+    added:
+      /\b(?:status\s*:|implemented|TO-BE|D-\d{3}|✅|🟡|❌|источник|source|обеща|сохраня|прежн|previous)\b/i,
     requirement:
       'Спека изменена — проверить, что действующий контракт (статус/решение) соответствует коду на head.',
     guidance:
@@ -625,6 +626,16 @@ const STANDING_RULES: StandingRule[] = [
     severity: 'major',
   },
   {
+    id: 'DYN-REACHABILITY',
+    tracks: ['logic', 'ui', 'tests', 'review'],
+    requirement:
+      'Проверить достижимость результата: изменение реально достигается от точки входа (wiring/mount/flag/route), не synthetic и не мёртвый код; тест уводит в реальный сценарий.',
+    guidance:
+      'Проследи entry → … → наблюдаемый результат. Нет пути/регистрации/флага или тест synthetic → находка (TEST/ORPHAN).',
+    counterCheck: 'Явно изолированный util с прямыми тестами? n/a с причиной; иначе — достижимость.',
+    severity: 'major',
+  },
+  {
     id: 'DYN-INDUSTRY-PRACTICE',
     tracks: ['logic', 'review'],
     requirement:
@@ -731,6 +742,7 @@ export function guidanceDocFor(id: string): string {
   if (/RUNTIME-PERCEPTUAL/.test(id)) return 'review-guidance.md#runtime';
   if (/DERIVED-UI-CONTEXT/.test(id)) return 'review-guidance.md#state';
   if (/DESIGN-DELTA/.test(id)) return 'review-guidance.md#visual';
+  if (/REACHABILITY/.test(id)) return 'review-guidance.md#reachability';
   return 'review-guidance.md';
 }
 

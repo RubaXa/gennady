@@ -78,3 +78,24 @@ test('quality — spec/test claims require verdicts', () => {
     JSON.stringify(r)
   );
 });
+
+test('quality — bloat (scope/code/test) + reachability', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'context.json'),
+    JSON.stringify({
+      changeset: {
+        files: Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.ts` })),
+        byCategory: { code: { plus: 400 }, tests: { plus: 700 } },
+      },
+    })
+  );
+  writeFileSync(
+    join(dir, 'tasks', 'tests.task.md'),
+    '---\nstatus: filled\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Достижимость тестов\n| c1 | synthetic |\n'
+  );
+  const r = assessReviewQuality(dir);
+  for (const id of ['code-bloat', 'test-bloat', 'scope-bloat', 'reachability']) {
+    assert.ok(r.missing.some((m) => m.startsWith(id)), `${id} missing in ${JSON.stringify(r.missing)}`);
+  }
+});

@@ -1725,15 +1725,22 @@ export function assessReviewQuality(dir: string): QualityResult {
 
   // #region START_QUALITY_CLAIMS — claim-vs-evidence checks (specs/tests/real e2e).
   let changed: string[] = [];
+  let cats: Record<string, { plus?: number }> = {};
+  let filesCount = 0;
   const ctxFilesPath = join(dir, 'context.json');
   if (existsSync(ctxFilesPath)) {
     try {
       const c = JSON.parse(readFileSync(ctxFilesPath, 'utf8')) as {
-        changeset?: { files?: Array<{ path?: string } | string> };
+        changeset?: {
+          files?: Array<{ path?: string } | string>;
+          byCategory?: Record<string, { plus?: number }>;
+        };
       };
       changed = (c.changeset?.files ?? [])
         .map((f) => (typeof f === 'string' ? f : f.path))
         .filter((x): x is string => Boolean(x));
+      cats = c.changeset?.byCategory ?? {};
+      filesCount = (c.changeset?.files ?? []).length;
     } catch {
       /* ignore */
     }
@@ -1767,6 +1774,60 @@ export function assessReviewQuality(dir: string): QualityResult {
     });
   }
   // #endregion END_QUALITY_CLAIMS
+
+  // #region START_QUALITY_BLOAT_REACH — scope/code/test bloat + result reachability.
+  const codePlus = cats.code?.plus ?? 0;
+  const testsPlus = cats.tests?.plus ?? 0;
+  const logicBodies = taskFiles
+    .filter((p) => /(logic|review)\.task\.md$/.test(p))
+    .map((p) => readFileSync(p, 'utf8'));
+  const justification = logicBodies
+    .map((b) => (extractSection(b, 'Обоснование объёма') ?? '').trim())
+    .join('\n')
+    .trim();
+  const justificationOk =
+    justification.length > 0 &&
+    !justification.startsWith('<!-- FILL') &&
+    !/^n\/a/i.test(justification);
+  if (codePlus > 300) {
+    checks.push({
+      id: 'code-bloat',
+      ok: justificationOk,
+      weight: 3,
+      hint: `код +${codePlus} — обоснуй объём (reachable-узел/декомпозиция), иначе раздутие`,
+    });
+  }
+  if (testsPlus > 200 && testsPlus > codePlus * 1.5) {
+    checks.push({
+      id: 'test-bloat',
+      ok: false,
+      weight: 2,
+      hint: `тесты +${testsPlus} > кода +${codePlus}×1.5 — проверь дублирование сценариев/сетапа`,
+    });
+  }
+  if (filesCount > 40) {
+    checks.push({
+      id: 'scope-bloat',
+      ok: false,
+      weight: 2,
+      hint: `${filesCount} файлов — проверь, не раздут ли скоуп (лишние файлы/категории)`,
+    });
+  }
+  const testBodies = taskFiles
+    .filter((p) => /(tests|review)\.task\.md$/.test(p))
+    .map((p) => readFileSync(p, 'utf8'));
+  const reach = testBodies.map((b) => (extractSection(b, 'Достижимость тестов') ?? '').trim()).join('\n');
+  if (testBodies.length > 0) {
+    const reachFilled = reach.length > 0 && !reach.startsWith('<!-- FILL');
+    const hasSynthetic = /synthetic|синтет/i.test(reach);
+    checks.push({
+      id: 'reachability',
+      ok: reachFilled && !hasSynthetic,
+      weight: 3,
+      hint: 'достижимость: тест уводит в реальный сценарий; synthetic/пусто → находка',
+    });
+  }
+  // #endregion END_QUALITY_BLOAT_REACH
 
   const totalW = checks.reduce((a, c) => a + c.weight, 0);
   const gotW = checks.reduce((a, c) => a + (c.ok ? c.weight : 0), 0);
