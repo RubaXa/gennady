@@ -234,6 +234,30 @@
       Подсказки «как правильно» — `review-guidance.md#topic`, грузятся по требованию (только нужная секция).
       `suggestedTracks` (scaffold) — только СУЩЕСТВУЮЩИЕ треки, кап 3: если трека нет в плане — добавь его в уже существующую группу A/B/C; новых групп/треков не изобретай (переиспользование, изоляция, экономия токенов).
     </Axiom>
+    <Axiom id="AX_EVIDENCE_AND_SILENCE">
+      Гейт уверенности: подтверждено → Finding; подозрение → Question (отдельный канал); нет оснований → молчать.
+      Подозрение на P0/P1 поднимать всегда. Severity по симптому: P0 ломает основной сценарий · P1 регрессия · P2 редкий вход · P3 без влияния.
+      NIT — только с названным последствием. Known issue — явно «известно, не блокирует merge», не молчание.
+    </Axiom>
+    <Axiom id="AX_AXES_COVERAGE">
+      Матрица осей не исчезает: неприменимая ось → `N/A — причина`, не пропуск.
+    </Axiom>
+    <Axiom id="AX_REVIEW_STATE">
+      Состояние MR в report dir (`state.json`): reviewed_sha, стабильные ID находок, привязка тредов; обзор/риск —
+      versioned threads (`map v1/v2`, `risk v1`), чтобы переживать дописывание.
+    </Axiom>
+    <Axiom id="AX_REGRESSION_FROM_FIXES">
+      После правок проверить, что фиксы не привнесли нового (regression-from-fixes) — не только «проблема закрыта».
+    </Axiom>
+    <Axiom id="AX_HUMAN_LANGUAGE">
+      Продуктовые сценарии/ответы — человеческим языком, без внутреннего жаргона (store/VM/DTO/…); термины — в глоссарий.
+    </Axiom>
+    <Axiom id="AX_CLEAN_ROOM">
+      Находки — изолированный воркер, не видевший сессию/чужие треды (анти-bias); не подстраиваться под чужое.
+    </Axiom>
+    <Axiom id="AX_REPULL_HEAD">
+      Перед ревью и после правок — re-pull HEAD; ревью устаревшего SHA недействительно.
+    </Axiom>
   </BeliefState>
 
   <SessionInvariants>
@@ -248,9 +272,10 @@
        Relational meaning (file map, C4, flows, delta) → a picture, not prose. WHICH diagram fits
        which intent (and its ASCII/Mermaid syntax) —
        `INCLUDE_ONCE("ai/directives/agent-inbox/visual-vocabulary.directive.xml")` (not everything is
-       a flowchart). Medium: **if `mcp__visualize__show_widget` is present → render with the widget**
-       (best for visualization — use it); no widget → ASCII+emoji. The absence of the widget does NOT
-       excuse the absence of the diagrams: one of the two mediums MUST render them. Declare the medium
+       a flowchart). Medium: **probe the host's native viz tool** — OpenCode `mcp__visualize__show_widget`,
+       Codex native viz tool, Claude artifact/canvas, else any visualize/render/diagram tool → USE IT;
+       ASCII/emoji ONLY when no viz capability exists (ASCII while a viz tool exists = defect). The absence
+       of a tool does NOT excuse the absence of the diagrams. Declare the medium
        as the first line (action 0). Choice/approval — `AskUserQuestion`. Never send Mermaid/SVG to
        chat (Mermaid is for posting to the VCS, which renders it natively). Do not emit markup the
        chat cannot render.

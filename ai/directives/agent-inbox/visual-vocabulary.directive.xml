@@ -23,15 +23,17 @@
     </Axiom>
 
     <Axiom id="AX_DEST_DECIDES_MEDIUM">
-      The destination decides the form, the intent decides the diagram TYPE (both from
-      `<DiagramSelection>`).
-      - **Chat** (operator reads in Claude/terminal): a widget (`mcp__visualize__show_widget`) when
-        present — it is the best medium, use it; otherwise ASCII/emoji. NEVER Mermaid/SVG to chat —
-        it will not render. So in chat you may only use diagram types that have a clean ASCII form
-        (the `<DiagramSelection>` core is chosen for exactly this).
-      - **GitLab** (posted comment): Mermaid, GitLab renders it natively. Conversion + posting format
-        owned by `posting-rules.directive.xml`.
-      Same intent, two renderings: e.g. dependencies = ASCII boxes+arrows in chat, `flowchart` in GitLab.
+      Destination + HOST CAPABILITY decide the medium; intent decides the diagram TYPE.
+      Probe the ACTUAL tool — never assume ASCII is the only option. Matrix:
+      - **OpenCode:** `mcp__visualize__show_widget` (widget). Present → use it.
+      - **Codex:** native visualization tool (probe `show_widget`/`visualize`/`render_diagram`/`mermaid`/`artifact`
+        — whichever exists). Codex has full viz tools → use them; ASCII for relational is FORBIDDEN.
+      - **Claude:** artifact/canvas tool if present (probe by name/description).
+      - **Unknown host:** probe any tool whose name/description mentions visualize/render/diagram/widget/artifact.
+      Fallback order: native viz tool → Mermaid in a surface that renders it → ASCII/emoji ONLY when NO viz
+      capability exists at all. ASCII for relational content while a viz tool exists = defect, not style.
+      NEVER paste raw Mermaid/SVG into a surface that will not render it. GitLab → Mermaid (native).
+      Same intent, per-medium rendering.
     </Axiom>
 
     <Axiom id="AX_DIAGRAM_DISCIPLINE">

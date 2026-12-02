@@ -43,7 +43,7 @@
 
 ---
 
-_Вывод: чат, виджет (инструмент найден) — C4 и схема потока отрисованы виджетом; ASCII ниже показывает требуемый состав._
+_Вывод: чат — medium по возможностям хоста: native viz (OpenCode widget / Codex viz / Claude artifact) → Mermaid-в-рендерящей поверхности → ASCII только если viz нет; ASCII при наличии viz = дефект._
 
 **[group/proj!510](https://gitlab.corp.mail.ru/group/proj/-/merge_requests/510)** — Добавить кэширование сессий в Redis
 
