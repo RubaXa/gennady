@@ -326,7 +326,7 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-SPEC-DRIFT',
     tracks: ['contract', 'logic', 'review'],
     glob: /(?:^|\/)specs\/.*\.md$/,
-    added: /\b(?:status\s*:|implemented|TO-BE|D-\d{3}|✅|🟡|❌)\b/,
+    added: /\b(?:status\s*:|implemented|TO-BE|D-\d{3}|✅|🟡|❌|источник|source|обеща|сохраня|прежн|previous)\b/i,
     requirement:
       'Спека изменена — проверить, что действующий контракт (статус/решение) соответствует коду на head.',
     guidance:

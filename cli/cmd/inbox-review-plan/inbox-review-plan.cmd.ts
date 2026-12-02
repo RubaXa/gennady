@@ -2024,6 +2024,8 @@ export type BenchResult = {
   golden: number;
   /** @purpose Number of our candidate findings. */
   candidates: number;
+  /** @purpose Recall counting the same problem class found in ANOTHER file (strict token overlap). */
+  classRecall: number;
   /** @purpose Missed golden findings (file:line). */
   missing: string[];
   /** @purpose Extra candidates not in golden (file:line). */
@@ -2134,7 +2136,17 @@ export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
   const recall = gN ? matchedGolden.size / gN : 0;
   const precision = cN ? matchedCand.size / cN : 0;
   const f1 = recall + precision ? (2 * recall * precision) / (recall + precision) : 0;
+  const classMatched = golden.filter((g) => {
+    const b = tokens(g.text ?? '');
+    return cands.some((c) => {
+      const a = tokens(c.problem);
+      const inter = overlap(a, b);
+      const min = Math.min(a.size, b.size);
+      return inter >= 3 && min > 0 && inter / min >= 0.3;
+    });
+  }).length;
   return {
+    classRecall: gN ? Number((classMatched / gN).toFixed(2)) : 0,
     recall: Number(recall.toFixed(2)),
     precision: Number(precision.toFixed(2)),
     f1: Number(f1.toFixed(2)),
