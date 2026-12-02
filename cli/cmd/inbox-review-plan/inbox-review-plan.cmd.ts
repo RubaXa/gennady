@@ -15,6 +15,10 @@ import {
   buildTrackContext,
   type InjectedEntity,
 } from '../../../services/agent-inbox/modules/inbox-core/context-builder.ts';
+import {
+  renderDynamicRequirements,
+  type InjectedRequirement,
+} from '../../../services/agent-inbox/modules/inbox-core/heuristics.ts';
 
 // #region START_ARG_PARSING
 
@@ -648,7 +652,8 @@ function renderTaskTemplate(
   files: string[],
   focus: string,
   fileStats: Map<string, FileChange>,
-  contextMarkdown?: string
+  contextMarkdown?: string,
+  dynamicRequirements?: InjectedRequirement[]
 ): string {
   const frontmatterLines = [
     '---',
@@ -692,6 +697,11 @@ function renderTaskTemplate(
         '\n'
       : '';
 
+  const dynamicRequirementsSection =
+    dynamicRequirements && dynamicRequirements.length > 0
+      ? `\n## Динамические требования\n\n${renderDynamicRequirements(dynamicRequirements)}\n`
+      : '';
+
   return `${frontmatterLines.join('\n')}
 
 > **Первый шаг:** один раз выполни \`ls\` корня worktree (путь — в «## Контекст»). Этот единственный
@@ -712,6 +722,7 @@ ${contextMarkdown ?? '<!-- FILL: orchestrator — смысл, сущности, 
 ${specificationSections}
 ${duplicationSections}
 ${reachabilitySections}
+${dynamicRequirementsSection}
 
 ## Находки
 
@@ -799,6 +810,8 @@ type ScaffoldResult = {
   tasks: string[];
   /** @purpose Structured Context-section entities per track, from the buildTrackContext pass that filled the markdown | @invariant Absent track key means no worktreePath was given */
   injectedEntities: Record<string, InjectedEntity[]>;
+  /** @purpose Dynamic review obligations per track (diff-smell heuristics); absent track = none fired */
+  dynamicRequirements: Record<string, InjectedRequirement[]>;
 };
 
 function readTaskStatus(taskPath: string): string | null {
@@ -916,6 +929,7 @@ export async function scaffoldReviewReports(
   const tasks: string[] = [];
   const rows: { track: string; files: number; lines: number; focus: string; status: string }[] = [];
   const injectedEntities: Record<string, InjectedEntity[]> = {};
+  const dynamicRequirements: Record<string, InjectedRequirement[]> = {};
 
   // #region START_WRITE_TASK_FILES — skip-with-warning on filled files (same head); fresh on new head
   for (const spec of taskSpecs) {
@@ -936,6 +950,7 @@ export async function scaffoldReviewReports(
         const context = await buildTrackContext(spec.track, scopedChangeset, base, worktreePath);
         contextMarkdown = context.markdown;
         injectedEntities[spec.track] = context.injectedEntities;
+        dynamicRequirements[spec.track] = context.dynamicRequirements;
       }
       writeFileSync(
         spec.taskPath,
@@ -946,7 +961,8 @@ export async function scaffoldReviewReports(
           spec.files,
           spec.focus,
           fileStats,
-          contextMarkdown
+          contextMarkdown,
+          dynamicRequirements[spec.track]
         )
       );
     }
@@ -975,7 +991,7 @@ export async function scaffoldReviewReports(
   const historyPath = join(dir, 'HISTORY.md');
   if (!existsSync(historyPath)) writeFileSync(historyPath, renderHistoryTemplate(ref));
 
-  return { scaffolded: true, dir, plan: planPath, tasks, injectedEntities };
+  return { scaffolded: true, dir, plan: planPath, tasks, injectedEntities, dynamicRequirements };
 }
 
 // #endregion END_SCAFFOLD_BUILDER
@@ -1301,6 +1317,19 @@ function validateTaskFile(
   }
 
   validateSectionFilled(taskPath, body, 'Контекст', errors);
+  // #region START_VALIDATE_DYNAMIC — every injected DYN-* obligation must carry a verdict.
+  if (stage === 'filled') {
+    const dyn = extractSection(body, 'Динамические требования') ?? '';
+    for (const line of dyn.split('\n')) {
+      if (line.includes('[DYN-') && !/→\s*(?:✅|❗|➖)/.test(line)) {
+        errors.push({
+          file: taskPath,
+          error: `dynamic requirement not answered: ${line.trim().slice(0, 100)}`,
+        });
+      }
+    }
+  }
+  // #endregion END_VALIDATE_DYNAMIC
   // Gated only when the caller's network toggle is on (AX_ENRICH_WEB_RESEARCH_SECTION).
   if (stage === 'enriched' && requireWebResearch) {
     validateSectionFilled(taskPath, body, 'Веб-исследование', errors);

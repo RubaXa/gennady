@@ -221,6 +221,11 @@
       При сомнении предлагай ОБА с точной траекторией. Нет инструмента → fallback; постинг через glab
       подчиняется тем же правилам (Envelope/🤖/Ask/Mermaid-only, без эмодзи в теле).
     </Axiom>
+    <Axiom id="AX_DYNAMIC_REQUIREMENTS">
+      Обогатитель САМ добавляет `## Динамические требования` (DYN-*) из дифф-запахов: токены (ms/цвет/отступы),
+      i18n (UI-текст/aria), магия/конфиг/флаг, секреты/a11y/tests. Воркер трека отвечает по каждому:
+      ✅ met | ❗ finding | ➖ n/a+причина. `--validate filled` падает, если сработавшее правило не отвечено.
+    </Axiom>
   </BeliefState>
 
   <SessionInvariants>
@@ -241,6 +246,9 @@
        as the first line (action 0). Choice/approval — `AskUserQuestion`. Never send Mermaid/SVG to
        chat (Mermaid is for posting to the VCS, which renders it natively). Do not emit markup the
        chat cannot render.
+       **Реляционное без диаграммы — дефект:** описываешь процесс/поток/состояние/решение → дай
+       `sequenceDiagram`/`stateDiagram`/`flowchart` (или ASCII-эквивалент), а не сплошной текст.
+       Текст — для мотивации, не для пересказа процесса.
        **The change map (invariant 1) and the comprehension ladder (change map + C4 + behaviour +
        scenarios) are DIFFERENT diagrams — all four are emitted in chat as separate blocks. The change
        map does NOT replace C4/behaviour/scenarios.**
@@ -642,7 +650,7 @@
     | 1 | Context | webUrl | `inbox-context --json-file` + `ls <worktree>` | нет worktree → HALT |
     | 2 | Drafts | — | до ревью `vcs-discussions --my --with-drafts`; в `## Контекст` | — |
     | 3 | Scout | diff base..HEAD | `visual-vocabulary` → change map; `headChanged.kind` → update-review / full | нет change map → STOP |
-    | 4 | Plan | reviewPlanRequired | `inbox-review-plan --scaffold --base <…>`; enrich `## Контекст` | `--validate --stage enriched` FAIL → STOP |
+    | 4 | Plan | reviewPlanRequired | `inbox-review-plan --scaffold --base <…>`; enrich `## Контекст`; scaffold вставляет `## Динамические требования` (DYN) | `--validate --stage enriched` FAIL → STOP |
     | 5 | Docs barrier | docs.task.md | 1 воркер: спека + граф; `--require-spec` | FAIL → группы не стартуют |
     | 6 | Groups | plan.groups | ≤3 параллельно; A `logic→ui→tests` (dup-check в logic), B `deps→security` (весь diff), C `config→contract` | `--validate` FAIL → targeted retry ≤1 |
     | 7 | Reconcile | task files | сверка находок; same-area → читать код; `--validate` filled | FAIL → STOP |
@@ -654,6 +662,7 @@
     - **Load map (lazy):** visual-vocabulary (change map) · specification (docs) · test (tests/logic) · arch+code (review) · contract (contract track) · golden (synthesis) · update-review (fast_forward + мой review) · posting-rules + writing-style (posting). `reply_needed` — только posting-rules.
     - **Barrier + binding:** docs первым; воркер = (этот MR, одна единица docs/группа); воркеры не видят друг друга; анализ НЕ в этой сессии (`AX_INDEPENDENT_ANALYSIS`). Первое действие воркера — `ls <worktree>`.
     - **Long grep list → `--all`:** discussions `--all`; diff `--numstat`; pipeline `--all --json`; retry ≤1 с логом (`AX_FLAKY_EVIDENCE`).
+    - **DYN:** каждый `[DYN-*]` в task-файле → вердикт (✅/❗/➖); не ответили → `--validate` fail.
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.
     - **Chat = проекция README:** виджет или ASCII; Mermaid в чат нельзя; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = 4 прибора (🚦 пайплайн · 🔀 конфликты · 🔁 jscpd · 🧪 тесты) + `DONE:`.
@@ -673,6 +682,7 @@
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |
     | 4 схемы + manifest; `Проверки:` 🚦🔀🔁🧪 + `DONE:` | □ |
     | header/footer `[ref](webUrl)`; Артефакты; только pushed head | □ |
+    | нет неотвеченных `[DYN-*]` (каждый → ✅/❗/➖) | □ |
     Any □ empty → go back (H_NO_REVIEW_PLAN, если task files не материализованы).
   </ReviewPipeline>
 </InboxFlow>

@@ -6,6 +6,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { logger } from '#logger';
+import { matchHeuristics, type InjectedRequirement } from './heuristics.ts';
 
 const gitAsync = promisify(execFile);
 
@@ -265,7 +266,12 @@ export async function buildTrackContext(
   changeset: ChangesetInput,
   base: string,
   worktreePath: string
-): Promise<{ markdown: string; injectedEntities: InjectedEntity[]; mrShape: MrShape }> {
+): Promise<{
+  markdown: string;
+  injectedEntities: InjectedEntity[];
+  mrShape: MrShape;
+  dynamicRequirements: InjectedRequirement[];
+}> {
   const paths = changeset.files.map((f) => f.path);
   const diffText = paths.length
     ? await runGit(['diff', `${base}..HEAD`, '--', ...paths], worktreePath)
@@ -275,6 +281,7 @@ export async function buildTrackContext(
 
   const shape = computeMrShape(changeset, diffText);
   const parsedFiles = parseUnifiedDiff(diffText);
+  const dynamicRequirements = matchHeuristics(track, parsedFiles);
 
   const injectedEntities: InjectedEntity[] = [];
   const hunkSections: string[] = [];
@@ -318,5 +325,5 @@ export async function buildTrackContext(
 
   const markdown = `${commitsSection}\n\n${hunksSection}${attentionSection}`;
 
-  return { markdown, injectedEntities, mrShape: shape };
+  return { markdown, injectedEntities, mrShape: shape, dynamicRequirements };
 }
