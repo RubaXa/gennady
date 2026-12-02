@@ -150,15 +150,34 @@ test('suggestTracks — empty when nothing fires', () => {
 });
 
 test('new domains — migration/concurrency/perf/api-compat/pii fire on their smells', () => {
-  assert.ok(ids('logic', file('db/migrations/001.sql', 'ALTER TABLE t ADD COLUMN x TEXT;')).includes('DYN-DATA-MIGRATION'));
-  assert.ok(ids('logic', file('a.ts', 'const c = new AbortController();')).includes('DYN-CONCURRENCY'));
-  assert.ok(ids('logic', file('a.ts', 'for (const x of xs) { await fetch(x); }')).includes('DYN-PERF-N1'));
-  assert.ok(ids('contract', file('a.ts', 'export interface Foo { a: string }')).includes('DYN-API-COMPAT'));
-  assert.ok(ids('security', file('a.ts', "logger.info({ email: 'a@b.com' });")).includes('DYN-PII'));
+  assert.ok(
+    ids('logic', file('db/migrations/001.sql', 'ALTER TABLE t ADD COLUMN x TEXT;')).includes(
+      'DYN-DATA-MIGRATION'
+    )
+  );
+  assert.ok(
+    ids('logic', file('a.ts', 'const c = new AbortController();')).includes('DYN-CONCURRENCY')
+  );
+  assert.ok(
+    ids('logic', file('a.ts', 'for (const x of xs) { await fetch(x); }')).includes('DYN-PERF-N1')
+  );
+  assert.ok(
+    ids('contract', file('a.ts', 'export interface Foo { a: string }')).includes('DYN-API-COMPAT')
+  );
+  assert.ok(
+    ids('security', file('a.ts', "logger.info({ email: 'a@b.com' });")).includes('DYN-PII')
+  );
 });
 
 test('guidanceDocFor — new domains map to docs', () => {
   assert.equal(guidanceDocFor('DYN-DATA-MIGRATION'), 'review-guidance.md#data-migration');
   assert.equal(guidanceDocFor('DYN-PERF-N1'), 'review-guidance.md#performance');
   assert.equal(guidanceDocFor('DYN-PII'), 'review-guidance.md#privacy');
+});
+
+test('research rules — spec drift / test tautology / late response / env', () => {
+  assert.ok(ids('contract', file('specs/x.spec.md', 'status: implemented')).includes('DYN-SPEC-DRIFT'));
+  assert.ok(ids('tests', file('a.test.ts', 'expect(el).toBeInTheDocument()')).includes('DYN-TEST-TAUTOLOGY'));
+  assert.ok(ids('logic', file('a.ts', 'await load(currentEpoch);')).includes('DYN-LATE-RESPONSE'));
+  assert.ok(ids('config', file('a.ts', 'process.env.FLAG')).includes('DYN-ENV-WIRED'));
 });

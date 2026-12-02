@@ -1505,6 +1505,8 @@ export type QualityResult = {
   missing: string[];
   /** @purpose Next-step suggestions (same as missing, kept explicit). */
   suggestions: string[];
+  /** @purpose A blocker without proof — hard fail regardless of score. */
+  hardFail: boolean;
 };
 
 /**
@@ -1526,12 +1528,22 @@ export function assessReviewQuality(dir: string): QualityResult {
   const readme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : '';
 
   const filled = bodies.length > 0 && bodies.every((b) => /status:\s*filled/.test(b));
-  checks.push({ id: 'tasks-filled', ok: filled, weight: 3, hint: 'task-файлы не filled — прогони треки до конца' });
+  checks.push({
+    id: 'tasks-filled',
+    ok: filled,
+    weight: 3,
+    hint: 'task-файлы не filled — прогони треки до конца',
+  });
 
   const dynBad = bodies.some((b) =>
     b.split('\n').some((l) => l.includes('[DYN-') && !/→\s*(?:✅|❗|➖)/.test(l))
   );
-  checks.push({ id: 'dyn-answered', ok: !dynBad, weight: 3, hint: 'есть неотвеченные [DYN-*] — дай ✅/❗/➖' });
+  checks.push({
+    id: 'dyn-answered',
+    ok: !dynBad,
+    weight: 3,
+    hint: 'есть неотвеченные [DYN-*] — дай ✅/❗/➖',
+  });
 
   const section = (name: string) => (extractSection(readme, name) ?? '').trim();
   const filledSection = (name: string) => {
@@ -1543,14 +1555,29 @@ export function assessReviewQuality(dir: string): QualityResult {
     filledSection('Архитектура') &&
     filledSection('Поведение') &&
     filledSection('Сценарии');
-  checks.push({ id: 'ladder', ok: ladder, weight: 3, hint: 'README: нужна карта изменения + C4 + поведение + сценарии' });
+  checks.push({
+    id: 'ladder',
+    ok: ladder,
+    weight: 3,
+    hint: 'README: нужна карта изменения + C4 + поведение + сценарии',
+  });
 
   const checksLine = readme.split('\n').find((l) => l.includes('**Проверки:**')) ?? '';
   const gauges = ['🚦', '🔀', '🔁', '🧪'].every((g) => checksLine.includes(g));
-  checks.push({ id: 'checks-line', ok: gauges, weight: 2, hint: '**Проверки:** должен нести 🚦🔀🔁🧪' });
+  checks.push({
+    id: 'checks-line',
+    ok: gauges,
+    weight: 2,
+    hint: '**Проверки:** должен нести 🚦🔀🔁🧪',
+  });
 
   const doneLine = /\*\*DONE:\*\*/.test(readme);
-  checks.push({ id: 'done-line', ok: doneLine, weight: 2, hint: 'добавь **DONE:** (треды/боты/пайплайн/конфликты/открыто)' });
+  checks.push({
+    id: 'done-line',
+    ok: doneLine,
+    weight: 2,
+    hint: 'добавь **DONE:** (треды/боты/пайплайн/конфликты/открыто)',
+  });
 
   const cand = extractSection(readme, 'Кандидаты') ?? '';
   const rows = cand
@@ -1558,7 +1585,12 @@ export function assessReviewQuality(dir: string): QualityResult {
     .filter((l) => /^\|/.test(l.trim()))
     .filter((l) => !/^\|\s*-/.test(l.trim()) && !/ID\s*\|\s*Файл/.test(l));
   const proofOk = rows.every((r) => /proven|plausible/.test(r));
-  checks.push({ id: 'candidates-proof', ok: proofOk, weight: 3, hint: 'у каждого кандидата нужен proof (proven|plausible)' });
+  checks.push({
+    id: 'candidates-proof',
+    ok: proofOk,
+    weight: 3,
+    hint: 'у каждого кандидата нужен proof (proven|plausible)',
+  });
 
   let threadsOk = true;
   let threadsHint = '';
@@ -1567,7 +1599,8 @@ export function assessReviewQuality(dir: string): QualityResult {
     try {
       const ctxPath = join(dir, 'context.json');
       const myLogin = existsSync(ctxPath)
-        ? ((JSON.parse(readFileSync(ctxPath, 'utf8')) as { myLogin?: string }).myLogin ?? 'k.lebedev')
+        ? ((JSON.parse(readFileSync(ctxPath, 'utf8')) as { myLogin?: string }).myLogin ??
+          'k.lebedev')
         : 'k.lebedev';
       const discs = JSON.parse(readFileSync(discPath, 'utf8')) as Array<Record<string, unknown>>;
       const unanswered = discs.filter((d) => {
@@ -1583,12 +1616,19 @@ export function assessReviewQuality(dir: string): QualityResult {
         return notes.length > 0 && !mine;
       });
       threadsOk = unanswered.length === 0;
-      threadsHint = threadsOk ? '' : `не отвечено в тредах: ${unanswered.length} — ответь или объясни`;
+      threadsHint = threadsOk
+        ? ''
+        : `не отвечено в тредах: ${unanswered.length} — ответь или объясни`;
     } catch {
       /* ignore malformed discussions */
     }
   }
-  checks.push({ id: 'threads-answered', ok: threadsOk, weight: 3, hint: threadsHint || 'треды: все, где нужен мой ответ, отвечены' });
+  checks.push({
+    id: 'threads-answered',
+    ok: threadsOk,
+    weight: 3,
+    hint: threadsHint || 'треды: все, где нужен мой ответ, отвечены',
+  });
 
   const logicLike = taskFiles.filter((p) => /(logic|review)\.task\.md$/.test(p));
   const dupOk = logicLike.every((p) => {
@@ -1598,7 +1638,12 @@ export function assessReviewQuality(dir: string): QualityResult {
     return d.length > 0 && s.length > 0 && !d.startsWith('<!-- FILL') && !s.startsWith('<!-- FILL');
   });
   if (logicLike.length > 0)
-    checks.push({ id: 'dup-sloc', ok: dupOk, weight: 2, hint: 'logic: заполни «Дубли» и «Обоснование объёма»' });
+    checks.push({
+      id: 'dup-sloc',
+      ok: dupOk,
+      weight: 2,
+      hint: 'logic: заполни «Дубли» и «Обоснование объёма»',
+    });
 
   const testLike = taskFiles.filter((p) => /(tests|review)\.task\.md$/.test(p));
   const reachOk = testLike.every((p) => {
@@ -1606,13 +1651,51 @@ export function assessReviewQuality(dir: string): QualityResult {
     return t.length > 0 && !t.startsWith('<!-- FILL');
   });
   if (testLike.length > 0)
-    checks.push({ id: 'tests-reachability', ok: reachOk, weight: 2, hint: 'tests: заполни «Достижимость тестов»' });
+    checks.push({
+      id: 'tests-reachability',
+      ok: reachOk,
+      weight: 2,
+      hint: 'tests: заполни «Достижимость тестов»',
+    });
+
+  // #region START_QUALITY_EVIDENCE — reviewed head must be named; candidates need file:line anchors.
+  let headOk = true;
+  const ctxPathForHead = join(dir, 'context.json');
+  if (existsSync(ctxPathForHead)) {
+    try {
+      const ctx = JSON.parse(readFileSync(ctxPathForHead, 'utf8')) as {
+        worktree?: { diffRefs?: { head_sha?: string } };
+      };
+      const sha = ctx.worktree?.diffRefs?.head_sha;
+      if (sha) headOk = readme.includes(sha) || readme.includes(sha.slice(0, 7));
+    } catch {
+      /* ignore malformed context */
+    }
+  }
+  checks.push({ id: 'head-sha', ok: headOk, weight: 3, hint: 'README: укажи reviewed head <sha> (diffRefs.head_sha)' });
+
+  const anchorOk = rows.every(
+    (r) => /\.(?:ts|tsx|js|jsx|svelte|css|md|json)\b/.test(r) && /\d/.test(r)
+  );
+  checks.push({ id: 'code-anchor', ok: anchorOk, weight: 2, hint: 'у каждого кандидата — путь файла и строка (file#L)' });
+
+  const hardUnproven = rows.filter((r) => /blocker/i.test(r) && !/proven/i.test(r));
+  const hardFail = hardUnproven.length > 0;
+  if (hardFail)
+    checks.push({
+      id: 'blocker-proven',
+      ok: false,
+      weight: 5,
+      hint: 'blocker без proven — понизь severity или докажи',
+    });
+  // #endregion END_QUALITY_EVIDENCE
 
   const totalW = checks.reduce((a, c) => a + c.weight, 0);
   const gotW = checks.reduce((a, c) => a + (c.ok ? c.weight : 0), 0);
-  const score = totalW ? Math.round((gotW / totalW) * 100) : 0;
+  const baseScore = totalW ? Math.round((gotW / totalW) * 100) : 0;
+  const score = hardFail ? 0 : baseScore;
   const missing = checks.filter((c) => !c.ok).map((c) => `${c.id}: ${c.hint}`);
-  return { score, checks, missing, suggestions: missing };
+  return { score, checks, missing, suggestions: missing, hardFail };
 }
 
 // #endregion END_VALIDATE
@@ -1751,7 +1834,9 @@ export async function run(): Promise<number> {
       '    Трек docs (спецификация + граф) идёт первым всегда, даже без изменённых документов; порядок треков фиксирован.'
     );
     console.info('    --scaffold: { scaffolded: true, dir, plan, tasks: [...] }.');
-    console.info('    --quality <dir>: { score, checks[], missing[], suggestions[] } — оценка полноты ревью; вызывать в конце.');
+    console.info(
+      '    --quality <dir>: { score, checks[], missing[], suggestions[] } — оценка полноты ревью; вызывать в конце.'
+    );
     console.info(
       '    --validate: { ok: true } либо { ok: false, errors: [{ file, error }] }, exit ≠ 0 при ошибках.'
     );

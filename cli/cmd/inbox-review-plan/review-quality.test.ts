@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assessReviewQuality } from './inbox-review-plan.cmd.ts';
@@ -31,7 +31,10 @@ test('quality — filled complete report scores high', () => {
 
 test('quality — scaffolded tasks are flagged', () => {
   const r = assessReviewQuality(fixture('scaffolded'));
-  assert.ok(r.missing.some((m) => m.startsWith('tasks-filled')), JSON.stringify(r));
+  assert.ok(
+    r.missing.some((m) => m.startsWith('tasks-filled')),
+    JSON.stringify(r)
+  );
 });
 
 test('quality — unanswered DYN obligation is flagged', () => {
@@ -41,5 +44,20 @@ test('quality — unanswered DYN obligation is flagged', () => {
     '---\nstatus: filled\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Динамические требования\n- [DYN-TOKEN-TIME] `a.css:1` — token? → 🔲\n'
   );
   const r = assessReviewQuality(dir);
-  assert.ok(r.missing.some((m) => m.startsWith('dyn-answered')), JSON.stringify(r));
+  assert.ok(
+    r.missing.some((m) => m.startsWith('dyn-answered')),
+    JSON.stringify(r)
+  );
+});
+
+test('quality — blocker without proven is a hard fail', () => {
+  const dir = fixture('filled');
+  const readme = readFileSync(join(dir, 'README.md'), 'utf8').replace(
+    '## Кандидаты\n',
+    '## Кандидаты\n| C1 | a.ts | 1 | x | NAT | new-line-comment | blocker | point-fix | — | plausible |\n'
+  );
+  writeFileSync(join(dir, 'README.md'), readme);
+  const r = assessReviewQuality(dir);
+  assert.equal(r.hardFail, true, JSON.stringify(r));
+  assert.equal(r.score, 0);
 });

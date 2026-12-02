@@ -265,11 +265,13 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     counterCheck:
       'Тест/CLI-вывод/отладка за флагом? Тогда исключение; продуктовый код — повод для находки.',
     severity: 'minor',
-  },  {
+  },
+  {
     id: 'DYN-DATA-MIGRATION',
     tracks: ['logic', 'config', 'review'],
     glob: /(?:migration|migrations|schema|\.sql$)/i,
-    added: /\b(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+(?:COLUMN|TABLE)|ADD\s+COLUMN|RENAME|schema_version|user_version|migrate|backfill)\b/i,
+    added:
+      /\b(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+(?:COLUMN|TABLE)|ADD\s+COLUMN|RENAME|schema_version|user_version|migrate|backfill)\b/i,
     requirement: 'Изменение схемы/миграции — проверить обратную совместимость и rollback.',
     guidance: 'Миграции вперёд+назад без потери данных; старые записи читаются; поэтапный rollout.',
     counterCheck: 'Пустая/тестовая миграция без эффекта? Обосновать; иначе — находка.',
@@ -279,7 +281,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-CONCURRENCY',
     tracks: ['logic', 'review'],
     glob: TS_OR_UI,
-    added: /\b(?:Mutex|Semaphore|AbortController|AbortSignal|Promise\.race|Promise\.allSettled|lock\(|unlock\(|concurren|in-flight|reentran)/i,
+    added:
+      /\b(?:Mutex|Semaphore|AbortController|AbortSignal|Promise\.race|Promise\.allSettled|lock\(|unlock\(|concurren|in-flight|reentran)/i,
     requirement: 'Затронута конкурентность/отмена — проверить гонки, отмену, lost update.',
     guidance: 'Один писатель/лок; идемпотентность; отмена через AbortSignal; не терять обновления.',
     counterCheck: 'Код очевидно последовательный? Объяснить; иначе — анализ гонок.',
@@ -289,7 +292,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-PERF-N1',
     tracks: ['logic', 'review'],
     glob: TS_OR_UI,
-    added: /\b(?:for|while|\.map|\.forEach)\b[^\n]*\b(?:await|find|query|fetch|request|getHistory|getMessages)\b/i,
+    added:
+      /\b(?:for|while|\.map|\.forEach)\b[^\n]*\b(?:await|find|query|fetch|request|getHistory|getMessages)\b/i,
     requirement: 'Запрос/await в цикле — возможный N+1; проверить batch/один проход.',
     guidance: 'Батчить запросы; один проход; кэш; ранний выход вместо запроса на элемент.',
     counterCheck: 'Набор малый/ограниченный по контракту? Обосновать; иначе — находка.',
@@ -309,12 +313,94 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-PII',
     tracks: ['security', 'logic', 'tests', 'review'],
     glob: TS_OR_UI,
-    added: /\b(?:email|phone|passport|snils|inn|cardNumber)\b\s*[:=]\s*['"]|logger\.(?:info|warn|error)\([^)]*(?:email|phone|token|password)/i,
+    added:
+      /\b(?:email|phone|passport|snils|inn|cardNumber)\b\s*[:=]\s*['"]|logger\.(?:info|warn|error)\([^)]*(?:email|phone|token|password)/i,
     requirement: 'PII в данных/логах — проверить маскирование и отсутствие утечки.',
     guidance: 'PII не логировать; маскировать; фикстуры синтетические; не в открытом виде.',
     counterCheck: 'Уже маскировано/синтетика? Тогда n/a; иначе — находка.',
     severity: 'major',
   },
+  {
+    id: 'DYN-SPEC-DRIFT',
+    tracks: ['contract', 'logic', 'review'],
+    glob: /(?:^|\/)specs\/.*\.md$/,
+    added: /\b(?:status\s*:|implemented|TO-BE|D-\d{3}|✅|🟡|❌)\b/,
+    requirement: 'Спека изменена — проверить, что действующий контракт (статус/решение) соответствует коду на head.',
+    guidance: 'Спека = действующий контракт; статусы implemented/TO-BE/✅🟡❌ не врут; D-XXX уникальны; сверь spec:строка ↔ код:строка.',
+    counterCheck: 'Это proposal/история, а не действующий контракт? Тогда n/a; иначе — сверка.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-TEST-TAUTOLOGY',
+    tracks: ['tests', 'review'],
+    glob: /(?:\.test\.|\.spec\.|__tests__)/,
+    added: /(?:expect\([^)]*\)\.(?:toBeTruthy|toBeDefined|toBeInTheDocument|toHaveBeenCalled)|data-[a-z-]+=|snapshot)/,
+    requirement: 'Тест ассертит атрибут/мок/self-baseline — проверить, ловит ли он наблюдаемый эффект и падает на исходном коде.',
+    guidance: 'Ассерт на эффект; RED→GREEN; visual baseline не снимать с того же сломанного компонента.',
+    counterCheck: 'Атрибут и есть контракт, либо мок — единственный наблюдаемый эффект? Обосновать; иначе — находка.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-TEST-CLAIM-REAL',
+    tracks: ['tests', 'docs', 'review'],
+    glob: /(?:\.md$|\.test\.|\.spec\.|__tests__)/,
+    added: /(?:e2e\s*\(\s*real|покрыт[оа]?\s*e2e|real-only|live-кейс|живой\s+бэкенд)/i,
+    requirement: 'Заявлено «real e2e» — проверить, что это живой backend/офлайн/перезапуск, а не reload/mock.',
+    guidance: 'real = реальный backend и восстановление; mock-кейс помечен mock; укажи job/trace.',
+    counterCheck: 'Кейс явно помечен mock → n/a; иначе — доказательство прогона.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-STATE-INVALIDATION',
+    tracks: ['logic', 'review'],
+    glob: TS_OR_UI,
+    added: /\b(?:delete|remove|mutate)\w*\([^)]*\)[^\n]*(?:cache|counter|count|cursor|receipt|last|total)|\b(?:cache|counter|cursor|receipt)\b[^\n]*\b(?:set|update|invalidate|remove)\b/i,
+    requirement: 'Мутация + производное состояние — проверить инвалидацию/пересчёт.',
+    guidance: 'Производное состояние инвалидируется; удалённый последний X не остаётся; нет устаревших счётчиков.',
+    counterCheck: 'Пересчёт на каждом рендере? Обосновать; иначе — находка.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-LATE-RESPONSE',
+    tracks: ['logic', 'review'],
+    glob: TS_OR_UI,
+    added: /\bawait\b[^\n]*(?:current|active|session|epoch|chatId|generation)|\b(?:epoch|generation|sessionId|requestId)\b[^\n]*\b(?:guard|stale|current|abort)/i,
+    requirement: 'Поздний ответ может прийти после смены контекста — проверить generation/epoch guard.',
+    guidance: 'Поздний ответ отбрасывается по generation/epoch; не применять к изменившемуся состоянию.',
+    counterCheck: 'Строго последовательный код без смены контекста? n/a; иначе — guard.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-OPTIMISTIC-NORETRY',
+    tracks: ['logic', 'review'],
+    glob: TS_OR_UI,
+    added: /\b(?:optimistic|pending|tempId|localId)\b[^\n]*\b(?:await|send|mutation|request)/i,
+    requirement: 'Оптимистичный апдейт + серверный вызов — проверить reconcile/retry/rollback.',
+    guidance: 'При отказе сервера — откат/ретрай; UI не показывает успех преждевременно.',
+    counterCheck: 'Fire-and-forget обоснован (телеметрия)? n/a; иначе — reconcile.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-DUAL-KEY-STATE',
+    tracks: ['logic', 'review'],
+    glob: TS_OR_UI,
+    added: /\b(?:localId|local_id)\b[^\n]*\b(?:remoteId|remote_id)\b|\b(?:remoteId|remote_id)\b[^\n]*\b(?:localId|local_id)\b/,
+    requirement: 'Одно состояние под двумя ключами (localId/remoteId) — проверить единый источник истины.',
+    guidance: 'Один владелец состояния; не дублировать локальный и серверный id без правила слияния.',
+    counterCheck: 'Ключи — разные сущности? n/a; иначе — один источник.',
+    severity: 'minor',
+  },
+  {
+    id: 'DYN-ENV-WIRED',
+    tracks: ['config', 'logic', 'review'],
+    glob: TS_OR_UI,
+    added: /(?:hidden\s*=|process\.env\.|import\.meta\.env\.)/,
+    requirement: 'env/флаг объявлен — проверить, что код реально читает его (не мёртвый контракт).',
+    guidance: 'Grep чтения переменной; флаг без чтения — мёртвый контракт; дефолт осознан.',
+    counterCheck: 'Дефолт сознательно выключен? Обосновать; иначе — нет чтения.',
+    severity: 'minor',
+  },
+
 ];
 
 const capsCache = new Map<string, ProjectCapabilities>();
@@ -547,6 +633,10 @@ export function guidanceDocFor(id: string): string {
   if (/PERF/.test(id)) return 'review-guidance.md#performance';
   if (/API-COMPAT/.test(id)) return 'review-guidance.md#api-compat';
   if (/PII/.test(id)) return 'review-guidance.md#privacy';
+  if (/SPEC-DRIFT/.test(id)) return 'review-guidance.md#spec';
+  if (/STATE-INVALIDATION|LATE-RESPONSE|OPTIMISTIC|DUAL-KEY/.test(id)) return 'review-guidance.md#state';
+  if (/TEST-TAUTOLOGY|TEST-CLAIM-REAL/.test(id)) return 'review-guidance.md#tests';
+  if (/ENV-WIRED/.test(id)) return 'review-guidance.md#config-flags';
   return 'review-guidance.md';
 }
 
