@@ -2427,12 +2427,12 @@ export function runBenchmark(
   const recall = gN ? matchedGolden.size / gN : 0;
   const precision = cN ? matchedCand.size / cN : 0;
   const f1 = recall + precision ? (2 * recall * precision) / (recall + precision) : 0;
-  const classMatched = golden.filter((g) => {
+  const classMatched = golden.filter((g, gi) => {
+    if (matchedGolden.has(gi)) return true;
     const b = tokens(g.text ?? '');
-    return cands.some((c) => {
-      const a = tokens(c.problem);
-      return overlap(a, b) >= (opts.classOverlap ?? 4);
-    });
+    return cands.some(
+      (c) => overlap(tokens(c.problem), b) >= (opts.classOverlap ?? 4)
+    );
   }).length;
   return {
     classRecall: gN ? Number((classMatched / gN).toFixed(2)) : 0,
