@@ -43,10 +43,12 @@
     Ответ разработчика: ./response.md (append a new round, never edit old rounds)
 
     > **Это находки, а не задание.** Каждый пункт ниже — гипотеза после второго прохода, а не приказ.
-    > Перепроверь по коду и выбери одно: взять в работу (RED→CODE→GREEN→SYNC SPECS), отвергнуть с
-    > обоснованием по коду, или отложить в issue (ссылка в §9). Ничего не применяется само.
+    > Перепроверь по коду и выбери одно: взять в работу (RED→CODE→GREEN→SYNC SPECS → commit → push),
+    > отвергнуть с обоснованием по коду, или отложить в issue (ссылка в §9). Ничего не применяется само.
     > НЕ использовать `sdd-fix` для этих находок (только по явной команде оператора).
     > Предлагаемая правка лежит в `patches/<ID>.patch` — это предложение, автор решает сам.
+    > **Проверяется удалённая ветка MR.** По каждому ID нужен один из двух исходов: запушенная правка
+    > с head SHA либо письменная причина/блокер (см. `response.md`). «Согласен» без правки — не ответ.
 
     ## Журнал раундов
     | Round | Дата | head SHA | Дельта |
@@ -120,14 +122,23 @@
 
     ## Как работать (обязательно)
     1. НЕ использовать sdd-fix для этих находок. Исключение — только явная команда оператора.
-    2. Цикл на каждую находку: RED (падающий тест или воспроизведение) → CODE → GREEN → SYNC SPECS
-       (спека/ADR/контракт обновлены, если поведение или граница изменились).
-    3. Не считать находку «просто локальной правкой»: сначала проверить гипотезу из findings.md §5.
+    2. Твой результат проверяется в УДАЛЁННОЙ ветке MR, а не в твоём рабочем каталоге: локальный
+       коммит без пуша задачу не закрывает.
+    3. Цикл на каждую находку: RED (падающий тест или воспроизведение) → CODE → GREEN → SYNC SPECS
+       (спека/ADR/контракт обновлены, если поведение или граница изменились) → commit → push.
+    4. По каждому ID допустимы ровно два исхода:
+       — `fixed`: правка в удалённой ветке, назван запушенный head SHA;
+       — причина: `blocked` / `rejected` / `deferred` / `needs decision` / `not fixed` / `unresolved`.
+       Согласие без правки и без причины — не ответ. Раунд, где все строки «согласен» и нет
+       запушенного коммита, считается недействительным и возвращается без разбора.
+    5. Не считать находку «просто локальной правкой»: сначала проверить гипотезу из findings.md §5.
        Точечная правка, маскирующая причину уровнем выше, — запрещённый результат.
        Нашёл причину выше — исправляй её (или верни `needs decision` с планом и локусом).
-    4. Не согласен — статус `rejected` и обоснование по коду (какой guard/тест/путь делает дефект
+    6. Не согласен — статус `rejected` и обоснование по коду (какой guard/тест/путь делает дефект
        недостижимым). Молча проигнорировать нельзя. Отложить — `deferred` + ссылка на issue из §9.
-       Принять — работа по пункту 2. Это находки, а не приказ: решение по каждому ID фиксируется.
+    7. Гейт не пускает пуш — статус `blocked` и в `notes`: какая команда, какие наборы/джобы упали,
+       что уже пробовал и что нужно (перезапуск на требуемой версии Node, свободная машина, решение
+       оператора). «Прогон остановил» без имён упавших наборов — не обоснование.
 
     ## R1 — <date> — head SHA <sha>
     | ID | hypothesis | status | how (files, commit SHA) | why not | notes |
@@ -139,21 +150,102 @@
     root-cause summary · changed files · tests run · specs synced · remaining risks · scope changes
     ```
 
-    `hypothesis` — agree / disagree + краткое «почему» (обязательно при disagree).
-    Accepted statuses: `fixed` / `not fixed` / `needs decision` / `unresolved` (could not verify —
-    never guess) / `rejected` (with code-backed justification) / `deferred` (with the issue URL from
-    §9). The dev agent must keep every ID from `findings.md`, must not drop or renumber, and
-    must reference the F/T/P-ID it answers. It never edits `findings.md` itself.
+    `hypothesis` — agree / disagree + краткое «почему» (обязательно при disagree); согласие само по
+    себе раунд не двигает.
+    Accepted statuses: `fixed` (только с запушенным head SHA) / `blocked` (правка есть, доставка
+    упёрлась в гейт — с именами упавших наборов и тем, что нужно) / `not fixed` (решено не править,
+    с причиной) / `needs decision` / `unresolved` (проверить не удалось — не догадывайся) /
+    `rejected` (с обоснованием по коду) / `deferred` (со ссылкой на issue из §9). Каждый ID из
+    `findings.md` обязан присутствовать, ID не переименовываются и не удаляются, ссылайся на
+    F/T/P-ID, на который отвечаешь. `findings.md` разработчик не правит.
   </ResponseContract>
+
+
+  <PushContract ver="1.0">
+    <Mission>
+      The development agent OWNS the code change; the reviewer owns the MR description and the thread
+      replies. Review is performed on the REMOTE delta — an unpushed fix does not exist for review.
+    </Mission>
+    <Rules>
+      1. **Dev commits and pushes.** Every fix round ends with a commit on the MR source branch and a push
+         to origin. A local patch, a `/tmp/*.patch` or the dev's own worktree is NOT a deliverable and
+         cannot close a finding.
+      2. **Reviewer verifies the remote head.** After the push, re-run
+         `inbox-context --url <webUrl> --json-file`. The new `worktree.diffRefs.head_sha` /
+         `headChanged` is the review baseline: diff `lastReviewedHeadSha..newHead` from the fetched
+         worktree. Never review a local patch or the dev's checkout as the source of truth.
+      3. **Boundary.** The dev does NOT edit the MR description, does NOT reply in threads, does NOT
+         resolve discussions, does NOT approve or merge. Those belong to the reviewer (`myRole=author`).
+      4. **Report the SHA.** Each `response.md` round names the pushed commit/head SHA so the reviewer can
+         reconcile every claim against the remote diff.
+      5. **Unpushed = not fixed.** If `response.md` claims a fix but the remote diff does not contain it
+         (head unchanged, file absent, lines unchanged), record it in §6 as `unpushed`/`reopened`, never
+         `closed`.
+      6. **Response only after push.** A `response.md` round is written ONLY after the fix is committed
+         and pushed and the round names the pushed head SHA. Review judges the MR, never local changes —
+         a round produced against an unpushed local tree is invalid and must be rewritten after the push.
+      7. **Agreement is not delivery.** A row that says only "agree" delivers nothing. The unit of
+         progress is the REMOTE head moving, or a written refusal that names what blocks it. A round
+         with no pushed commit and no stated blocker is an INVALID round: the orchestrator returns it
+         (`invalid round`, one line naming what is missing) instead of re-analysing it, and never marks
+         a finding `closed` on the strength of it. A local commit SHA without a push is `unpushed` —
+         report it as such to the operator, not as progress.
+      8. **Blocked is a valid answer; silence is not.** A red local gate (pre-push / `verify:push`) is
+         answered with status `blocked` and: the exact command, the failing suites/jobs, whether the
+         failure predates the change (evidence — green CI on the same commit, or failures only in files
+         the diff does not touch), what was already tried, and what is needed to proceed (re-run on the
+         required Node version, an idle machine, a decision from the operator). "I stopped the run" with
+         no names is not an answer, and bypassing the hook with `--no-verify` is forbidden — it never
+         substitutes for a blocker report.
+    </Rules>
+  </PushContract>
+
+  <ConflictAnalysis ver="1.0">
+    <Mission>
+      Author self-review explains merge conflicts with the target branch, it does not just announce
+      them. The dev agent gets a HINT: what changed in the target, why it collides, and the careful way
+      to reconcile — never a blind "resolve conflicts".
+    </Mission>
+    <Procedure>
+      1. **Detect.** `vcs-mr-view --url <webUrl> --json` → `mergeStatus`, `hasConflicts`,
+         `sourceBranch`, `targetBranch`. No conflicts → report `🔀 конфликты — нет` and stop here.
+      2. **Fetch the target.** `git -C <worktree> fetch origin <targetBranch>`; `base = git merge-base
+         HEAD origin/<targetBranch>`.
+      3. **Target delta.** `git log --oneline <base>..origin/<targetBranch>` and
+         `git diff --stat <base>..origin/<targetBranch>` — what changed in the target since the split.
+      4. **Overlap.** Intersect the target-changed files with this MR's `changeset.files`. For each
+         overlap, read BOTH sides (target hunk vs branch hunk) and the target commit that introduced
+         the change; name the intent of each side.
+      5. **Explain WHY.** Textual vs semantic conflict: is the same invariant changed two ways, is one
+         side a refactor of the other, does the target carry a fix the branch overwrites? Say who is
+         likely right and why — grounded in the code, not guessed.
+      6. **Recommend the careful path.** Merge `origin/<targetBranch>` into the MR branch and reconcile
+         each overlapping file with understanding (preserve the target's intent unless the branch
+         deliberately supersedes it), or a reasoned rebase. Never resolve blindly and never discard a
+         side without evidence. If an actual local merge is already in progress with conflicts, you may
+         run `gennady resolve-conflicts` to build the confidence-aware resolution prompt.
+    </Procedure>
+    <Deliverable>
+      Write a `## 🔀 Конфликты с <targetBranch>` block: target commits in play (sha + subject),
+      overlapping files, per-file WHY, and the recommended careful path. It goes into the author chat
+      digest and the dev-facing response (so the dev reconciles with context). Confidence low → an
+      explicit question to the author, never a guess. Conflict analysis is author-only; a reviewer
+      just reports presence in `**Проверки:**`.
+    </Deliverable>
+  </ConflictAnalysis>
 
   <RoundProcedure>
     1. **Resume.** Previous round exists → read `findings.md` + `response.md`. New round's baseline =
        last `head SHA`; delta = new/changed threads (`vcs-discussions --all`), new pipeline runs
        (`vcs-pipeline --all --json` per related MR), and whether `response.md` answers check out
        against the actual code and commits.
-    2. **Reconcile answers.** For every ID in the latest `response.md` round: `fixed` → verify in code
-       (diff/worktree, commit exists) → append §6 row `closed` or `reopened` (with reason: claim not
-       backed by code). `not fixed` / `needs decision` → append §6 row with that status. `rejected` →
+    2. **Reconcile answers.** For every ID in the latest `response.md` round: `fixed` → verify in the
+       REMOTE diff at the named head SHA (if that SHA is not the remote head, or the change is absent →
+       §6 `unpushed`, never `closed`) → otherwise append §6 row `closed` or `reopened` (with reason:
+       claim not backed by code). `blocked` → verify the named gate/suites really fail and that the fix
+       itself is absent from the remote head → §6 `unpushed` with the blocker restated; a blocker with no
+       names is not accepted, the round is `invalid round`. `not fixed` / `needs decision` → append §6
+       row with that status. `rejected` →
        check the stated guard/test/path against the code; if it really makes the defect unreachable →
        §6 `closed (rejected-accepted)`; if not → `reopened` with the proof hole named. `deferred` →
        verify the issue URL exists and is still open; a missing/closed issue → `reopened`. Never trust
@@ -193,7 +285,8 @@
   </DescriptionRewrite>
 
   <ChatOutput id="IX_ChatOutput">
-    Max ~10 lines, delta-first. First round — baseline counts; later rounds — what changed:
+    Max ~10 lines of prose, delta-first; the copyable micro-task block follows it. First round —
+    baseline counts; later rounds — what changed:
 
     ```
     MR !241 — R2 (delta): +1 находка · +1 тред · закрыто 2 · пайплайн 🟢 passed
@@ -203,19 +296,52 @@
     findings:      …/handoff/!241/findings.md      (§6 = история статусов)
     response:      …/handoff/!241/response.md      (R2 заполнен, проверено 2/3)
     descriptions:  …/handoff/!241/descriptions.md
-
-    Передай агенту разработки: «continue ./findings.md → append R3 to ./response.md».
     ```
 
-    Forbidden in chat: the fix-task text, reply drafts, description bodies, per-finding retelling.
-    Finalization Ask offers: ☑ передать findings.md агенту разработки · ☑ применить описания
-    (apply live, no preview) · ☐ вынести отвергнутые/отложенные находки в issues (`glab issue
-    create` / `gh issue create`) · ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
+    **Микрозадание агенту разработки — ОБЯЗАТЕЛЬНЫЙ copyable fenced block.** This is exactly what the
+    operator copies into the development-agent session. It is NOT an instruction manual and NOT a fix
+    procedure, but it IS a delivery contract: it hands over the findings, states where the result is
+    verified (the remote branch), and gives each finding exactly two exits — a pushed fix with the head
+    SHA, or a written reason/blocker. Never phrase it as «разберись и ответь», which reads as
+    "think about it and write down your opinion" and licenses silent agreement. Emit it as a ```text
+    fence with ABSOLUTE paths, the round, and every open finding (ID + one-line problem + `file:line`):
+
+    ```text
+    Микрозадание агенту разработки — <ref>, раунд R<N>.
+
+    Твой результат проверяется в УДАЛЁННОЙ ветке MR, а не в твоём рабочем каталоге.
+    Локальный коммит без пуша задачу не закрывает.
+
+    Прочитай <abs findings.md>. Это гипотезы, а не приказ — проверь каждую по коду.
+    Но у каждого ID есть только два выхода:
+      • исправил → commit → push в ветку MR; назови запушенный head SHA;
+      • не исправил → напиши причину: `rejected` с доказательством по коду, `deferred` со
+        ссылкой на issue, `needs decision`, `not fixed` — либо `blocked` с командой, упавшими
+        наборами и тем, что нужно, чтобы двинуться.
+
+    Находки к ответу:
+    - F-01 — <одна строка: проблема> (<file:line>)
+    - F-02 — <одна строка: проблема> (<file:line>)
+
+    Ответ — в <abs response.md>, новый раунд R<N> (append, прошлые не правь). По каждому ID
+    одно из двух: запушенная правка или причина. Согласие без правки и без причины — не ответ;
+    такой раунд возвращается без разбора. Не используй sdd-fix. Хук не обходи.
+    ```
+
+    Forbidden in chat: a step-by-step fix procedure, reply drafts, description bodies, the full
+    per-finding retelling/proof (that lives in `findings.md`). The micro-task block is required and
+    stays findings-only — it must never grow into a fix plan.
+    Finalization Ask offers: ☑ выдать микрозадание разработчику (`findings.md`: исправить и запушить
+    либо назвать причину/блокер) · ☑ применить описания (apply live, no preview) · ☐ вынести
+    отвергнутые/отложенные находки в issues (`glab issue create` / `gh issue create`) ·
+    ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
   </ChatOutput>
 
   <HaltConditions>
     H_AUTHOR_NOTHING — no diff and no reviewer comments and no `response.md` → nothing to hand off.
-    H_NO_DELTA — same head SHA, no new threads/pipelines, no new `response.md` round → «дельты нет».
+    H_NO_DELTA — same head SHA, no new threads/pipelines, and no new `response.md` round → «дельты нет».
+    A round that only agrees and carries neither a pushed commit nor a named blocker is NOT a delta: report
+    it as `invalid round` in one line instead of reconciling it.
     H_RELATED_MR_AMBIGUOUS — related MRs not named and not derivable (branch chain / links) → ONE Ask
     with a candidate checkbox list; never invent related MRs.
   </HaltConditions>

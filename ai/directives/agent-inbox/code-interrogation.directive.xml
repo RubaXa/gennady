@@ -46,7 +46,28 @@
     | `SEC`    | Недоверенный вход (юзер/сеть/файл) валидируется? секрет в коде/логе? инъекция (SQL/shell/path)? | Есть вектор; строгость оценивать через бизнес-цель — что и зачем защищаем |
     | `BIZ`    | Понятна ли из MR бизнес-цель и служит ли ей код? | Цель НЕ ясна из описания → не угадывать: кандидат «попросить автора дописать цель». Код расходится с заявленной целью |
     | `TYPO`   | Есть ли в изменённых строках опечатки? Проверить текст сообщений, комментариев, строковых литералов. | Найдена вероятная опечатка → suggestion-кандидат: line-comment с fenced-блоком ```suggestion:-0+0, новый текст строки внутри (формат — posting-rules §suggestion) |
+    | `DUP`    | Прогони `gennady dup-check`; нет ли нового копипаста в изменённых строках и дублей с существующим кодом? | Новый дубль в добавленных строках → находка `major` (крупный/смысловой — `blocker`); дубль, существовавший до MR, → техдолг, не блокер |
+    | `SLOC`   | Если SLOC прирос — зачем? Есть ли узел графа (docs.task.md), достижимый от точки входа и обязательный? Нельзя ли рефакторингом без прироста? | Рост SLOC/новое ветвление в существующем коде без узла графа или без обоснования → находка `major` |
+    | `SPEC`   | Изменён ли спек/JSDoc/контракт в этом MR? Если код изменён, а спек/контракт — нет, вероятно устарел документ, а не код. | Код расходится с не затронутым спеком/контрактом → `SPEC` drift (обновить документ), не дефект кода; дефект кода — только если спека менялась здесь или MR требует прежнее поведение |
   </Probes>
+
+  <DuplicationAndVolume>
+    MANDATORY in the logic pass (`logic` or inline `review` task). Run
+    `gennady dup-check --path <worktree> --base <base> --json` and record the result in
+    `## Дубли` and `## Обоснование объёма` of the task file.
+    - `## Дубли`: new duplicates overlapping added lines are findings (`DUP`, `major`; `blocker` only
+      when large/semantic). Duplicates that predate the MR in a touched file are tech debt — note them,
+      never block on them. No clones → «Дублей не найдено».
+    - `## Обоснование объёма`: hard whenever `volumeJustificationRequired` is true (net SLOC growth
+      ≥ 10% or ≥ 30 lines on an existing file, new branching in existing code, or a new file ≥ 30 SLOC).
+      For each such file, name the `docs.task.md ## Граф сценариев` node the code implements — it must
+      reach from the entry point and must exist — and explain why a refactor cannot avoid the growth.
+      The review worker need not fully prove it: if it is confident the added code is correct and maps
+      to a reachable required node, record the justification. The moment confidence drops at all, raise
+      a finding (`SLOC`, `major`) asking the author why the code is needed, what problem it solves, and
+      why no refactor avoids the growth. An open `DUP`/`SLOC` finding or an unfilled section keeps
+      approve closed until answered or the code shrinks.
+  </DuplicationAndVolume>
 
   <WebSearchGuard>
     Web-search — дорогая операция, по умолчанию ВЫКЛЮЧЕНА. Сначала репозиторий + знание stdlib.
@@ -58,10 +79,11 @@
 
   <Output>
     Каждый flag — кандидат в таблицу §9 основной директивы, код пробы в колонке «Ось»
-    (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`). `BIZ`-неясность даёт ОДИН кандидат
+    (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`/`DUP`/`SLOC`/`SPEC`). `BIZ`-неясность даёт ОДИН кандидат
     уровня MR («попросить автора описать бизнес-цель»), а не шум на каждую сущность. `TYPO` и любая
     другая точная механическая правка с известным итогом → кандидат `kind: suggestion` (line-comment с fenced-блоком ```suggestion:-0+0, новый текст внутри — формат posting-rules §suggestion), не проза. Отдельного отчёта нет — пробы кормят карточки сущностей и таблицу
     кандидатов arch-interrogation. Каждый flag несёт proof-скелет из `<ProofRequired>`; без него он
-    не становится кандидатом.
+    не становится кандидатом. `DUP`/`SLOC` дополнительно заполняют `## Дубли` и `## Обоснование объёма`
+    (см. `<DuplicationAndVolume>`) — эти секции обязательны, пустые держат approve закрытым.
   </Output>
 </CodeInterrogation>

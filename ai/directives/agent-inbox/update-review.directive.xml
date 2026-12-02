@@ -13,6 +13,14 @@
     - **Optional:** `prior_threads` — full discussion context for de-duplication.
   </InputContract>
 
+  <SpecificationInput>
+    Read the previously completed specification track (`docs.task.md`) before analyzing the delta. Run
+    `specification-interrogation.directive.xml` first when that result is missing, or when the delta
+    changes its graph, contract, or covered behavior. Verify the affected paths with
+    `test-interrogation.directive.xml`. Keep approval unavailable while a proven specification, graph,
+    or scenario blocker is open — including when a push reset an earlier approval.
+  </SpecificationInput>
+
   <BeliefState>
     <Axiom id="AX_UPDATE_SCOPE_LOCK">
       This directive only re-verifies my prior findings and scans new commits for new issues. It does NOT re-run axes A–G from arch-interrogation. If `headChanged.kind == "rewritten"` — the MR history was rewritten; this is a full re-review, delegate to `arch-interrogation`. If `headChanged.kind == "none"` — this directive should not have been loaded; halt.
@@ -128,8 +136,15 @@
         2. Assemble the result:
             - ALL my prior threads marked for resolve AND no new issues found → suggest approve: `vcs-approve --url &lt;webUrl&gt;`.
            - Some threads need reply OR new issues found → prepare reply list. Unresolved threads stay open.
-        3. Report to operator (in chat, Russian):
+        3. Report to operator (in chat, Russian), following the canonical skeleton + icons
+           (`AX_CHAT_ICON_STANDARD`, `golden-chat-output.example.md` «Стандартные иконки»):
            - **Header:** `headChanged` summary: kind, N new commits, N changed files.
+           - **Проверки:** `🚦 пайплайн — <status>` · `🔀 конфликты — нет/есть (с <target>)` ·
+             `🔁 jscpd — прогнан (N файлов): новых дублей X, существующих Y` (или
+             `🔁 jscpd — пропущен: нет logic-файлов`). Pipeline — `vcs-pipeline`; conflicts —
+             `vcs-mr-view --json` (`hasConflicts`/`mergeStatus`); jscpd —
+             `gennady dup-check --path <worktree> --base <lastReviewedHeadSha>` over the delta
+             (cheap, not the full battery). Never omit any gauge.
            - **New commits:** brief list (sha, subject, author) if ≤5; summary line if more.
            - **Cross-reference result:** table:
              | Thread | Файл | Моё замечание | Вердикт |

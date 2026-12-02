@@ -1,0 +1,34 @@
+<TestInterrogation type="directive" ver="1.0"
+  keywords="test review, realistic user paths, happy path, scenario graph, reachable mocks">
+  <Mission>
+    Check whether the supplied tests, the existing tests, or the missing coverage follow the
+    specification track's scenario graph. Apply this check even when the MR contains no test files.
+  </Mission>
+
+  <Checks>
+    1. Read the completed `docs.task.md` first. Map the main success path from a supported UI, public
+       API, or caller entry point all the way to its observable outcome. Verify that each new key
+       scenario has a check through that entry point. A lower-level contract may have a lower-level
+       entry point — choose the proof level of the behavior actually promised.
+    2. For each relevant test, cite the graph transition, the test setup and action, and the
+       assertion on observable behavior. Cover the normal path first, then the reachable alternate
+       and failure paths that matter for the change. Compare the same path against the implementation,
+       including conflicting functional and non-functional requirements.
+    3. Verify that each mocked response, clock, or state can arise at the real boundary. A mock may
+       control an external failure or timing, and a unit test may verify a smaller public contract —
+       but calling an internal method does not by itself prove that a user can complete the scenario.
+       Example: delaying a real history response to check loading is valid; calling an internal read
+       operation to clear an unread badge does not prove a user can clear it from the UI.
+    4. Block on: a proven divergence of the code from the specification or graph; a new key scenario
+       with no adequate check; a test that pins a proven unreachable or conflicting transition. Cite
+       the actual entry point and guard, the conflicting graph edge or contract, and the asserting
+       line. When reachability is uncertain, record the missing evidence — do not classify it as
+       proven.
+  </Checks>
+
+  <Output>
+    Record tested transitions, outcomes, and evidence gaps in the task file (`## Находки` /
+    `## Доказательства` / `## Вердикт`). For a blocker, show the minimal valid path and what the test
+    must observe so the developer can repair it.
+  </Output>
+</TestInterrogation>

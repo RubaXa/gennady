@@ -53,6 +53,13 @@
       `{@link}` pointer to it — never a spec `@see`; spec is reached by a `D-*`/§ prose pointer).
     </Axiom>
 
+    <Axiom id="AX_CONTRACT_CODE_FRESHNESS">
+      A contract/comment that was NOT changed in this MR while the code it describes WAS changed is
+      likely stale — the code is the newer truth. A contract↔code divergence there is a `SPEC` drift
+      finding (update the JSDoc/comment to match the new code), NOT a code defect. Only when the
+      contract itself changed here, or the MR says the behavior must stay unchanged, is a code
+      divergence a code finding. Name which side you judged stale and why (what changed in this diff).
+    </Axiom>
     <Axiom id="AX_OPERATOR_LANGUAGE">
       This directive's prose is English (prompt language). Findings the OPERATOR reads are in Russian.
       But the code contracts themselves stay in the language the governing rules require — for this
