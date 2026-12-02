@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildReviewState } from './inbox-review-plan.cmd.ts';
+import { buildReviewState, runBenchmark } from './inbox-review-plan.cmd.ts';
 
 test('state — builds ref/head/threads/findings/dyn from report files', () => {
   const dir = mkdtempSync(join(tmpdir(), 'state-'));
@@ -40,4 +40,19 @@ test('state — builds ref/head/threads/findings/dyn from report files', () => {
   assert.equal(st.findings[0].proof, 'proven');
   assert.equal(st.dyn.total, 2);
   assert.equal(st.dyn.answered, 1);
+});
+
+test('benchmark — recall/precision vs golden findings', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  mkdirSync(join(dir, 'tasks'));
+  writeFileSync(
+    join(dir, 'tasks', 'logic.task.md'),
+    '---\nstatus: filled\n---\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| C1 | a.ts | 5 | x | NAT | new-line-comment | major | point-fix | — | proven |\n'
+  );
+  const golden = join(dir, 'golden.json');
+  writeFileSync(golden, JSON.stringify([{ file: 'a.ts', line: 5 }]));
+  const r = runBenchmark(dir, golden);
+  assert.equal(r.recall, 1);
+  assert.equal(r.precision, 1);
+  assert.equal(r.matched, 1);
 });

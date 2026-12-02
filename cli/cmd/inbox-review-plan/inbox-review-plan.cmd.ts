@@ -233,7 +233,8 @@ const TRACK_RULES: Record<
   },
   data: {
     patterns: [/\.sql$/, /(?:^|\/)(?:migrations?|schema)\//, /(?:schema|migration)\.(ts|js)$/],
-    focus: 'Схема/миграции: обратная совместимость, rollback, backfill, идемпотентность, безопасность данных',
+    focus:
+      'Схема/миграции: обратная совместимость, rollback, backfill, идемпотентность, безопасность данных',
     directive: 'code-interrogation',
   },
 };
@@ -1706,6 +1707,36 @@ export function assessReviewQuality(dir: string): QualityResult {
     });
   // #endregion END_QUALITY_EVIDENCE
 
+  // #region START_QUALITY_CLAIMS — claim-vs-evidence checks (specs/tests/real e2e).
+  let changed: string[] = [];
+  const ctxFilesPath = join(dir, 'context.json');
+  if (existsSync(ctxFilesPath)) {
+    try {
+      const c = JSON.parse(readFileSync(ctxFilesPath, 'utf8')) as {
+        changeset?: { files?: Array<{ path?: string } | string> };
+      };
+      changed = (c.changeset?.files ?? [])
+        .map((f) => (typeof f === 'string' ? f : f.path))
+        .filter((x): x is string => Boolean(x));
+    } catch {
+      /* ignore */
+    }
+  }
+  const allText = readme + '\n' + bodies.join('\n');
+  if (changed.some((p) => /(?:^|\/)specs\//.test(p))) {
+    const okSpec = /drift|under-spec|недоспек|\(ok\)|спека\s*=\s*код/i.test(allText);
+    checks.push({ id: 'spec-verdict', ok: okSpec, weight: 3, hint: 'specs изменены — укажи drift / under-spec / ok' });
+  }
+  if (changed.some((p) => /(?:\.test\.|\.spec\.|__tests__)/.test(p))) {
+    const okRed = /\bRED\b|падал|failed\s+before|fails?\s+before/i.test(allText);
+    checks.push({ id: 'test-red-proof', ok: okRed, weight: 2, hint: 'тесты изменены — укажи RED (падал до фикса)' });
+  }
+  if (/e2e\s*\(real\)|real-only|live-кейс/i.test(allText)) {
+    const okReal = /https?:\/\/|job\s*id|pipeline|trace/i.test(allText);
+    checks.push({ id: 'real-run-proof', ok: okReal, weight: 3, hint: 'заявлен real e2e — приложи job/trace' });
+  }
+  // #endregion END_QUALITY_CLAIMS
+
   const totalW = checks.reduce((a, c) => a + c.weight, 0);
   const gotW = checks.reduce((a, c) => a + (c.ok ? c.weight : 0), 0);
   const baseScore = totalW ? Math.round((gotW / totalW) * 100) : 0;
@@ -1943,12 +1974,121 @@ function runQuality(dir: string): number {
  * @param dir Per-MR report dir.
  * @returns Process exit code (0).
  */
+/** @purpose One expected finding (from a golden set or a reviewer's notes). */
+export type BenchFinding = {
+  /** @purpose File path of the expected finding. */
+  file: string;
+  /** @purpose Line of the expected finding (optional). */
+  line?: number;
+  /** @purpose Note text (optional). */
+  text?: string;
+};
+
+/** @purpose Benchmark result: recall/precision/F1 of our findings vs a golden set. */
+export type BenchResult = {
+  /** @purpose Recall: matched golden / all golden. */
+  recall: number;
+  /** @purpose Precision: matched / all our candidates. */
+  precision: number;
+  /** @purpose Harmonic mean of recall and precision. */
+  f1: number;
+  /** @purpose Number of matched golden findings. */
+  matched: number;
+  /** @purpose Number of golden findings. */
+  golden: number;
+  /** @purpose Number of our candidate findings. */
+  candidates: number;
+  /** @purpose Missed golden findings (file:line). */
+  missing: string[];
+  /** @purpose Extra candidates not in golden (file:line). */
+  extra: string[];
+};
+
+/**
+ * @purpose Load expected findings from a golden file (array of findings or discussions.json).
+ * @param path JSON file path.
+ * @returns Findings with file (and optional line/text); empty when no file.
+ */
+export function loadGolden(path: string): BenchFinding[] {
+  const data = JSON.parse(readFileSync(path, 'utf8')) as unknown;
+  const out: BenchFinding[] = [];
+  const visit = (n: Record<string, unknown>) => {
+    if (n.system === true) return;
+    const pos = (n.position as Record<string, unknown> | undefined) ?? {};
+    const file = (pos.new_path as string) ?? (pos.old_path as string);
+    const line = (pos.new_line as number) ?? (pos.old_line as number);
+    if (file) out.push({ file, line, text: String(n.body ?? '') });
+  };
+  if (Array.isArray(data)) {
+    for (const item of data) {
+      if (item && Array.isArray((item as { notes?: unknown[] }).notes)) {
+        for (const n of (item as { notes: Record<string, unknown>[] }).notes) visit(n);
+      } else if (item && (item as BenchFinding).file) {
+        out.push(item as BenchFinding);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * @purpose Compare our report's findings against a golden set (recall/precision/F1).
+ * @param dir Per-MR report dir.
+ * @param [goldenPath] Optional golden JSON (findings or discussions.json).
+ * @returns Benchmark result; empty golden → recall 0.
+ */
+export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
+  const state = buildReviewState(dir);
+  const cands = state.findings.filter((f) => f.file);
+  const golden = goldenPath && existsSync(goldenPath) ? loadGolden(goldenPath) : [];
+  const norm = (p: string) => p.split('/').pop() ?? p;
+  const matchedGolden = new Set<number>();
+  const matchedCand = new Set<number>();
+  golden.forEach((g, gi) => {
+    cands.forEach((c, ci) => {
+      if (matchedCand.has(ci)) return;
+      if (norm(c.file) !== norm(g.file)) return;
+      const cl = parseInt(c.line, 10);
+      const gl = g.line ?? Number.NaN;
+      if (!Number.isNaN(gl) && !Number.isNaN(cl) && Math.abs(cl - gl) > 3) return;
+      matchedGolden.add(gi);
+      matchedCand.add(ci);
+    });
+  });
+  const gN = golden.length;
+  const cN = cands.length;
+  const recall = gN ? matchedGolden.size / gN : 0;
+  const precision = cN ? matchedCand.size / cN : 0;
+  const f1 = recall + precision ? (2 * recall * precision) / (recall + precision) : 0;
+  return {
+    recall: Number(recall.toFixed(2)),
+    precision: Number(precision.toFixed(2)),
+    f1: Number(f1.toFixed(2)),
+    matched: matchedGolden.size,
+    golden: gN,
+    candidates: cN,
+    missing: golden.filter((_, i) => !matchedGolden.has(i)).map((g) => `${g.file}:${g.line ?? '?'}`),
+    extra: cands.filter((_, i) => !matchedCand.has(i)).map((c) => `${c.file}:${c.line}`),
+  };
+}
+
+function runBench(dir: string, golden?: string): number {
+  const r = runBenchmark(dir, golden);
+  console.info(JSON.stringify(r));
+  return r.recall >= 0.8 ? 0 : 1;
+}
+
 function runState(dir: string): number {
   const state = buildReviewState(dir);
   const path = join(dir, 'state.json');
   writeFileSync(path, JSON.stringify(state, null, 2));
   console.info(
-    JSON.stringify({ state: path, findings: state.findings.length, threads: state.threads.length, dyn: state.dyn })
+    JSON.stringify({
+      state: path,
+      findings: state.findings.length,
+      threads: state.threads.length,
+      dyn: state.dyn,
+    })
   );
   return 0;
 }
@@ -2003,6 +2143,7 @@ export async function run(): Promise<number> {
     );
     console.info('    --scaffold: { scaffolded: true, dir, plan, tasks: [...] }.');
     console.info('    --state <dir>: пишет state.json (reviewed_sha, findings, threads, dyn).');
+    console.info('    --benchmark <dir> [--golden <json>]: recall/precision/F1 наших находок против эталона.');
     console.info(
       '    --quality <dir>: { score, checks[], missing[], suggestions[] } — оценка полноты ревью; вызывать в конце.'
     );
@@ -2016,6 +2157,8 @@ export async function run(): Promise<number> {
   }
 
   const validateDir = getFlagValue(argv, '--validate');
+  const benchDir = getFlagValue(argv, '--benchmark');
+  if (benchDir) return runBench(benchDir, getFlagValue(argv, '--golden'));
   const stateDir = getFlagValue(argv, '--state');
   if (stateDir) return runState(stateDir);
   const qualityDir = getFlagValue(argv, '--quality');

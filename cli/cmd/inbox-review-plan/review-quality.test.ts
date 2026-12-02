@@ -61,3 +61,14 @@ test('quality — blocker without proven is a hard fail', () => {
   assert.equal(r.hardFail, true, JSON.stringify(r));
   assert.equal(r.score, 0);
 });
+
+test('quality — spec/test claims require verdicts', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'context.json'),
+    JSON.stringify({ changeset: { files: [{ path: 'specs/x.md' }, { path: 'a.test.ts' }] } })
+  );
+  const r = assessReviewQuality(dir);
+  assert.ok(r.missing.some((m) => m.startsWith('spec-verdict')), JSON.stringify(r));
+  assert.ok(r.missing.some((m) => m.startsWith('test-red-proof')), JSON.stringify(r));
+});

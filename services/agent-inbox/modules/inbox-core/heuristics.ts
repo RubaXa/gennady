@@ -325,8 +325,10 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['contract', 'logic', 'review'],
     glob: /(?:^|\/)specs\/.*\.md$/,
     added: /\b(?:status\s*:|implemented|TO-BE|D-\d{3}|✅|🟡|❌)\b/,
-    requirement: 'Спека изменена — проверить, что действующий контракт (статус/решение) соответствует коду на head.',
-    guidance: 'Спека = действующий контракт; статусы implemented/TO-BE/✅🟡❌ не врут; D-XXX уникальны; сверь spec:строка ↔ код:строка.',
+    requirement:
+      'Спека изменена — проверить, что действующий контракт (статус/решение) соответствует коду на head.',
+    guidance:
+      'Спека = действующий контракт; статусы implemented/TO-BE/✅🟡❌ не врут; D-XXX уникальны; сверь spec:строка ↔ код:строка.',
     counterCheck: 'Это proposal/история, а не действующий контракт? Тогда n/a; иначе — сверка.',
     severity: 'major',
   },
@@ -334,10 +336,14 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-TEST-TAUTOLOGY',
     tracks: ['tests', 'review'],
     glob: /(?:\.test\.|\.spec\.|__tests__)/,
-    added: /(?:expect\([^)]*\)\.(?:toBeTruthy|toBeDefined|toBeInTheDocument|toHaveBeenCalled)|data-[a-z-]+=|snapshot)/,
-    requirement: 'Тест ассертит атрибут/мок/self-baseline — проверить, ловит ли он наблюдаемый эффект и падает на исходном коде.',
-    guidance: 'Ассерт на эффект; RED→GREEN; visual baseline не снимать с того же сломанного компонента.',
-    counterCheck: 'Атрибут и есть контракт, либо мок — единственный наблюдаемый эффект? Обосновать; иначе — находка.',
+    added:
+      /(?:expect\([^)]*\)\.(?:toBeTruthy|toBeDefined|toBeInTheDocument|toHaveBeenCalled)|data-[a-z-]+=|snapshot)/,
+    requirement:
+      'Тест ассертит атрибут/мок/self-baseline — проверить, ловит ли он наблюдаемый эффект и падает на исходном коде.',
+    guidance:
+      'Ассерт на эффект; RED→GREEN; visual baseline не снимать с того же сломанного компонента.',
+    counterCheck:
+      'Атрибут и есть контракт, либо мок — единственный наблюдаемый эффект? Обосновать; иначе — находка.',
     severity: 'major',
   },
   {
@@ -345,7 +351,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['tests', 'docs', 'review'],
     glob: /(?:\.md$|\.test\.|\.spec\.|__tests__)/,
     added: /(?:e2e\s*\(\s*real|покрыт[оа]?\s*e2e|real-only|live-кейс|живой\s+бэкенд)/i,
-    requirement: 'Заявлено «real e2e» — проверить, что это живой backend/офлайн/перезапуск, а не reload/mock.',
+    requirement:
+      'Заявлено «real e2e» — проверить, что это живой backend/офлайн/перезапуск, а не reload/mock.',
     guidance: 'real = реальный backend и восстановление; mock-кейс помечен mock; укажи job/trace.',
     counterCheck: 'Кейс явно помечен mock → n/a; иначе — доказательство прогона.',
     severity: 'major',
@@ -354,9 +361,11 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-STATE-INVALIDATION',
     tracks: ['logic', 'review'],
     glob: TS_OR_UI,
-    added: /\b(?:delete|remove|mutate)\w*\([^)]*\)[^\n]*(?:cache|counter|count|cursor|receipt|last|total)|\b(?:cache|counter|cursor|receipt)\b[^\n]*\b(?:set|update|invalidate|remove)\b/i,
+    added:
+      /\b(?:delete|remove|mutate)\w*\([^)]*\)[^\n]*(?:cache|counter|count|cursor|receipt|last|total)|\b(?:cache|counter|cursor|receipt)\b[^\n]*\b(?:set|update|invalidate|remove)\b/i,
     requirement: 'Мутация + производное состояние — проверить инвалидацию/пересчёт.',
-    guidance: 'Производное состояние инвалидируется; удалённый последний X не остаётся; нет устаревших счётчиков.',
+    guidance:
+      'Производное состояние инвалидируется; удалённый последний X не остаётся; нет устаревших счётчиков.',
     counterCheck: 'Пересчёт на каждом рендере? Обосновать; иначе — находка.',
     severity: 'major',
   },
@@ -364,9 +373,12 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-LATE-RESPONSE',
     tracks: ['logic', 'review'],
     glob: TS_OR_UI,
-    added: /\bawait\b[^\n]*(?:current|active|session|epoch|chatId|generation)|\b(?:epoch|generation|sessionId|requestId)\b[^\n]*\b(?:guard|stale|current|abort)/i,
-    requirement: 'Поздний ответ может прийти после смены контекста — проверить generation/epoch guard.',
-    guidance: 'Поздний ответ отбрасывается по generation/epoch; не применять к изменившемуся состоянию.',
+    added:
+      /\bawait\b[^\n]*(?:current|active|session|epoch|chatId|generation)|\b(?:epoch|generation|sessionId|requestId)\b[^\n]*\b(?:guard|stale|current|abort)/i,
+    requirement:
+      'Поздний ответ может прийти после смены контекста — проверить generation/epoch guard.',
+    guidance:
+      'Поздний ответ отбрасывается по generation/epoch; не применять к изменившемуся состоянию.',
     counterCheck: 'Строго последовательный код без смены контекста? n/a; иначе — guard.',
     severity: 'major',
   },
@@ -384,9 +396,12 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-DUAL-KEY-STATE',
     tracks: ['logic', 'review'],
     glob: TS_OR_UI,
-    added: /\b(?:localId|local_id)\b[^\n]*\b(?:remoteId|remote_id)\b|\b(?:remoteId|remote_id)\b[^\n]*\b(?:localId|local_id)\b/,
-    requirement: 'Одно состояние под двумя ключами (localId/remoteId) — проверить единый источник истины.',
-    guidance: 'Один владелец состояния; не дублировать локальный и серверный id без правила слияния.',
+    added:
+      /\b(?:localId|local_id)\b[^\n]*\b(?:remoteId|remote_id)\b|\b(?:remoteId|remote_id)\b[^\n]*\b(?:localId|local_id)\b/,
+    requirement:
+      'Одно состояние под двумя ключами (localId/remoteId) — проверить единый источник истины.',
+    guidance:
+      'Один владелец состояния; не дублировать локальный и серверный id без правила слияния.',
     counterCheck: 'Ключи — разные сущности? n/a; иначе — один источник.',
     severity: 'minor',
   },
@@ -398,6 +413,36 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     requirement: 'env/флаг объявлен — проверить, что код реально читает его (не мёртвый контракт).',
     guidance: 'Grep чтения переменной; флаг без чтения — мёртвый контракт; дефолт осознан.',
     counterCheck: 'Дефолт сознательно выключен? Обосновать; иначе — нет чтения.',
+    severity: 'minor',
+  },
+  {
+    id: 'DYN-TERM-LEAK',
+    tracks: ['docs', 'ui', 'review'],
+    glob: /(?:^|\/)specs\/.*\.md$|\.md$/,
+    added: /\b(?:store|VM|viewModel|DTO|BLoC|saga|reducer|pack-leaf)\b/i,
+    requirement: 'В продуктовой спеке/сценарии внутренний термин — проверить, что написано человеческим языком или есть глоссарий.',
+    guidance: 'Продуктовые сценарии — без жаргона; термин либо расшифровать, либо в глоссарий.',
+    counterCheck: 'Термин уже в глоссарии/это технический раздел? n/a; иначе — находка.',
+    severity: 'minor',
+  },
+  {
+    id: 'DYN-VISUAL-BASELINE',
+    tracks: ['ui', 'review'],
+    glob: TS_OR_UI,
+    added: /(?:class:|data-state=|variant\s*:|theme\b|dark\b|selected\b)/i,
+    requirement: 'Новое/изменённое визуальное состояние — проверить story + visual baseline + сверку с Figma.',
+    guidance: 'Новый вид закреплён story и baseline; baseline не снимать с того же сломанного компонента; сверить с Figma.',
+    counterCheck: 'Чисто логическая правка без визуального состояния? n/a; иначе — baseline.',
+    severity: 'minor',
+  },
+  {
+    id: 'DYN-ERROR-UX',
+    tracks: ['ui', 'logic', 'review'],
+    glob: TS_OR_UI,
+    added: /(?:toast|snackbar|setError|errorText|showError|errorMessage)\b/i,
+    requirement: 'Ветка ошибки — проверить, что отказ объяснён пользователю и восстановим (retry/повтор).',
+    guidance: 'Ошибка видима, человекочитаема и восстановима; не молчаливый null/console.',
+    counterCheck: 'Технический невидимый отказ/фон? n/a; иначе — UX ошибки.',
     severity: 'minor',
   },
 
@@ -634,9 +679,13 @@ export function guidanceDocFor(id: string): string {
   if (/API-COMPAT/.test(id)) return 'review-guidance.md#api-compat';
   if (/PII/.test(id)) return 'review-guidance.md#privacy';
   if (/SPEC-DRIFT/.test(id)) return 'review-guidance.md#spec';
-  if (/STATE-INVALIDATION|LATE-RESPONSE|OPTIMISTIC|DUAL-KEY/.test(id)) return 'review-guidance.md#state';
+  if (/STATE-INVALIDATION|LATE-RESPONSE|OPTIMISTIC|DUAL-KEY/.test(id))
+    return 'review-guidance.md#state';
   if (/TEST-TAUTOLOGY|TEST-CLAIM-REAL/.test(id)) return 'review-guidance.md#tests';
   if (/ENV-WIRED/.test(id)) return 'review-guidance.md#config-flags';
+  if (/TERM-LEAK/.test(id)) return 'review-guidance.md#human';
+  if (/VISUAL-BASELINE/.test(id)) return 'review-guidance.md#visual';
+  if (/ERROR-UX/.test(id)) return 'review-guidance.md#errors';
   return 'review-guidance.md';
 }
 
