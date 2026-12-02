@@ -420,7 +420,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['docs', 'ui', 'review'],
     glob: /(?:^|\/)specs\/.*\.md$|\.md$/,
     added: /\b(?:store|VM|viewModel|DTO|BLoC|saga|reducer|pack-leaf)\b/i,
-    requirement: 'В продуктовой спеке/сценарии внутренний термин — проверить, что написано человеческим языком или есть глоссарий.',
+    requirement:
+      'В продуктовой спеке/сценарии внутренний термин — проверить, что написано человеческим языком или есть глоссарий.',
     guidance: 'Продуктовые сценарии — без жаргона; термин либо расшифровать, либо в глоссарий.',
     counterCheck: 'Термин уже в глоссарии/это технический раздел? n/a; иначе — находка.',
     severity: 'minor',
@@ -430,8 +431,10 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['ui', 'review'],
     glob: TS_OR_UI,
     added: /(?:class:|data-state=|variant\s*:|theme\b|dark\b|selected\b)/i,
-    requirement: 'Новое/изменённое визуальное состояние — проверить story + visual baseline + сверку с Figma.',
-    guidance: 'Новый вид закреплён story и baseline; baseline не снимать с того же сломанного компонента; сверить с Figma.',
+    requirement:
+      'Новое/изменённое визуальное состояние — проверить story + visual baseline + сверку с Figma.',
+    guidance:
+      'Новый вид закреплён story и baseline; baseline не снимать с того же сломанного компонента; сверить с Figma.',
     counterCheck: 'Чисто логическая правка без визуального состояния? n/a; иначе — baseline.',
     severity: 'minor',
   },
@@ -440,9 +443,40 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['ui', 'logic', 'review'],
     glob: TS_OR_UI,
     added: /(?:toast|snackbar|setError|errorText|showError|errorMessage)\b/i,
-    requirement: 'Ветка ошибки — проверить, что отказ объяснён пользователю и восстановим (retry/повтор).',
+    requirement:
+      'Ветка ошибки — проверить, что отказ объяснён пользователю и восстановим (retry/повтор).',
     guidance: 'Ошибка видима, человекочитаема и восстановима; не молчаливый null/console.',
     counterCheck: 'Технический невидимый отказ/фон? n/a; иначе — UX ошибки.',
+    severity: 'minor',
+  },
+  {
+    id: 'DYN-RUNTIME-PERCEPTUAL',
+    tracks: ['ui', 'review'],
+    glob: TS_OR_UI,
+    added: /(?:preserveWhitespace|white-space|trim\(|caret|scrollTop|measure|opacity|skeleton|layout\()/i,
+    requirement: 'Затронут runtime/perceptual (отступы/рендер/скролл/размеры) — проверить на живом приложении или скриншоте.',
+    guidance: 'Запусти приложение, сравни до/после; whitespace/скролл/размеры — измеримо, а не «на глаз».',
+    counterCheck: 'Чистая логика без UI-эффекта? n/a; иначе — визуальный/ручной проход.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-DERIVED-UI-CONTEXT',
+    tracks: ['ui', 'logic', 'review'],
+    glob: TS_OR_UI,
+    added: /(?:caption|label|title|preview|subtitle|placeholder)[^\n]*(?:from|source|entry|route|origin|nav|context)/i,
+    requirement: 'Производная UI-подпись зависит от источника/точки входа — проверить единообразие.',
+    guidance: 'Один источник истины для подписи; не зависеть от способа открытия.',
+    counterCheck: 'Значение не зависит от входа? n/a; иначе — сверь точки входа.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-DESIGN-DELTA',
+    tracks: ['docs', 'ui', 'contract', 'review'],
+    glob: /(?:^|\/)specs\/.*\.md$|\.md$/,
+    added: /(?:UIKit|дизайн|design|figma|visual|baseline|story|визуальн)/i,
+    requirement: 'Новый сценарий/спека — проверить обязательную дельту дизайна/UIKit и visual baseline.',
+    guidance: 'Новый вид/сценарий → story + baseline + Figma; иначе объяснить, почему не визуально.',
+    counterCheck: 'Сценарий не визуальный? n/a; иначе — дельта дизайна.',
     severity: 'minor',
   },
 
@@ -686,6 +720,9 @@ export function guidanceDocFor(id: string): string {
   if (/TERM-LEAK/.test(id)) return 'review-guidance.md#human';
   if (/VISUAL-BASELINE/.test(id)) return 'review-guidance.md#visual';
   if (/ERROR-UX/.test(id)) return 'review-guidance.md#errors';
+  if (/RUNTIME-PERCEPTUAL/.test(id)) return 'review-guidance.md#runtime';
+  if (/DERIVED-UI-CONTEXT/.test(id)) return 'review-guidance.md#state';
+  if (/DESIGN-DELTA/.test(id)) return 'review-guidance.md#visual';
   return 'review-guidance.md';
 }
 

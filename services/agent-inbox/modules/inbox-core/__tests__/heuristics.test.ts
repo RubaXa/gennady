@@ -176,8 +176,18 @@ test('guidanceDocFor — new domains map to docs', () => {
 });
 
 test('research rules — spec drift / test tautology / late response / env', () => {
-  assert.ok(ids('contract', file('specs/x.spec.md', 'status: implemented')).includes('DYN-SPEC-DRIFT'));
-  assert.ok(ids('tests', file('a.test.ts', 'expect(el).toBeInTheDocument()')).includes('DYN-TEST-TAUTOLOGY'));
+  assert.ok(
+    ids('contract', file('specs/x.spec.md', 'status: implemented')).includes('DYN-SPEC-DRIFT')
+  );
+  assert.ok(
+    ids('tests', file('a.test.ts', 'expect(el).toBeInTheDocument()')).includes('DYN-TEST-TAUTOLOGY')
+  );
   assert.ok(ids('logic', file('a.ts', 'await load(currentEpoch);')).includes('DYN-LATE-RESPONSE'));
   assert.ok(ids('config', file('a.ts', 'process.env.FLAG')).includes('DYN-ENV-WIRED'));
+});
+
+test('missing classes — runtime/derived-ui/design-delta', () => {
+  assert.ok(ids('ui', file('a.svelte', 'preserveWhitespace')).includes('DYN-RUNTIME-PERCEPTUAL'));
+  assert.ok(ids('ui', file('a.ts', 'const caption = labelFromEntry(route);')).includes('DYN-DERIVED-UI-CONTEXT'));
+  assert.ok(ids('docs', file('specs/x.spec.md', 'Нужна дельта UIKit и visual baseline')).includes('DYN-DESIGN-DELTA'));
 });
