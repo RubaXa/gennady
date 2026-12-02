@@ -13,6 +13,7 @@ import { findStopWords } from '../../../shared/prompt-lint/stop-words.ts';
 import { checkSpecMermaid } from '../../../shared/sdd/mermaid-check.ts';
 import {
   buildTrackContext,
+  suggestTracksForWorktree,
   type InjectedEntity,
 } from '../../../services/agent-inbox/modules/inbox-core/context-builder.ts';
 import {
@@ -812,6 +813,8 @@ type ScaffoldResult = {
   injectedEntities: Record<string, InjectedEntity[]>;
   /** @purpose Dynamic review obligations per track (diff-smell heuristics); absent track = none fired */
   dynamicRequirements: Record<string, InjectedRequirement[]>;
+  /** @purpose Existing tracks the orchestrator should ensure are present (reuse, never invent new) */
+  suggestedTracks: string[];
 };
 
 function readTaskStatus(taskPath: string): string | null {
@@ -991,7 +994,16 @@ export async function scaffoldReviewReports(
   const historyPath = join(dir, 'HISTORY.md');
   if (!existsSync(historyPath)) writeFileSync(historyPath, renderHistoryTemplate(ref));
 
-  return { scaffolded: true, dir, plan: planPath, tasks, injectedEntities, dynamicRequirements };
+  const suggestedTracks = worktreePath ? await suggestTracksForWorktree(base, worktreePath) : [];
+  return {
+    scaffolded: true,
+    dir,
+    plan: planPath,
+    tasks,
+    injectedEntities,
+    dynamicRequirements,
+    suggestedTracks,
+  };
 }
 
 // #endregion END_SCAFFOLD_BUILDER

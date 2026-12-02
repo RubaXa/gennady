@@ -127,7 +127,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     glob: TS_ONLY,
     added: /(?:#[0-9a-f]{3,8}\b|\b\d+(?:\.\d+)?m?s\b|\brgba?\()/i,
     not: [/var\(--/, /^\s*(?:\/\/|\*)/, /(?:test|spec)\./],
-    requirement: 'UI-значение (цвет/тайминг) задано в коде — проверить, не должно ли оно быть токеном.',
+    requirement:
+      'UI-значение (цвет/тайминг) задано в коде — проверить, не должно ли оно быть токеном.',
     guidance: TOKEN_GUIDANCE,
     counterCheck: 'Это не презентационное значение (данные/парсер)? Объяснить; иначе — находка.',
     severity: 'minor',
@@ -157,7 +158,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-I18N-ARIA',
     tracks: ['ui', 'review'],
     glob: TS_OR_UI,
-    added: /\b(?:aria-label|aria-description|alt|title|placeholder)\s*[:=]\s*['"][^'"]*[A-Za-zА-Яа-яЁё]{2}/,
+    added:
+      /\b(?:aria-label|aria-description|alt|title|placeholder)\s*[:=]\s*['"][^'"]*[A-Za-zА-Яа-яЁё]{2}/,
     not: [/\bt\(|i18n|translate/],
     requirement: 'aria-label/alt/title/placeholder задан литералом — i18n + доступность.',
     guidance: I18N_GUIDANCE,
@@ -186,9 +188,11 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['logic', 'config', 'review'],
     glob: TS_OR_UI,
     added: /\b(?:FEATURE_[A-Z0-9_]+|featureFlag|isFeatureEnabled|flags?\.[a-zA-Z])\b/,
-    requirement: 'Новое поведение завязано на флаг/ветку — проверить необходимость флага и rollout.',
+    requirement:
+      'Новое поведение завязано на флаг/ветку — проверить необходимость флага и rollout.',
     guidance: 'Флаг — из общего реестра; поведение за ним, а не размазано по коду.',
-    counterCheck: 'Флаг уже есть и покрыт? Тогда исключение; новый rollout без флага — повод для находки.',
+    counterCheck:
+      'Флаг уже есть и покрыт? Тогда исключение; новый rollout без флага — повод для находки.',
     severity: 'minor',
   },
   {
@@ -213,7 +217,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     not: [/['"]\s*['"]/, /process\.env|import\.meta\.env/],
     requirement: 'Похоже на зашитый секрет/ключ — проверить немедленно.',
     guidance: 'Секреты — только из env/секрет-хранилища, никогда литералом в коде.',
-    counterCheck: 'Это имя переменной или ссылка на env? Тогда исключение; литерал-секрет — blocker.',
+    counterCheck:
+      'Это имя переменной или ссылка на env? Тогда исключение; литерал-секрет — blocker.',
     severity: 'blocker',
   },
   {
@@ -223,7 +228,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     added: /\b(?:role\s*=|tabindex\s*=|aria-[a-z-]+\s*=|on:keydown|addEventListener\(\s*['"]key)/,
     requirement: 'Затронута доступность (роль/фокус/клавиатура) — проверить a11y-инварианты.',
     guidance: 'role/aria/focus — по гайду доступности; интерактив клавиатурно достижим.',
-    counterCheck: 'aria/role из существующего компонента? Тогда исключение; новый интерактив без a11y — находка.',
+    counterCheck:
+      'aria/role из существующего компонента? Тогда исключение; новый интерактив без a11y — находка.',
     severity: 'minor',
   },
   {
@@ -234,7 +240,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     not: [/fakeTimers|useFakeTimers|vi\.useFakeTimers|jest\.useFakeTimers/],
     requirement: 'Тест использует реальную паузу — проверить детерминизм (фейк-таймеры/событие).',
     guidance: 'Детерминизм: событие/фейк-таймеры вместо sleep.',
-    counterCheck: 'Это интеграционный e2e, где реальная пауза оправдана? Обосновать; unit — находка.',
+    counterCheck:
+      'Это интеграционный e2e, где реальная пауза оправдана? Обосновать; unit — находка.',
     severity: 'minor',
   },
   {
@@ -255,7 +262,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     added: /\bconsole\.(?:log|warn|error|debug|info)\s*\(/,
     requirement: 'Прямой console.* — проверить общий logger (структурные логи, категории).',
     guidance: 'Логи — через общий logger с категорией, не console.* в продуктовом коде.',
-    counterCheck: 'Тест/CLI-вывод/отладка за флагом? Тогда исключение; продуктовый код — повод для находки.',
+    counterCheck:
+      'Тест/CLI-вывод/отладка за флагом? Тогда исключение; продуктовый код — повод для находки.',
     severity: 'minor',
   },
 ];
@@ -390,7 +398,8 @@ const STANDING_RULES: StandingRule[] = [
       'По умолчанию новые решения Local First — доказать сохранение (локальный источник истины, offline, очередь/синк) или объяснить, почему здесь иначе.',
     guidance:
       'Если базовый сценарий требует сеть или обходит локальный слой — это нарушение; нужно объяснение автора или переделка через локальное состояние + синк.',
-    counterCheck: 'Решение явно серверное/вне local-first скоупа? Обосновать в спеке; иначе — находка.',
+    counterCheck:
+      'Решение явно серверное/вне local-first скоупа? Обосновать в спеке; иначе — находка.',
     severity: 'major',
   },
   {
@@ -400,7 +409,8 @@ const STANDING_RULES: StandingRule[] = [
       'Оценить соответствие индустриальным практикам/рынку: есть ли OSS/эталонные решения со схожим механизмом и более оптимальный подход?',
     guidance:
       'Ищи стандарты/OSS по механизму (очередь, синк, кэш, ретраи); если есть лучший паттерн — предложи с обоснованием, не навязывай.',
-    counterCheck: 'Механизм локальный и тривиальный, стандартов нет? Тогда n/a с причиной; иначе — сравнение.',
+    counterCheck:
+      'Механизм локальный и тривиальный, стандартов нет? Тогда n/a с причиной; иначе — сравнение.',
     severity: 'minor',
   },
 ];
@@ -433,6 +443,39 @@ export function matchStandingHeuristics(
     });
   }
   return out;
+}
+
+/**
+ * @purpose Suggest EXISTING tracks that should be present to answer fired smells (no new track names).
+ * @invariant Reuses the fixed track set only; prioritized, capped at 3 — avoids track sprawl and token cost.
+ * @param files Parsed diff files (whole changeset, not scoped to one track).
+ * @returns Ordered existing track names; empty when nothing fires.
+ */
+export function suggestTracks(
+  files: { path: string; addedEntries: { lineNo: number; text: string }[] }[]
+): HeuristicTrack[] {
+  const found = new Set<HeuristicTrack>();
+  for (const rule of HEURISTIC_RULES) {
+    const owner = rule.tracks.find((t) => t !== 'review');
+    if (!owner) continue;
+    for (const file of files) {
+      if (!rule.glob.test(file.path)) continue;
+      for (const entry of file.addedEntries) {
+        const text = entry.text.trim();
+        if (!text || !rule.added.test(text)) continue;
+        if (rule.not?.some((re) => re.test(text))) continue;
+        found.add(owner);
+      }
+    }
+  }
+  if (files.length > 0) {
+    for (const rule of STANDING_RULES) {
+      const owner = rule.tracks.find((t) => t !== 'review');
+      if (owner) found.add(owner);
+    }
+  }
+  const priority: HeuristicTrack[] = ['security', 'tests', 'ui', 'config', 'contract', 'logic'];
+  return [...found].sort((a, b) => priority.indexOf(a) - priority.indexOf(b)).slice(0, 3);
 }
 
 /**

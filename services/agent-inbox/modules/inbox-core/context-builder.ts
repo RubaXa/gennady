@@ -10,6 +10,8 @@ import {
   detectCapabilities,
   matchHeuristics,
   matchStandingHeuristics,
+  suggestTracks,
+  type HeuristicTrack,
   type InjectedRequirement,
 } from './heuristics.ts';
 
@@ -335,4 +337,22 @@ export async function buildTrackContext(
   const markdown = `${commitsSection}\n\n${hunksSection}${attentionSection}`;
 
   return { markdown, injectedEntities, mrShape: shape, dynamicRequirements };
+}
+
+/**
+ * @purpose Suggest EXISTING tracks for the whole MR diff (for the orchestrator to reuse, not invent).
+ * @param base Diff base SHA.
+ * @param worktreePath Local worktree to run `git diff` in.
+ * @returns Ordered existing track names to ensure present (capped, reusable), empty on failure.
+ */
+export async function suggestTracksForWorktree(
+  base: string,
+  worktreePath: string
+): Promise<HeuristicTrack[]> {
+  try {
+    const diffText = await runGit(['diff', `${base}..HEAD`], worktreePath);
+    return suggestTracks(parseUnifiedDiff(diffText));
+  } catch {
+    return [];
+  }
 }

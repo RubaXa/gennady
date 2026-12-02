@@ -5,6 +5,7 @@ import {
   matchHeuristics,
   matchStandingHeuristics,
   renderDynamicRequirements,
+  suggestTracks,
 } from '../heuristics.ts';
 
 const file = (path: string, ...lines: string[]) => ({
@@ -91,7 +92,10 @@ test('i18n unsupported — suggests state/UI mapping, not blind i18n demand', ()
 });
 
 test('guidance is carried into the obligation', () => {
-  const [r] = matchHeuristics('ui', [file('a.css', '.x { color: #ff0000; }')], { i18n: true, localFirst: true });
+  const [r] = matchHeuristics('ui', [file('a.css', '.x { color: #ff0000; }')], {
+    i18n: true,
+    localFirst: true,
+  });
   assert.ok(r.guidance.length > 0);
 });
 
@@ -119,7 +123,27 @@ test('guidanceDocFor maps ids to on-demand doc anchors', () => {
 });
 
 test('render — standing requirement has no file:line and carries doc', () => {
-  const md = renderDynamicRequirements(matchStandingHeuristics('logic', { i18n: true, localFirst: true }));
+  const md = renderDynamicRequirements(
+    matchStandingHeuristics('logic', { i18n: true, localFirst: true })
+  );
   assert.match(md, /\[DYN-LOCAL-FIRST\] —/);
   assert.match(md, /review-guidance\.md#local-first/);
+});
+
+test('suggestTracks — reuses existing track names, capped at 3', () => {
+  const files = [
+    file('a.ts', "const apiKey = '__SECRET_9__';"),
+    file('b.test.ts', 'await sleep(10);'),
+    file('c.svelte', "const label = 'Отправить сообщение';"),
+  ];
+  const t = suggestTracks(files);
+  assert.ok(t.includes('security'));
+  assert.ok(t.includes('tests'));
+  assert.ok(t.includes('ui'));
+  assert.ok(t.length <= 3);
+  for (const name of t) assert.ok(['security', 'tests', 'ui', 'config', 'contract', 'logic'].includes(name));
+});
+
+test('suggestTracks — empty when nothing fires', () => {
+  assert.deepEqual(suggestTracks([]), []);
 });
