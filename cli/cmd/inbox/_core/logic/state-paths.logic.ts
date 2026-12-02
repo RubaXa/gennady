@@ -2,7 +2,7 @@
 // @consumers: inbox.cmd, vcs-worktree.cmd, inbox-review-plan.cmd
 // @tasks: TSK-90, TSK-103, TSK-106
 
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -106,6 +106,32 @@ export const mrWorktreeDir = (stateDir: string, ref: string): string =>
  */
 export function mrReportsDir(stateDir: string, ref: string): string {
   return join(mrRoot(stateDir, ref), 'report');
+}
+
+/**
+ * @purpose Copy every per-MR `report/` into a timestamped backup before a destructive reset.
+ * @invariant Reports are small text trees (PLAN/tasks/JSON); worktrees are never copied.
+ * @param root MRs root (`mrsRoot`).
+ * @param destRoot Backup root; created when missing.
+ * @returns Number of MR reports copied; 0 when the root or a report is absent.
+ * @sideEffect FS: creates `destRoot/<mr>/report` copies; best-effort per MR.
+ * @consumer inbox.cmd (reset)
+ */
+export function backupReviewReports(root: string, destRoot: string): number {
+  if (!existsSync(root)) return 0;
+  let copied = 0;
+  for (const name of readdirSync(root)) {
+    const src = join(root, name, 'report');
+    if (!existsSync(src)) continue;
+    try {
+      mkdirSync(join(destRoot, name), { recursive: true });
+      cpSync(src, join(destRoot, name, 'report'), { recursive: true });
+      copied++;
+    } catch {
+      // best-effort: one unreadable report must not abort the reset
+    }
+  }
+  return copied;
 }
 
 /**

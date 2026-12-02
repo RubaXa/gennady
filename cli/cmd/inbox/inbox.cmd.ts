@@ -3,6 +3,7 @@
 // @consumers: N/A
 // @tasks: TSK-93, TSK-91, TSK-103
 
+import { join } from 'node:path';
 import { style } from '../../../shared/common/style.ts';
 import { buildInboxClient } from './_core/logic/build-inbox-context.logic.ts';
 import { buildInboxView, type InboxOptions } from './_core/logic/build-inbox-view.logic.ts';
@@ -24,6 +25,7 @@ import {
   outDir,
   mrsRoot,
   gcStaleReports,
+  backupReviewReports,
   REPORTS_TTL_MS,
   configPath,
 } from './_core/logic/state-paths.logic.ts';
@@ -257,6 +259,16 @@ async function run(): Promise<number> {
         registryPath(stateDir),
         outDir(stateDir)
       );
+      // #region START_RESET_BACKUP — the etalon corpus is the review asset: keep reports first.
+      const backupDir = join(
+        stateDir,
+        'agent-inbox',
+        'backups',
+        new Date().toISOString().replace(/[:.]/g, '-')
+      );
+      const backedUp = backupReviewReports(mrsRoot(stateDir), backupDir);
+      // #endregion END_RESET_BACKUP
+
       const worktrees = await removeAllWorktrees(mrsRoot(stateDir));
 
       // #region START_RESET_REVIEW_REPORTS — clears the document-pipeline tree (PLAN.md/tasks/
@@ -274,6 +286,7 @@ async function run(): Promise<number> {
       console.info(
         `  worktrees: ${worktrees.length > 0 ? style.green(`снесено ${worktrees.length}`) : style.gray('не было')}`
       );
+      if (backedUp > 0) console.info(`  backup:    ${style.green(backupDir)}`);
       console.info(
         `  reports:   ${reportsRemoved ? style.green('очищены') : style.gray('не было')}`
       );
