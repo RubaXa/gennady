@@ -1538,6 +1538,75 @@ export type QualityResult = {
  * @returns Score 0–100, per-check results, missing hints and next-step suggestions.
  * @sideEffect Reads report files only; no writes.
  */
+/**
+ * @purpose Find newly exported symbols with no references outside their own file (orphans).
+ * @param worktreePath Local worktree.
+ * @param base Diff base SHA.
+ * @returns Up to 8 orphan symbols (definition-only, no import/use) as reachability signals.
+ */
+function detectOrphanSymbols(
+  worktreePath: string,
+  base: string
+): Array<{ symbol: string; file: string; line: number }> {
+  try {
+    const diff = execFileSync('git', ['-C', worktreePath, 'diff', '-U0', `${base}..HEAD`], {
+      encoding: 'utf8',
+    });
+    let cur = '';
+    let newLine = 0;
+    const added: Array<{ file: string; line: number; text: string }> = [];
+    for (const line of diff.split('\n')) {
+      const m = /^\+\+\+ b\/(.+)$/.exec(line);
+      if (m) {
+        cur = m[1];
+        continue;
+      }
+      const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (h) {
+        newLine = Number(h[1]);
+        continue;
+      }
+      if (!cur) continue;
+      if (line.startsWith('+') && !line.startsWith('+++')) {
+        added.push({ file: cur, line: newLine, text: line.slice(1) });
+        newLine++;
+      } else if (!line.startsWith('-') && !line.startsWith('\\')) {
+        newLine++;
+      }
+    }
+    const exp =
+      /export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|interface|type)\s+([A-Za-z_$][\w$]*)/;
+    const syms = new Map<string, { file: string; line: number }>();
+    for (const a of added) {
+      const m = exp.exec(a.text);
+      if (m && m[1].length >= 6 && !syms.has(m[1])) syms.set(m[1], { file: a.file, line: a.line });
+    }
+    const out: Array<{ symbol: string; file: string; line: number }> = [];
+    for (const [symbol, loc] of [...syms.entries()].slice(0, 8)) {
+      let refs = 0;
+      try {
+        const g = execFileSync('git', ['-C', worktreePath, 'grep', '-n', '--', symbol], {
+          encoding: 'utf8',
+        });
+        const defPrefix = `${loc.file}:${loc.line}:`;
+        refs = g.split('\n').filter((l) => l && !l.startsWith(defPrefix)).length;
+      } catch {
+        refs = 0;
+      }
+      if (refs === 0) out.push({ symbol, ...loc });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * @purpose Assess how completely a review report is filled; the agent calls this before finishing.
+ * @param dir Per-MR report dir.
+ * @returns Score, checks, missing hints and suggestions.
+ * @sideEffect Reads report files only; no writes.
+ */
 export function assessReviewQuality(dir: string): QualityResult {
   const checks: QualityCheck[] = [];
   const tasksDir = join(dir, 'tasks');
@@ -2329,6 +2398,35 @@ export function runRetro(dir: string, goldenPath?: string): number {
   return 0;
 }
 
+/**
+ * @purpose Print suspected orphan exports (new symbol, definition-only) — opt-in reachability lens.
+ * @param dir Per-MR report dir (needs context.json worktree + base).
+ * @returns Process exit code.
+ */
+function runOrphans(dir: string): number {
+  const ctxPath = join(dir, 'context.json');
+  if (!existsSync(ctxPath)) {
+    console.info(JSON.stringify({ error: 'context.json missing' }));
+    return 1;
+  }
+  try {
+    const ctx = JSON.parse(readFileSync(ctxPath, 'utf8')) as {
+      worktree?: { path?: string; diffRefs?: { base_sha?: string } };
+    };
+    const wt = ctx.worktree?.path;
+    const base = ctx.worktree?.diffRefs?.base_sha;
+    if (!wt || !base) {
+      console.info(JSON.stringify({ error: 'no worktree/base' }));
+      return 1;
+    }
+    console.info(JSON.stringify({ orphans: detectOrphanSymbols(wt, base) }));
+    return 0;
+  } catch (e) {
+    console.info(JSON.stringify({ error: String(e) }));
+    return 1;
+  }
+}
+
 function runState(dir: string): number {
   const state = buildReviewState(dir);
   const path = join(dir, 'state.json');
@@ -2410,6 +2508,8 @@ export async function run(): Promise<number> {
   }
 
   const validateDir = getFlagValue(argv, '--validate');
+  const orphansDir = getFlagValue(argv, '--orphans');
+  if (orphansDir) return runOrphans(orphansDir);
   const focusDir = getFlagValue(argv, '--focus');
   if (focusDir) return await runFocus(focusDir);
   const retroDir = getFlagValue(argv, '--retro');
