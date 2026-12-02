@@ -80,7 +80,9 @@ const ENTITY_DECL =
  * @param diffText Unified diff `base..HEAD` (`-U0` or default).
  * @returns Deduplicated declarations with file and new line number.
  */
-export function parseNewEntities(diffText: string): Array<{ symbol: string; file: string; line: number }> {
+export function parseNewEntities(
+  diffText: string
+): Array<{ symbol: string; file: string; line: number }> {
   const out: Array<{ symbol: string; file: string; line: number }> = [];
   const seen = new Set<string>();
   let cur = '';

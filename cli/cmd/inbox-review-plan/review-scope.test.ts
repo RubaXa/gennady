@@ -12,7 +12,9 @@ import {
 } from './review-scope.ts';
 
 test('jira — strong key, ambiguous short key and browse URL are separated', () => {
-  const r = detectJiraRefs('Implement MAILCORE-2290 (see FR-042) https://jira.example.com/browse/IMSERVER-26735');
+  const r = detectJiraRefs(
+    'Implement MAILCORE-2290 (see FR-042) https://jira.example.com/browse/IMSERVER-26735'
+  );
   assert.deepEqual(r.keys, ['IMSERVER-26735', 'MAILCORE-2290']);
   assert.ok(r.ambiguous.includes('FR-042'));
   assert.ok(r.urls.some((u) => u.includes('IMSERVER-26735')));
@@ -27,7 +29,7 @@ test('entities — only top-level declarations, locals are ignored', () => {
   const diff = [
     '+++ b/src/a.ts',
     '@@ -1,0 +1,4 @@',
-    "+export function createThing() {",
+    '+export function createThing() {',
     '+  const localValue = 1;',
     '+  return localValue;',
     '+}',

@@ -2430,9 +2430,7 @@ export function runBenchmark(
   const classMatched = golden.filter((g, gi) => {
     if (matchedGolden.has(gi)) return true;
     const b = tokens(g.text ?? '');
-    return cands.some(
-      (c) => overlap(tokens(c.problem), b) >= (opts.classOverlap ?? 4)
-    );
+    return cands.some((c) => overlap(tokens(c.problem), b) >= (opts.classOverlap ?? 4));
   }).length;
   return {
     classRecall: gN ? Number((classMatched / gN).toFixed(2)) : 0,

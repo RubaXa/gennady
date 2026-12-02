@@ -120,7 +120,11 @@ test('standing — YAGNI applies to every code track, JIRA-SCOPE only to logic/u
       `YAGNI missing on ${track}`
     );
   }
-  assert.ok(!matchStandingHeuristics('config', { i18n: true, localFirst: true }).some((r) => r.id === 'DYN-JIRA-SCOPE'));
+  assert.ok(
+    !matchStandingHeuristics('config', { i18n: true, localFirst: true }).some(
+      (r) => r.id === 'DYN-JIRA-SCOPE'
+    )
+  );
 });
 
 test('standing — docs gets none; localFirst=false wording is "по умолчанию"', () => {
