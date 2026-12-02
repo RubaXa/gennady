@@ -188,6 +188,14 @@ test('research rules — spec drift / test tautology / late response / env', () 
 
 test('missing classes — runtime/derived-ui/design-delta', () => {
   assert.ok(ids('ui', file('a.svelte', 'preserveWhitespace')).includes('DYN-RUNTIME-PERCEPTUAL'));
-  assert.ok(ids('ui', file('a.ts', 'const caption = labelFromEntry(route);')).includes('DYN-DERIVED-UI-CONTEXT'));
-  assert.ok(ids('docs', file('specs/x.spec.md', 'Нужна дельта UIKit и visual baseline')).includes('DYN-DESIGN-DELTA'));
+  assert.ok(
+    ids('ui', file('a.ts', 'const caption = labelFromEntry(route);')).includes(
+      'DYN-DERIVED-UI-CONTEXT'
+    )
+  );
+  assert.ok(
+    ids('docs', file('specs/x.spec.md', 'Нужна дельта UIKit и visual baseline')).includes(
+      'DYN-DESIGN-DELTA'
+    )
+  );
 });

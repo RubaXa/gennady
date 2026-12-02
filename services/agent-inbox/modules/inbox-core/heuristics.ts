@@ -142,6 +142,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     not: [
       /(?:console\.|logger\.|throw new|new Error|import\s|from\s|require\(|\bt\(|i18n|translate)/,
       /\b(?:px|rem|rgb|rgba|hsl|https?:|application\/|text\/|utf-8)\b/i,
+      /(?:^|\/)e2e\//,
+      /(?:mock|seed|fixture)/i,
       TEST,
     ],
     requirement: 'Пользовательский текст зашит — вынести в i18n-ключ, UI рендерит по ключу.',
@@ -453,9 +455,12 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-RUNTIME-PERCEPTUAL',
     tracks: ['ui', 'review'],
     glob: TS_OR_UI,
-    added: /(?:preserveWhitespace|white-space|trim\(|caret|scrollTop|measure|opacity|skeleton|layout\()/i,
-    requirement: 'Затронут runtime/perceptual (отступы/рендер/скролл/размеры) — проверить на живом приложении или скриншоте.',
-    guidance: 'Запусти приложение, сравни до/после; whitespace/скролл/размеры — измеримо, а не «на глаз».',
+    added:
+      /(?:preserveWhitespace|white-space|trim\(|caret|scrollTop|measure|opacity|skeleton|layout\()/i,
+    requirement:
+      'Затронут runtime/perceptual (отступы/рендер/скролл/размеры) — проверить на живом приложении или скриншоте.',
+    guidance:
+      'Запусти приложение, сравни до/после; whitespace/скролл/размеры — измеримо, а не «на глаз».',
     counterCheck: 'Чистая логика без UI-эффекта? n/a; иначе — визуальный/ручной проход.',
     severity: 'major',
   },
@@ -463,8 +468,10 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-DERIVED-UI-CONTEXT',
     tracks: ['ui', 'logic', 'review'],
     glob: TS_OR_UI,
-    added: /(?:caption|label|title|preview|subtitle|placeholder)[^\n]*(?:from|source|entry|route|origin|nav|context)/i,
-    requirement: 'Производная UI-подпись зависит от источника/точки входа — проверить единообразие.',
+    added:
+      /(?:caption|label|title|preview|subtitle|placeholder)[^\n]*(?:from|source|entry|route|origin|nav|context)/i,
+    requirement:
+      'Производная UI-подпись зависит от источника/точки входа — проверить единообразие.',
     guidance: 'Один источник истины для подписи; не зависеть от способа открытия.',
     counterCheck: 'Значение не зависит от входа? n/a; иначе — сверь точки входа.',
     severity: 'major',
@@ -474,12 +481,13 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['docs', 'ui', 'contract', 'review'],
     glob: /(?:^|\/)specs\/.*\.md$|\.md$/,
     added: /(?:UIKit|дизайн|design|figma|visual|baseline|story|визуальн)/i,
-    requirement: 'Новый сценарий/спека — проверить обязательную дельту дизайна/UIKit и visual baseline.',
-    guidance: 'Новый вид/сценарий → story + baseline + Figma; иначе объяснить, почему не визуально.',
+    requirement:
+      'Новый сценарий/спека — проверить обязательную дельту дизайна/UIKit и visual baseline.',
+    guidance:
+      'Новый вид/сценарий → story + baseline + Figma; иначе объяснить, почему не визуально.',
     counterCheck: 'Сценарий не визуальный? n/a; иначе — дельта дизайна.',
     severity: 'minor',
   },
-
 ];
 
 const capsCache = new Map<string, ProjectCapabilities>();
@@ -570,7 +578,7 @@ export function matchHeuristics(
       for (const entry of file.addedEntries) {
         const text = entry.text.trim();
         if (!text || !rule.added.test(text)) continue;
-        if (rule.not?.some((re) => re.test(text))) continue;
+        if (rule.not?.some((re) => re.test(text) || re.test(file.path))) continue;
         const key = `${rule.id}:${file.path}:${entry.lineNo}`;
         if (seen.has(key)) continue;
         seen.add(key);
