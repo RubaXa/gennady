@@ -1,7 +1,11 @@
 // @file: Diff-smell heuristic catalog — surface-reads ADDED lines and turns "smells" (magic tokens,
 //   hardcoded UI text, magic numbers, secrets…) into per-track REVIEW OBLIGATIONS (not findings).
+//   Includes project-capability detection (e.g. i18n presence) so requirements suggest the RIGHT fix.
 // @consumers: inbox-core/context-builder (buildTrackContext), inbox-review-plan (scaffold + validate)
 // @tasks: dynamic track-enrichment (agent-inbox)
+
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** @purpose Track that must answer a requirement. `review` = inline combined track. */
 export type HeuristicTrack =
@@ -13,6 +17,14 @@ export type HeuristicTrack =
   | 'contract'
   | 'security'
   | 'review';
+
+/** @purpose Detected project capabilities that change how a requirement is phrased. */
+export type ProjectCapabilities = {
+  /** @purpose true when the project has i18n infrastructure (locales dir or an i18n dependency). */
+  i18n: boolean;
+  /** @purpose true when the project looks Local First (local DB / offline / sync dependencies). */
+  localFirst: boolean;
+};
 
 /** @purpose One review obligation injected into a track's task file. The worker must answer it. */
 export type InjectedRequirement = {
@@ -28,6 +40,8 @@ export type InjectedRequirement = {
   snippet: string;
   /** @purpose What to verify. */
   requirement: string;
+  /** @purpose How to fix it correctly (loaded as extra guidance). */
+  guidance: string;
   /** @purpose False-positive exemption to check before reporting. */
   counterCheck: string;
   /** @purpose Severity if the worker turns this into a finding. */
@@ -45,13 +59,24 @@ type HeuristicRule = {
   /** @purpose Exemptions — if any matches, the rule does not fire. */
   not?: RegExp[];
   requirement: string;
+  guidance: string;
+  /** @purpose i18n-style fallback when the project lacks the capability. */
+  requirementWhenUnsupported?: string;
+  guidanceWhenUnsupported?: string;
+  /** @purpose False-positive exemption to check before reporting. */
   counterCheck: string;
   severity?: InjectedRequirement['severity'];
 };
 
 const TS_OR_UI = /\.(?:svelte|tsx?|jsx?|vue)$/;
+const TS_ONLY = /\.(?:tsx?|jsx?)$/;
 const STYLE = /\.(?:css|scss|sass|less|svelte)$/;
 const TEST = /(?:\.test\.|\.spec\.|__tests__|fixtures?\/)/;
+
+const TOKEN_GUIDANCE =
+  'UI-значения (тайминги/цвета/отступы/слои) — через CSS-токены `var(--…)`, не литералом; код не несёт презентационные константы.';
+const I18N_GUIDANCE =
+  'В коде — абстрактное семантическое состояние/ключ; текст рендерится в UI по нему, а не inline-литералом.';
 
 /**
  * @purpose Declarative catalog of diff smells → review obligations.
@@ -66,10 +91,10 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     added:
       /\b(?:transition|animation|animation-duration|transition-duration|transition-delay)\b[^;{}]*\b\d+(?:\.\d+)?m?s\b/i,
     not: [/var\(--/, /--[\w-]+\s*:/],
-    requirement:
-      'Длительность анимации задана литералом — проверить, есть ли CSS-токен/переменная и применить его.',
+    requirement: 'Длительность анимации задана литералом — проверить CSS-токен.',
+    guidance: TOKEN_GUIDANCE,
     counterCheck:
-      'Одноразовое значение вне дизайн-системы? Тогда обосновать в спеке; иначе — находка (не хардкод).',
+      'Одноразовое значение вне дизайн-системы? Обосновать в спеке; иначе — находка (не хардкод).',
     severity: 'minor',
   },
   {
@@ -78,9 +103,10 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     glob: STYLE,
     added: /(?:#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\()/i,
     not: [/var\(--/],
-    requirement: 'Цвет задан литералом — проверить токен палитры и применить его.',
+    requirement: 'Цвет задан литералом — проверить токен палитры.',
+    guidance: TOKEN_GUIDANCE,
     counterCheck:
-      'Значение из существующего токена/динамическое (из данных)? Тогда объяснить; иначе — находка.',
+      'Значение из существующего токена/динамическое (из данных)? Объяснить; иначе — находка.',
     severity: 'minor',
   },
   {
@@ -91,10 +117,22 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
       /\b(?:margin|padding|gap|row-gap|column-gap|top|right|bottom|left|inset|z-index|box-shadow)\b[^;{}]*\b\d+(?:\.\d+)?(?:px|rem|em)\b/i,
     not: [/var\(--/, /\b(?:0|100%|auto)\b/],
     requirement: 'Отступ/слой/тень заданы литералом — проверить токен spacing/z-index/shadow.',
+    guidance: TOKEN_GUIDANCE,
     counterCheck: 'Значение вычислено или одноразовое по дизайну? Обосновать; иначе — находка.',
     severity: 'minor',
   },
-  // ── 2. i18n (ui/review) ──────────────────────────────────────────────────
+  {
+    id: 'DYN-TOKEN-IN-CODE',
+    tracks: ['ui', 'review'],
+    glob: TS_ONLY,
+    added: /(?:#[0-9a-f]{3,8}\b|\b\d+(?:\.\d+)?m?s\b|\brgba?\()/i,
+    not: [/var\(--/, /^\s*(?:\/\/|\*)/, /(?:test|spec)\./],
+    requirement: 'UI-значение (цвет/тайминг) задано в коде — проверить, не должно ли оно быть токеном.',
+    guidance: TOKEN_GUIDANCE,
+    counterCheck: 'Это не презентационное значение (данные/парсер)? Объяснить; иначе — находка.',
+    severity: 'minor',
+  },
+  // ── 2. i18n / UI text (ui/review) ────────────────────────────────────────
   {
     id: 'DYN-I18N-TEXT',
     tracks: ['ui', 'review'],
@@ -105,8 +143,12 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
       /\b(?:px|rem|rgb|rgba|hsl|https?:|application\/|text\/|utf-8)\b/i,
       TEST,
     ],
-    requirement:
-      'Строковый литерал похож на пользовательский текст — проверить, должен ли он идти через i18n/интерфейс, а не быть зашитым.',
+    requirement: 'Пользовательский текст зашит — вынести в i18n-ключ, UI рендерит по ключу.',
+    guidance: I18N_GUIDANCE,
+    requirementWhenUnsupported:
+      'Пользовательский текст зашит, а i18n в проекте НЕ обнаружен — не хардкодить: вынести семантическое состояние/ключ в код, текст рендерить в UI.',
+    guidanceWhenUnsupported:
+      'Предложи конкретный путь: (а) ввести i18n отдельным шагом (не блокирует MR); (б) минимум — enum/ключ состояния + маппинг UI→текст. Не зашивать строку и не требовать i18n вслепую.',
     counterCheck:
       'Техническая строка (лог/ошибка/идентификатор/формат)? Тогда исключение; UI-текст — находка.',
     severity: 'major',
@@ -115,10 +157,13 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     id: 'DYN-I18N-ARIA',
     tracks: ['ui', 'review'],
     glob: TS_OR_UI,
-    added:
-      /\b(?:aria-label|aria-description|alt|title|placeholder)\s*[:=]\s*['"][^'"]*[A-Za-zА-Яа-яЁё]{2}/,
+    added: /\b(?:aria-label|aria-description|alt|title|placeholder)\s*[:=]\s*['"][^'"]*[A-Za-zА-Яа-яЁё]{2}/,
     not: [/\bt\(|i18n|translate/],
-    requirement: 'aria-label/alt/title/placeholder задан литералом — проверить i18n и доступность.',
+    requirement: 'aria-label/alt/title/placeholder задан литералом — i18n + доступность.',
+    guidance: I18N_GUIDANCE,
+    requirementWhenUnsupported:
+      'aria-label/alt/title литералом, i18n в проекте нет — вынести текст в состояние/ключ, UI рендерит по нему.',
+    guidanceWhenUnsupported: I18N_GUIDANCE,
     counterCheck: 'Значение из данных/перевода? Тогда исключение; UI-литерал — находка.',
     severity: 'minor',
   },
@@ -130,8 +175,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     added:
       /\b(?:setTimeout|setInterval|timeout|delay|ttl|retry|retries|backoff|limit|max[A-Z]\w*|min[A-Z]\w*|slice\(|pageSize|batchSize|threshold)\b[^\n]*\b\d{2,}\b/,
     not: [/\bconst\s+[A-Z][A-Z0-9_]+\s*=/, /_MS\b|_SECONDS\b|_LIMIT\b/],
-    requirement:
-      'Магическое число в таймауте/ретрае/лимите — проверить, нужна ли именованная константа/конфиг.',
+    requirement: 'Магическое число в таймауте/ретрае/лимите — именованная константа/конфиг.',
+    guidance: 'Значение — в конфиг/именованную константу; к UI-зависимым таймингам — CSS-токен.',
     counterCheck:
       'Значение уже именовано или это тривиальный 0/1? Тогда исключение; голый литерал — находка.',
     severity: 'minor',
@@ -141,10 +186,9 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['logic', 'config', 'review'],
     glob: TS_OR_UI,
     added: /\b(?:FEATURE_[A-Z0-9_]+|featureFlag|isFeatureEnabled|flags?\.[a-zA-Z])\b/,
-    requirement:
-      'Новое поведение завязано на фича-флаг/ветку — проверить, нужен ли флаг и rollout.',
-    counterCheck:
-      'Флаг уже есть и покрыт? Тогда исключение; новый rollout без флага — повод для находки.',
+    requirement: 'Новое поведение завязано на флаг/ветку — проверить необходимость флага и rollout.',
+    guidance: 'Флаг — из общего реестра; поведение за ним, а не размазано по коду.',
+    counterCheck: 'Флаг уже есть и покрыт? Тогда исключение; новый rollout без флага — повод для находки.',
     severity: 'minor',
   },
   {
@@ -153,8 +197,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     glob: TS_OR_UI,
     added: /(?:https?:\/\/[^\s'"]+|\b(?:host|endpoint|baseUrl|apiUrl|apiHost)\b\s*[:=]\s*['"])/,
     not: [/\/\/\s*(?:example|test|todo)/i, /\.test\./],
-    requirement:
-      'URL/host/endpoint задан литералом — проверить, должен ли он идти из конфига/окружения.',
+    requirement: 'URL/host/endpoint задан литералом — вынести в конфиг/окружение.',
+    guidance: 'Боевые адреса — из конфига/env; литерал в коде — хардкод.',
     counterCheck:
       'Ссылка в документации/комментарии или тестовая фикстура? Тогда исключение; боевой хардкод — находка.',
     severity: 'major',
@@ -168,8 +212,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
       /\b(?:token|secret|api[_-]?key|password|passwd|private[_-]?key)\b\s*[:=]\s*['"][^'"]{8,}/i,
     not: [/['"]\s*['"]/, /process\.env|import\.meta\.env/],
     requirement: 'Похоже на зашитый секрет/ключ — проверить немедленно.',
-    counterCheck:
-      'Это имя переменной или ссылка на env? Тогда исключение; литерал-секрет — blocker.',
+    guidance: 'Секреты — только из env/секрет-хранилища, никогда литералом в коде.',
+    counterCheck: 'Это имя переменной или ссылка на env? Тогда исключение; литерал-секрет — blocker.',
     severity: 'blocker',
   },
   {
@@ -177,10 +221,9 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['ui', 'review'],
     glob: TS_OR_UI,
     added: /\b(?:role\s*=|tabindex\s*=|aria-[a-z-]+\s*=|on:keydown|addEventListener\(\s*['"]key)/,
-    requirement:
-      'Изменение затрагивает доступность (роль/фокус/клавиатура) — проверить a11y-инварианты.',
-    counterCheck:
-      'aria/role из существующего компонента? Тогда исключение; новый интерактив без a11y — находка.',
+    requirement: 'Затронута доступность (роль/фокус/клавиатура) — проверить a11y-инварианты.',
+    guidance: 'role/aria/focus — по гайду доступности; интерактив клавиатурно достижим.',
+    counterCheck: 'aria/role из существующего компонента? Тогда исключение; новый интерактив без a11y — находка.',
     severity: 'minor',
   },
   {
@@ -189,10 +232,9 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     glob: /(?:\.test\.|\.spec\.|\.e2e\.|__tests__|fixtures?\/)/,
     added: /\b(?:sleep|waitForTimeout|setTimeout)\s*\(/,
     not: [/fakeTimers|useFakeTimers|vi\.useFakeTimers|jest\.useFakeTimers/],
-    requirement:
-      'Тест использует реальную паузу — проверить детерминизм (фейк-таймеры/событие вместо sleep).',
-    counterCheck:
-      'Это интеграционный e2e, где реальная пауза оправдана? Обосновать; unit — находка.',
+    requirement: 'Тест использует реальную паузу — проверить детерминизм (фейк-таймеры/событие).',
+    guidance: 'Детерминизм: событие/фейк-таймеры вместо sleep.',
+    counterCheck: 'Это интеграционный e2e, где реальная пауза оправдана? Обосновать; unit — находка.',
     severity: 'minor',
   },
   {
@@ -200,8 +242,8 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['tests', 'security', 'review'],
     glob: TEST,
     added: /\b(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|(?:\+?\d[\s-]?){10,})/,
-    requirement:
-      'В тестовых данных похоже на реальный PII/контакт — проверить синтетичность фикстуры.',
+    requirement: 'Тестовые данные похожи на реальный PII/контакт — проверить синтетичность.',
+    guidance: 'Фикстуры — синтетические (example.com), без прод-PII.',
     counterCheck:
       'example.com/очевидно-синтетический адрес? Тогда исключение; прод-подобный PII — находка.',
     severity: 'major',
@@ -211,24 +253,86 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['logic', 'ui', 'review'],
     glob: TS_OR_UI,
     added: /\bconsole\.(?:log|warn|error|debug|info)\s*\(/,
-    requirement:
-      'Прямой console.* в коде — проверить, не нужен ли общий logger (структурные логи, категории).',
-    counterCheck:
-      'Это тест/CLI-вывод/отладка за флагом? Тогда исключение; продуктовый код — повод для находки.',
+    requirement: 'Прямой console.* — проверить общий logger (структурные логи, категории).',
+    guidance: 'Логи — через общий logger с категорией, не console.* в продуктовом коде.',
+    counterCheck: 'Тест/CLI-вывод/отладка за флагом? Тогда исключение; продуктовый код — повод для находки.',
     severity: 'minor',
   },
 ];
+
+const capsCache = new Map<string, ProjectCapabilities>();
+
+/**
+ * @purpose Detect project capabilities that change requirement wording (i18n presence).
+ * @invariant Cheap and bounded: existsSync on a few dirs + package.json deps; memoized per worktree.
+ * @param worktreePath Repository root (or worktree) to inspect.
+ * @returns Capabilities snapshot; i18n=false when no locale dir/infra and no i18n dependency.
+ */
+export function detectCapabilities(worktreePath: string): ProjectCapabilities {
+  const cached = capsCache.get(worktreePath);
+  if (cached) return cached;
+  const caps: ProjectCapabilities = {
+    i18n: detectI18n(worktreePath),
+    localFirst: detectLocalFirst(worktreePath),
+  };
+  capsCache.set(worktreePath, caps);
+  return caps;
+}
+
+function detectI18n(root: string): boolean {
+  const dirs = [
+    'locales',
+    'i18n',
+    'src/i18n',
+    'src/locales',
+    'src/translations',
+    'translations',
+    'messages',
+  ];
+  if (dirs.some((d) => existsSync(join(root, d)))) return true;
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+    return Object.keys(deps).some((d) =>
+      /i18n|intl|svelte-i18n|next-intl|react-intl|vue-i18n|i18next/.test(d)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function detectLocalFirst(root: string): boolean {
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+    return Object.keys(deps).some((d) =>
+      /(?:^|[-/])(?:sqlite|sqlite3|better-sqlite3|libsql|dexie|idb|indexeddb|pouchdb|realm|localforage|rxdb|yjs|automerge|electric-sql)(?:$|[-/])/i.test(
+        d
+      )
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * @purpose Match the catalog against a track's parsed diff files; return review obligations.
  * @invariant Deterministic and side-effect free; one entry per (rule, file, line); capped per track.
  * @param track Current track (`review` matches rules for any track).
  * @param files Parsed diff files with their added entries (path + new line number + raw text).
+ * @param [caps] Project capabilities — toggles i18n "supported/unavailable" wording.
  * @returns Deduped obligations; empty when nothing fires.
  */
 export function matchHeuristics(
   track: string,
-  files: { path: string; addedEntries: { lineNo: number; text: string }[] }[]
+  files: { path: string; addedEntries: { lineNo: number; text: string }[] }[],
+  caps: ProjectCapabilities = { i18n: true, localFirst: true }
 ): InjectedRequirement[] {
   const out: InjectedRequirement[] = [];
   const seen = new Set<string>();
@@ -236,6 +340,9 @@ export function matchHeuristics(
   for (const rule of HEURISTIC_RULES) {
     const applies = rule.tracks.includes(track as HeuristicTrack) || track === 'review';
     if (!applies) continue;
+    const unsupported = rule.requirementWhenUnsupported !== undefined && !caps.i18n;
+    const requirement = unsupported ? rule.requirementWhenUnsupported! : rule.requirement;
+    const guidance = unsupported ? (rule.guidanceWhenUnsupported ?? rule.guidance) : rule.guidance;
     for (const file of files) {
       if (!rule.glob.test(file.path)) continue;
       for (const entry of file.addedEntries) {
@@ -251,7 +358,8 @@ export function matchHeuristics(
           file: file.path,
           line: entry.lineNo,
           snippet: text.slice(0, 140),
-          requirement: rule.requirement,
+          requirement,
+          guidance,
           counterCheck: rule.counterCheck,
           severity: rule.severity ?? 'minor',
         });
@@ -262,17 +370,99 @@ export function matchHeuristics(
   return out;
 }
 
+type StandingRule = {
+  id: string;
+  tracks: HeuristicTrack[];
+  requirement: string;
+  requirementWhenUnsupported?: string;
+  guidance: string;
+  counterCheck: string;
+  severity: InjectedRequirement['severity'];
+};
+
+const STANDING_RULES: StandingRule[] = [
+  {
+    id: 'DYN-LOCAL-FIRST',
+    tracks: ['logic', 'config', 'ui', 'review'],
+    requirement:
+      'Проект Local First — доказать, что решение сохраняет локальный источник истины (offline, очередь/синк, локальное хранилище).',
+    requirementWhenUnsupported:
+      'По умолчанию новые решения Local First — доказать сохранение (локальный источник истины, offline, очередь/синк) или объяснить, почему здесь иначе.',
+    guidance:
+      'Если базовый сценарий требует сеть или обходит локальный слой — это нарушение; нужно объяснение автора или переделка через локальное состояние + синк.',
+    counterCheck: 'Решение явно серверное/вне local-first скоупа? Обосновать в спеке; иначе — находка.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-INDUSTRY-PRACTICE',
+    tracks: ['logic', 'review'],
+    requirement:
+      'Оценить соответствие индустриальным практикам/рынку: есть ли OSS/эталонные решения со схожим механизмом и более оптимальный подход?',
+    guidance:
+      'Ищи стандарты/OSS по механизму (очередь, синк, кэш, ретраи); если есть лучший паттерн — предложи с обоснованием, не навязывай.',
+    counterCheck: 'Механизм локальный и тривиальный, стандартов нет? Тогда n/a с причиной; иначе — сравнение.',
+    severity: 'minor',
+  },
+];
+
+/**
+ * @purpose Standing obligations injected for a track regardless of specific added lines.
+ * @param track Current track (`review` matches rules for any track).
+ * @param caps Project capabilities — sharpens Local First wording.
+ * @returns Obligations (file `/`, line 0) for the track; empty when none apply.
+ */
+export function matchStandingHeuristics(
+  track: string,
+  caps: ProjectCapabilities
+): InjectedRequirement[] {
+  const out: InjectedRequirement[] = [];
+  for (const rule of STANDING_RULES) {
+    const applies = rule.tracks.includes(track as HeuristicTrack) || track === 'review';
+    if (!applies) continue;
+    const unsupported = rule.requirementWhenUnsupported !== undefined && !caps.localFirst;
+    out.push({
+      id: rule.id,
+      track,
+      file: '/',
+      line: 0,
+      snippet: '',
+      requirement: unsupported ? rule.requirementWhenUnsupported! : rule.requirement,
+      guidance: rule.guidance,
+      counterCheck: rule.counterCheck,
+      severity: rule.severity,
+    });
+  }
+  return out;
+}
+
+/**
+ * @purpose Map a rule id to its on-demand guidance section in review-guidance.md.
+ * @param id Rule id, e.g. `DYN-I18N-TEXT`.
+ * @returns Anchor like `review-guidance.md#i18n`.
+ */
+export function guidanceDocFor(id: string): string {
+  if (/TOKEN/.test(id)) return 'review-guidance.md#design-tokens';
+  if (/I18N/.test(id)) return 'review-guidance.md#i18n';
+  if (/MAGIC|FLAG|CONFIG/.test(id)) return 'review-guidance.md#config-flags';
+  if (/SECRET/.test(id)) return 'review-guidance.md#security';
+  if (/A11Y/.test(id)) return 'review-guidance.md#a11y';
+  if (/TEST/.test(id)) return 'review-guidance.md#tests';
+  if (/LOG/.test(id)) return 'review-guidance.md#observability';
+  if (/LOCAL-FIRST/.test(id)) return 'review-guidance.md#local-first';
+  if (/INDUSTRY-PRACTICE/.test(id)) return 'review-guidance.md#industry-practice';
+  return 'review-guidance.md';
+}
+
 /**
  * @purpose Render obligations as the dynamic-requirements markdown body (one bullet per rule).
  * @param items Matched review obligations for one track.
  * @returns Markdown bullet list, or an empty string when there are none.
  */
 export function renderDynamicRequirements(items: InjectedRequirement[]): string {
-  if (items.length === 0) return '';
   return items
-    .map(
-      (r) =>
-        `- [${r.id}] \`${r.file}:${r.line}\` — ${r.requirement} · контрпроверка: ${r.counterCheck} → 🔲 (✅ met | ❗ finding | ➖ n/a + причина)`
-    )
+    .map((r) => {
+      const where = r.line > 0 ? ` \`${r.file}:${r.line}\`` : '';
+      return `- [${r.id}]${where} — ${r.requirement} · как правильно: ${r.guidance} · детали: \`${guidanceDocFor(r.id)}\` · контрпроверка: ${r.counterCheck} → 🔲 (✅ met | ❗ finding | ➖ n/a + причина)`;
+    })
     .join('\n');
 }

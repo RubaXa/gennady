@@ -6,7 +6,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { logger } from '#logger';
-import { matchHeuristics, type InjectedRequirement } from './heuristics.ts';
+import {
+  detectCapabilities,
+  matchHeuristics,
+  matchStandingHeuristics,
+  type InjectedRequirement,
+} from './heuristics.ts';
 
 const gitAsync = promisify(execFile);
 
@@ -281,7 +286,11 @@ export async function buildTrackContext(
 
   const shape = computeMrShape(changeset, diffText);
   const parsedFiles = parseUnifiedDiff(diffText);
-  const dynamicRequirements = matchHeuristics(track, parsedFiles);
+  const caps = detectCapabilities(worktreePath);
+  const dynamicRequirements = [
+    ...matchStandingHeuristics(track, caps),
+    ...matchHeuristics(track, parsedFiles, caps),
+  ];
 
   const injectedEntities: InjectedEntity[] = [];
   const hunkSections: string[] = [];

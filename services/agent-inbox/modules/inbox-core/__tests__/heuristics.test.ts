@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchHeuristics, renderDynamicRequirements } from '../heuristics.ts';
+import {
+  guidanceDocFor,
+  matchHeuristics,
+  matchStandingHeuristics,
+  renderDynamicRequirements,
+} from '../heuristics.ts';
 
 const file = (path: string, ...lines: string[]) => ({
   path,
@@ -74,4 +79,47 @@ test('renderDynamicRequirements — one line per rule with verdict placeholder',
   ]);
   assert.match(md, /\[DYN-TOKEN-TIME\] `a\.css:3`/);
   assert.match(md, /→ 🔲/);
+});
+
+test('i18n unsupported — suggests state/UI mapping, not blind i18n demand', () => {
+  const [r] = matchHeuristics('ui', [file('C.svelte', "const label = 'Отправить сообщение';")], {
+    i18n: false,
+  });
+  assert.equal(r.id, 'DYN-I18N-TEXT');
+  assert.match(r.requirement, /не обнаружен/i);
+  assert.match(r.guidance, /состояни|enum|i18n/i);
+});
+
+test('guidance is carried into the obligation', () => {
+  const [r] = matchHeuristics('ui', [file('a.css', '.x { color: #ff0000; }')], { i18n: true, localFirst: true });
+  assert.ok(r.guidance.length > 0);
+});
+
+test('UI value (color/timing) in TS fires DYN-TOKEN-IN-CODE', () => {
+  assert.ok(ids('ui', file('a.ts', "const c = '#ff0000';")).includes('DYN-TOKEN-IN-CODE'));
+});
+
+test('standing — logic gets LOCAL-FIRST + INDUSTRY-PRACTICE', () => {
+  const got = matchStandingHeuristics('logic', { i18n: true, localFirst: true }).map((r) => r.id);
+  assert.ok(got.includes('DYN-LOCAL-FIRST'));
+  assert.ok(got.includes('DYN-INDUSTRY-PRACTICE'));
+});
+
+test('standing — docs gets none; localFirst=false wording is "по умолчанию"', () => {
+  assert.deepEqual(matchStandingHeuristics('docs', { i18n: true, localFirst: true }), []);
+  const [r] = matchStandingHeuristics('logic', { i18n: true, localFirst: false });
+  assert.equal(r.id, 'DYN-LOCAL-FIRST');
+  assert.match(r.requirement, /по умолчанию/i);
+});
+
+test('guidanceDocFor maps ids to on-demand doc anchors', () => {
+  assert.equal(guidanceDocFor('DYN-TOKEN-TIME'), 'review-guidance.md#design-tokens');
+  assert.equal(guidanceDocFor('DYN-I18N-TEXT'), 'review-guidance.md#i18n');
+  assert.equal(guidanceDocFor('DYN-LOCAL-FIRST'), 'review-guidance.md#local-first');
+});
+
+test('render — standing requirement has no file:line and carries doc', () => {
+  const md = renderDynamicRequirements(matchStandingHeuristics('logic', { i18n: true, localFirst: true }));
+  assert.match(md, /\[DYN-LOCAL-FIRST\] —/);
+  assert.match(md, /review-guidance\.md#local-first/);
 });
