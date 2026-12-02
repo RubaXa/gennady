@@ -649,6 +649,28 @@ const STANDING_RULES: StandingRule[] = [
     severity: 'major',
   },
   {
+    id: 'DYN-YAGNI',
+    tracks: ['logic', 'ui', 'contract', 'config', 'tests', 'review'],
+    requirement:
+      'YAGNI: каждая НОВАЯ сущность (const/function/method/type/interface/property/enum) имеет >1 потребителя (тесты НЕ считаются) ИЛИ обоснование (сокращает код / держит функцию <200 строк / убирает реальное дублирование).',
+    guidance:
+      'Для каждой новой сущности посчитай потребителей вне тестов (git grep). 1 потребитель без причины или абстракция ради сокрытия/размазывания сложности → находка (YAGNI).',
+    counterCheck:
+      'Сущность — публичный контракт/расширение точки входа с обоснованием в спеке? Тогда justified, иначе находка.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-JIRA-SCOPE',
+    tracks: ['logic', 'ui', 'review'],
+    requirement:
+      'Если в MR есть Jira key/ссылка — получить задачу (`jira issue view <KEY> --plain`) и сверить: решение закрывает задачу, не раздувает радиус, не теряет требования.',
+    guidance:
+      'Нет Jira в MR → ➖ n/a. Есть → (1) закрытие задачи целиком; (2) лишние файлы/категории/поведение вне задачи; (3) упущенные/искажённые требования. Расхождение радиуса → находка (ARCH/BIZ).',
+    counterCheck:
+      'Задача не про этот MR (упомянута как контекст)? Объясни и не блокируй; иначе — сверка обязательна.',
+    severity: 'major',
+  },
+  {
     id: 'DYN-INDUSTRY-PRACTICE',
     tracks: ['logic', 'review'],
     requirement:
@@ -756,6 +778,8 @@ export function guidanceDocFor(id: string): string {
   if (/DERIVED-UI-CONTEXT/.test(id)) return 'review-guidance.md#state';
   if (/DESIGN-DELTA/.test(id)) return 'review-guidance.md#visual';
   if (/REACHABILITY|WIRING/.test(id)) return 'review-guidance.md#reachability';
+  if (/YAGNI/.test(id)) return 'review-guidance.md#yagni';
+  if (/JIRA-SCOPE/.test(id)) return 'review-guidance.md#jira-scope';
   return 'review-guidance.md';
 }
 

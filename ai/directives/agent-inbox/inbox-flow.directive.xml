@@ -259,6 +259,16 @@
     <Axiom id="AX_REPULL_HEAD">
       Перед ревью и после правок — re-pull HEAD; ревью устаревшего SHA недействительно.
     </Axiom>
+    <Axiom id="AX_JIRA_TASK_FIRST">
+      Если в описании/заголовке MR есть Jira key (`[A-Z][A-Z0-9]+-\d+`) или ссылка на Jira — ПЕРЕД анализом
+      получить задачу: `jira issue view <KEY> --raw` (UTF-8 JSON; `--plain` может рвать кириллицу). Оценить: решение закрывает задачу,
+      не раздувает ли радиус (файлы/категории за пределами задачи), какие требования упущены. Нет доступа → отметить.
+    </Axiom>
+    <Axiom id="AX_YAGNI">
+      Каждая НОВАЯ сущность (const/function/method/type/interface/property/enum) должна иметь либо >1 потребителя
+      (тесты НЕ считаются), либо обоснование: сокращает код, держит функции <200 строк, убирает реальное дублирование.
+      Абстракция ради размазывания/скрытия сложности (1 потребитель без причины) — находка (YAGNI).
+    </Axiom>
   </BeliefState>
 
   <SessionInvariants>
@@ -681,6 +691,8 @@
     | # | Step | Вход | Действие | STOP / gate |
     | --- | --- | --- | --- | --- |
     | 0 | Flow | `myRole` | автор/reviewer + headChanged + reviewPlanRequired | myRole нет → HALT |
+    | 0b | Jira | description/title | Jira key/ссылкa → `jira issue view <KEY> --raw`; сверь закрытие/радиус/упущенное | нет доступа → отметить, не блокировать |
+    | 0c | YAGNI | новые сущности | >1 потребителя (тесты НЕ считаются) или обоснование; `--yagni` | 1 потребитель без причины → находка |
     | 1 | Context | webUrl | `inbox-context --json-file` + `ls <worktree>` | нет worktree → HALT |
     | 2 | Drafts | — | до ревью `vcs-discussions --my --with-drafts`; в `## Контекст` | — |
     | 3 | Scout | diff base..HEAD | `visual-vocabulary` → change map; `headChanged.kind` → update-review / full | нет change map → STOP |
@@ -699,6 +711,8 @@
     - **Long grep list → `--all`:** discussions `--all`; diff `--numstat`; pipeline `--all --json`; retry ≤1 с логом (`AX_FLAKY_EVIDENCE`).
     - **DYN:** каждый `[DYN-*]` в task-файле → вердикт (✅/❗/➖); не ответили → `--validate` fail.
     - **FOCUS:** `## Фокус (по риску)` в task-файле — начинай с верхних зон (runtime/security/state/spec), низкорисковое ским; если фокуса нет — общий порядок.
+    - **JIRA:** key/ссылкa в MR → `jira issue view <KEY> --raw` до анализа; сверь задачу ↔ решение и радиус.
+    - **YAGNI:** каждая новая сущность → >1 потребителя (не тесты) или обоснование; иначе находка.
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.

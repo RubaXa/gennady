@@ -22,6 +22,15 @@ import {
   renderDynamicRequirements,
   type InjectedRequirement,
 } from '../../../services/agent-inbox/modules/inbox-core/heuristics.ts';
+import {
+  countNonTestConsumers,
+  detectJiraRefs,
+  parseNewEntities,
+  parseYagniVerdicts,
+  rankByYagniRisk,
+  renderYagniSection,
+  type NewEntityUsage,
+} from './review-scope.ts';
 
 // #region START_ARG_PARSING
 
@@ -655,6 +664,37 @@ function renderHistoryTemplate(ref: string): string {
 `;
 }
 
+/** @purpose Render the `## Jira` scaffold section; empty when the MR names no task. */
+function renderJiraSection(refs: { keys: string[]; ambiguous: string[] }): string {
+  if (refs.keys.length === 0 && refs.ambiguous.length === 0) return '';
+  const strong = refs.keys.map((k) => `\`${k}\``).join(', ');
+  const weak = refs.ambiguous.map((k) => `\`${k}\``).join(', ');
+  return `
+## Jira
+
+<!-- FILL: agent — получи задачу \`jira issue view <KEY> --raw\` (UTF-8 JSON) ДО анализа кода.
+     Оцени: (1) закрывает ли решение задачу целиком; (2) не раздут ли радиус (файлы/категории/поведение
+     вне задачи); (3) какие требования задачи упущены или искажены. Нет доступа → отметить и не блокировать. -->
+${strong ? `- Ключи: ${strong}` : ''}
+${weak ? `- Возможные (проверить, не ID спеки): ${weak}` : ''}
+`;
+}
+
+/** @purpose Read MR title/description and extract Jira refs from context.json (missing file → empty). */
+function readJiraRefs(dir: string): { keys: string[]; ambiguous: string[]; urls: string[] } {
+  const ctxPath = join(dir, 'context.json');
+  if (!existsSync(ctxPath)) return { keys: [], ambiguous: [], urls: [] };
+  try {
+    const ctx = JSON.parse(readFileSync(ctxPath, 'utf8')) as {
+      title?: string;
+      description?: string;
+    };
+    return detectJiraRefs(`${ctx.title ?? ''}\n${ctx.description ?? ''}`);
+  } catch {
+    return { keys: [], ambiguous: [], urls: [] };
+  }
+}
+
 function renderTaskTemplate(
   ref: string,
   headSha: string,
@@ -664,7 +704,9 @@ function renderTaskTemplate(
   fileStats: Map<string, FileChange>,
   contextMarkdown?: string,
   dynamicRequirements?: InjectedRequirement[],
-  focusItems?: FocusItem[]
+  focusItems?: FocusItem[],
+  jiraMarkdown?: string,
+  yagniMarkdown?: string
 ): string {
   const frontmatterLines = [
     '---',
@@ -736,9 +778,11 @@ ${scopeLines.join('\n')}
 ## Контекст
 
 ${contextMarkdown ?? '<!-- FILL: orchestrator — смысл, сущности, prior threads, цели -->'}
+${jiraMarkdown ?? ''}
 ${specificationSections}
 ${duplicationSections}
 ${reachabilitySections}
+${yagniMarkdown ?? ''}
 ${dynamicRequirementsSection}
 ${focusSection}
 
@@ -955,6 +999,26 @@ export async function scaffoldReviewReports(
 
   const focus = worktreePath ? await focusRankingForWorktree(base, worktreePath) : [];
 
+  // #region START_SCOPE_SIGNALS — Jira task refs + new entities with non-test consumer counts.
+  const jiraRefs = readJiraRefs(dir);
+  const jiraMarkdown = renderJiraSection(jiraRefs);
+  let entityUsage: NewEntityUsage[] = [];
+  if (worktreePath) {
+    try {
+      const diffText = execFileSync('git', ['-C', worktreePath, 'diff', '-U0', `${base}..HEAD`], {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      entityUsage = parseNewEntities(diffText).map((e) => ({
+        ...e,
+        consumers: countNonTestConsumers(worktreePath, e.symbol, e.file, e.line),
+      }));
+    } catch {
+      /* no worktree/diff — YAGNI section stays empty */
+    }
+  }
+  // #endregion END_SCOPE_SIGNALS
+
   // #region START_WRITE_TASK_FILES — skip-with-warning on filled files (same head); fresh on new head
   for (const spec of taskSpecs) {
     const existingStatus = readTaskStatus(spec.taskPath);
@@ -987,7 +1051,15 @@ export async function scaffoldReviewReports(
           fileStats,
           contextMarkdown,
           dynamicRequirements[spec.track],
-          focus.filter((f) => spec.files.includes(f.path))
+          focus.filter((f) => spec.files.includes(f.path)),
+          spec.track === 'docs' || (spec.track === 'review' && plan.mode === 'inline')
+            ? jiraMarkdown
+            : '',
+          spec.track === 'docs'
+            ? ''
+            : renderYagniSection(
+                rankByYagniRisk(entityUsage.filter((e) => spec.files.includes(e.file)))
+              )
         )
       );
     }
@@ -1901,6 +1973,59 @@ export function assessReviewQuality(dir: string): QualityResult {
   }
   // #endregion END_QUALITY_BLOAT_REACH
 
+  // #region START_QUALITY_SCOPE — Jira task consulted; every new entity has a YAGNI verdict.
+  let jiraRefs = { keys: [] as string[], ambiguous: [] as string[], urls: [] as string[] };
+  const ctxPathScope = join(dir, 'context.json');
+  if (existsSync(ctxPathScope)) {
+    try {
+      const ctx = JSON.parse(readFileSync(ctxPathScope, 'utf8')) as {
+        title?: string;
+        description?: string;
+      };
+      jiraRefs = detectJiraRefs(`${ctx.title ?? ''}\n${ctx.description ?? ''}`);
+    } catch {
+      /* ignore malformed context */
+    }
+  }
+  if (jiraRefs.keys.length > 0 || jiraRefs.urls.length > 0) {
+    const jiraText = bodies
+      .map((b) => (extractSection(b, 'Jira') ?? '').trim())
+      .filter(Boolean)
+      .join('\n');
+    const jiraOk =
+      jiraText.length > 80 &&
+      !jiraText.startsWith('<!-- FILL') &&
+      jiraRefs.keys.some((k) => jiraText.includes(k));
+    checks.push({
+      id: 'jira-scope',
+      ok: jiraOk,
+      weight: 3,
+      hint: `Jira ${jiraRefs.keys.join(', ')}: получи задачу (jira issue view) и оцени закрытие / радиус / упущенное`,
+    });
+  }
+  const yagniRows = bodies.flatMap((b) => parseYagniVerdicts(b));
+  if (yagniRows.length > 0) {
+    const candText = `${rows.join('\n')}\n${extractSection(readme, 'Кандидаты') ?? ''}`;
+    const unresolved = yagniRows.filter((r) => !/^(used|justified|abstract)$/.test(r.verdict));
+    const mentions = (sym: string) =>
+      new RegExp(`(^|[^\\w$])${sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w$]|$)`).test(
+        candText
+      );
+    const abstractNoFinding = yagniRows.filter(
+      (r) => r.verdict === 'abstract' && !mentions(r.symbol)
+    );
+    checks.push({
+      id: 'yagni',
+      ok: unresolved.length === 0 && abstractNoFinding.length === 0,
+      weight: 3,
+      hint:
+        unresolved.length > 0
+          ? `YAGNI без вердикта: ${unresolved.map((r) => r.symbol).join(', ')} (used|justified|abstract)`
+          : `YAGNI abstract без находки: ${abstractNoFinding.map((r) => r.symbol).join(', ')}`,
+    });
+  }
+  // #endregion END_QUALITY_SCOPE
+
   const totalW = checks.reduce((a, c) => a + c.weight, 0);
   const gotW = checks.reduce((a, c) => a + (c.ok ? c.weight : 0), 0);
   const baseScore = totalW ? Math.round((gotW / totalW) * 100) : 0;
@@ -2491,6 +2616,42 @@ function runCalibrate(root: string): number {
   return 0;
 }
 
+/**
+ * @purpose Print new entities with non-test consumer counts — opt-in YAGNI lens.
+ * @param dir Per-MR report dir (needs context.json worktree + base).
+ * @returns Process exit code; 0 when the lens ran (findings still need human judgement).
+ */
+function runYagni(dir: string): number {
+  const ctxPath = join(dir, 'context.json');
+  if (!existsSync(ctxPath)) {
+    console.info(JSON.stringify({ error: 'context.json missing' }));
+    return 1;
+  }
+  try {
+    const ctx = JSON.parse(readFileSync(ctxPath, 'utf8')) as {
+      worktree?: { path?: string; diffRefs?: { base_sha?: string } };
+    };
+    const wt = ctx.worktree?.path;
+    const base = ctx.worktree?.diffRefs?.base_sha;
+    if (!wt || !base) {
+      console.info(JSON.stringify({ error: 'no worktree/base' }));
+      return 1;
+    }
+    const diff = execFileSync('git', ['-C', wt, 'diff', '-U0', `${base}..HEAD`], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const entities = parseNewEntities(diff)
+      .map((e) => ({ ...e, consumers: countNonTestConsumers(wt, e.symbol, e.file, e.line) }))
+      .filter((e) => e.consumers <= 1);
+    console.info(JSON.stringify({ suspects: rankByYagniRisk(entities), total: entities.length }));
+    return 0;
+  } catch (e) {
+    console.info(JSON.stringify({ error: String(e) }));
+    return 1;
+  }
+}
+
 function runState(dir: string): number {
   const state = buildReviewState(dir);
   const path = join(dir, 'state.json');
@@ -2576,6 +2737,8 @@ export async function run(): Promise<number> {
     return runCalibrate(
       getFlagValue(argv, '--calibrate') || join(process.env.HOME ?? '', '.gennady/agent-inbox/mrs')
     );
+  const yagniDir = getFlagValue(argv, '--yagni');
+  if (yagniDir) return runYagni(yagniDir);
   const orphansDir = getFlagValue(argv, '--orphans');
   if (orphansDir) return runOrphans(orphansDir);
   const focusDir = getFlagValue(argv, '--focus');

@@ -103,10 +103,24 @@ test('UI value (color/timing) in TS fires DYN-TOKEN-IN-CODE', () => {
   assert.ok(ids('ui', file('a.ts', "const c = '#ff0000';")).includes('DYN-TOKEN-IN-CODE'));
 });
 
-test('standing — logic gets LOCAL-FIRST + INDUSTRY-PRACTICE', () => {
+test('standing — logic gets LOCAL-FIRST + INDUSTRY-PRACTICE + YAGNI + JIRA-SCOPE', () => {
   const got = matchStandingHeuristics('logic', { i18n: true, localFirst: true }).map((r) => r.id);
   assert.ok(got.includes('DYN-LOCAL-FIRST'));
   assert.ok(got.includes('DYN-INDUSTRY-PRACTICE'));
+  assert.ok(got.includes('DYN-YAGNI'));
+  assert.ok(got.includes('DYN-JIRA-SCOPE'));
+});
+
+test('standing — YAGNI applies to every code track, JIRA-SCOPE only to logic/ui/review', () => {
+  for (const track of ['logic', 'ui', 'contract', 'config', 'tests'] as const) {
+    assert.ok(
+      matchStandingHeuristics(track, { i18n: true, localFirst: true }).some(
+        (r) => r.id === 'DYN-YAGNI'
+      ),
+      `YAGNI missing on ${track}`
+    );
+  }
+  assert.ok(!matchStandingHeuristics('config', { i18n: true, localFirst: true }).some((r) => r.id === 'DYN-JIRA-SCOPE'));
 });
 
 test('standing — docs gets none; localFirst=false wording is "по умолчанию"', () => {
@@ -120,6 +134,8 @@ test('guidanceDocFor maps ids to on-demand doc anchors', () => {
   assert.equal(guidanceDocFor('DYN-TOKEN-TIME'), 'review-guidance.md#design-tokens');
   assert.equal(guidanceDocFor('DYN-I18N-TEXT'), 'review-guidance.md#i18n');
   assert.equal(guidanceDocFor('DYN-LOCAL-FIRST'), 'review-guidance.md#local-first');
+  assert.equal(guidanceDocFor('DYN-YAGNI'), 'review-guidance.md#yagni');
+  assert.equal(guidanceDocFor('DYN-JIRA-SCOPE'), 'review-guidance.md#jira-scope');
 });
 
 test('render — standing requirement has no file:line and carries doc', () => {

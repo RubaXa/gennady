@@ -102,3 +102,48 @@ test('quality — bloat (scope/code/test) + reachability', () => {
     );
   }
 });
+
+test('quality — MR with a Jira key requires the task to be consulted', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'context.json'),
+    JSON.stringify({ title: 'Chat fix', description: 'Closes MAILCORE-2290' })
+  );
+  const before = assessReviewQuality(dir);
+  assert.ok(
+    before.missing.some((m) => m.startsWith('jira-scope')),
+    JSON.stringify(before)
+  );
+  writeFileSync(
+    join(dir, 'tasks', 'logic.task.md'),
+    `${readFileSync(join(dir, 'tasks', 'logic.task.md'), 'utf8')}\n## Jira\n\nMAILCORE-2290: решение закрывает задачу, радиус не раздут: затронуты только chat-pane и его тесты. Требования не упущены: пустой абзац и trim покрыты.\n`
+  );
+  assert.ok(!assessReviewQuality(dir).missing.some((m) => m.startsWith('jira-scope')));
+});
+
+test('quality — unresolved YAGNI verdict and abstract without finding are flagged', () => {
+  const dir = fixture('filled');
+  const yagni = (verdictA: string, verdictB: string) =>
+    `\n## YAGNI (новые сущности)\n\n| Сущность | Файл:строка | Потребителей (не тесты) | Обоснование | Вердикт |\n| --- | --- | --- | --- | --- |\n| \`A\` | \`a.ts:1\` | 1 |  | ${verdictA} |\n| \`B\` | \`a.ts:2\` | 1 |  | ${verdictB} |\n`;
+  const taskPath = join(dir, 'tasks', 'logic.task.md');
+  const base = readFileSync(taskPath, 'utf8');
+
+  writeFileSync(taskPath, base + yagni('?', '?'));
+  assert.ok(assessReviewQuality(dir).missing.some((m) => m.startsWith('yagni')));
+
+  writeFileSync(taskPath, base + yagni('justified', 'abstract'));
+  const abstract = assessReviewQuality(dir);
+  assert.ok(
+    abstract.missing.some((m) => m.startsWith('yagni') && m.includes('abstract')),
+    JSON.stringify(abstract.missing)
+  );
+
+  writeFileSync(
+    join(dir, 'README.md'),
+    readFileSync(join(dir, 'README.md'), 'utf8').replace(
+      '## Кандидаты\n',
+      '## Кандидаты\n| C1 | a.ts | 2 | `B` — обёртка без второго потребителя | ARCH | new-line-comment | minor | point-fix | — | proven |\n'
+    )
+  );
+  assert.ok(!assessReviewQuality(dir).missing.some((m) => m.startsWith('yagni')));
+});
