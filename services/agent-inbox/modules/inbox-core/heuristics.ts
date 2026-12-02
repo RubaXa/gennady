@@ -265,6 +265,55 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     counterCheck:
       'Тест/CLI-вывод/отладка за флагом? Тогда исключение; продуктовый код — повод для находки.',
     severity: 'minor',
+  },  {
+    id: 'DYN-DATA-MIGRATION',
+    tracks: ['logic', 'config', 'review'],
+    glob: /(?:migration|migrations|schema|\.sql$)/i,
+    added: /\b(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+(?:COLUMN|TABLE)|ADD\s+COLUMN|RENAME|schema_version|user_version|migrate|backfill)\b/i,
+    requirement: 'Изменение схемы/миграции — проверить обратную совместимость и rollback.',
+    guidance: 'Миграции вперёд+назад без потери данных; старые записи читаются; поэтапный rollout.',
+    counterCheck: 'Пустая/тестовая миграция без эффекта? Обосновать; иначе — находка.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-CONCURRENCY',
+    tracks: ['logic', 'review'],
+    glob: TS_OR_UI,
+    added: /\b(?:Mutex|Semaphore|AbortController|AbortSignal|Promise\.race|Promise\.allSettled|lock\(|unlock\(|concurren|in-flight|reentran)/i,
+    requirement: 'Затронута конкурентность/отмена — проверить гонки, отмену, lost update.',
+    guidance: 'Один писатель/лок; идемпотентность; отмена через AbortSignal; не терять обновления.',
+    counterCheck: 'Код очевидно последовательный? Объяснить; иначе — анализ гонок.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-PERF-N1',
+    tracks: ['logic', 'review'],
+    glob: TS_OR_UI,
+    added: /\b(?:for|while|\.map|\.forEach)\b[^\n]*\b(?:await|find|query|fetch|request|getHistory|getMessages)\b/i,
+    requirement: 'Запрос/await в цикле — возможный N+1; проверить batch/один проход.',
+    guidance: 'Батчить запросы; один проход; кэш; ранний выход вместо запроса на элемент.',
+    counterCheck: 'Набор малый/ограниченный по контракту? Обосновать; иначе — находка.',
+    severity: 'major',
+  },
+  {
+    id: 'DYN-API-COMPAT',
+    tracks: ['contract', 'logic', 'review'],
+    glob: TS_OR_UI,
+    added: /\b(?:@deprecated|BREAKING|deprecated|semver)\b|\bexport\s+(?:type|interface)\s+\w+/,
+    requirement: 'Публичная поверхность/контракт изменён — проверить semver и совместимость.',
+    guidance: 'Не ломать публичный API; deprecation вместо удаления; обновить спеки/типы.',
+    counterCheck: 'Символ внутренний (не публичный)? Тогда n/a; публичный — сравнить с релизом.',
+    severity: 'minor',
+  },
+  {
+    id: 'DYN-PII',
+    tracks: ['security', 'logic', 'tests', 'review'],
+    glob: TS_OR_UI,
+    added: /\b(?:email|phone|passport|snils|inn|cardNumber)\b\s*[:=]\s*['"]|logger\.(?:info|warn|error)\([^)]*(?:email|phone|token|password)/i,
+    requirement: 'PII в данных/логах — проверить маскирование и отсутствие утечки.',
+    guidance: 'PII не логировать; маскировать; фикстуры синтетические; не в открытом виде.',
+    counterCheck: 'Уже маскировано/синтетика? Тогда n/a; иначе — находка.',
+    severity: 'major',
   },
 ];
 
@@ -493,6 +542,11 @@ export function guidanceDocFor(id: string): string {
   if (/LOG/.test(id)) return 'review-guidance.md#observability';
   if (/LOCAL-FIRST/.test(id)) return 'review-guidance.md#local-first';
   if (/INDUSTRY-PRACTICE/.test(id)) return 'review-guidance.md#industry-practice';
+  if (/DATA-MIGRATION/.test(id)) return 'review-guidance.md#data-migration';
+  if (/CONCURRENCY/.test(id)) return 'review-guidance.md#concurrency';
+  if (/PERF/.test(id)) return 'review-guidance.md#performance';
+  if (/API-COMPAT/.test(id)) return 'review-guidance.md#api-compat';
+  if (/PII/.test(id)) return 'review-guidance.md#privacy';
   return 'review-guidance.md';
 }
 
