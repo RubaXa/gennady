@@ -13,6 +13,7 @@ import { findStopWords } from '../../../shared/prompt-lint/stop-words.ts';
 import { checkSpecMermaid } from '../../../shared/sdd/mermaid-check.ts';
 import {
   buildTrackContext,
+  focusRankingForWorktree,
   suggestTracksForWorktree,
   type InjectedEntity,
 } from '../../../services/agent-inbox/modules/inbox-core/context-builder.ts';
@@ -2166,6 +2167,75 @@ function runBench(dir: string, golden?: string): number {
   return r.recall >= 0.8 ? 0 : 1;
 }
 
+/**
+ * @purpose Print a risk-ranked focus list for the report's MR (where to look first).
+ * @param dir Per-MR report dir (needs context.json with worktree + base).
+ * @returns Process exit code.
+ */
+async function runFocus(dir: string): Promise<number> {
+  const ctxPath = join(dir, 'context.json');
+  if (!existsSync(ctxPath)) {
+    console.info(JSON.stringify({ error: 'context.json missing' }));
+    return 1;
+  }
+  try {
+    const ctx = JSON.parse(readFileSync(ctxPath, 'utf8')) as {
+      worktree?: { path?: string; diffRefs?: { base_sha?: string } };
+    };
+    const wt = ctx.worktree?.path;
+    const base = ctx.worktree?.diffRefs?.base_sha;
+    if (!wt || !base) {
+      console.info(JSON.stringify({ error: 'no worktree/base' }));
+      return 1;
+    }
+    const focus = await focusRankingForWorktree(base, wt);
+    console.info(JSON.stringify({ focus }));
+    return 0;
+  } catch (e) {
+    console.info(JSON.stringify({ error: String(e) }));
+    return 1;
+  }
+}
+
+const RETRO_RULES: Array<[RegExp, string]> = [
+  [/spec|спек|источник|source|обеща|прежн/i, 'DYN-SPEC-DRIFT'],
+  [/caption|подпис|заголов|label|preview/i, 'DYN-DERIVED-UI-CONTEXT'],
+  [/whitespace|отступ|trim|рендер|scroll|caret|layout/i, 'DYN-RUNTIME-PERCEPTUAL'],
+  [/тест|test|assert|mock|snapshot/i, 'DYN-TEST-TAUTOLOGY'],
+  [/local.?first|offline|офлайн|синк/i, 'DYN-LOCAL-FIRST'],
+  [/perf|n\+1|цикл|loop/i, 'DYN-PERF-N1'],
+  [/secret|token|pii|лог/i, 'DYN-SECRET'],
+  [/contract|api|semver|deprecat/i, 'DYN-API-COMPAT'],
+  [/гонк|race|late|epoch/i, 'DYN-LATE-RESPONSE'],
+];
+
+/**
+ * @purpose Aggregate golden findings into rule-class suggestions (closing the loop).
+ * @param dir Per-MR report dir.
+ * @param [goldenPath] Optional golden JSON (findings or discussions.json).
+ * @returns Process exit code.
+ */
+export function runRetro(dir: string, goldenPath?: string): number {
+  const state = buildReviewState(dir);
+  const golden = goldenPath && existsSync(goldenPath) ? loadGolden(goldenPath) : [];
+  const counts = new Map<string, number>();
+  for (const g of golden) {
+    let id = 'DYN-INDUSTRY-PRACTICE';
+    for (const [re, rule] of RETRO_RULES) {
+      if (re.test(g.text ?? '')) {
+        id = rule;
+        break;
+      }
+    }
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const suggestions = [...counts.entries()]
+    .map(([rule, count]) => ({ rule, count }))
+    .sort((a, b) => b.count - a.count);
+  console.info(JSON.stringify({ candidates: state.findings.length, golden: golden.length, suggestions }));
+  return 0;
+}
+
 function runState(dir: string): number {
   const state = buildReviewState(dir);
   const path = join(dir, 'state.json');
@@ -2247,6 +2317,10 @@ export async function run(): Promise<number> {
   }
 
   const validateDir = getFlagValue(argv, '--validate');
+  const focusDir = getFlagValue(argv, '--focus');
+  if (focusDir) return await runFocus(focusDir);
+  const retroDir = getFlagValue(argv, '--retro');
+  if (retroDir) return runRetro(retroDir, getFlagValue(argv, '--golden'));
   const benchDir = getFlagValue(argv, '--benchmark');
   if (benchDir) return runBench(benchDir, getFlagValue(argv, '--golden'));
   const stateDir = getFlagValue(argv, '--state');

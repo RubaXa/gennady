@@ -356,3 +356,46 @@ export async function suggestTracksForWorktree(
     return [];
   }
 }
+
+/** @purpose One ranked focus area for the review (higher score = look first). */
+export type FocusItem = {
+  /** @purpose Repo-relative file path. */
+  path: string;
+  /** @purpose Risk score (heuristic obligations + security/runtime/state weights). */
+  score: number;
+  /** @purpose DYN rule ids that fired on this file. */
+  rules: string[];
+};
+
+/**
+ * @purpose Rank changed files by review risk so workers spend attention top-down.
+ * @param base Diff base SHA.
+ * @param worktreePath Local worktree to run `git diff` in.
+ * @returns Top ranked focus areas (score > 0), capped at 15; empty on failure.
+ */
+export async function focusRankingForWorktree(
+  base: string,
+  worktreePath: string
+): Promise<FocusItem[]> {
+  try {
+    const diffText = await runGit(['diff', `${base}..HEAD`], worktreePath);
+    const parsed = parseUnifiedDiff(diffText);
+    const items: FocusItem[] = parsed.map((f) => {
+      const reqs = matchHeuristics('review', [{ path: f.path, addedEntries: f.addedEntries }]);
+      const rules = [...new Set(reqs.map((r) => r.id))];
+      let score = reqs.length;
+      if (/auth|token|secret|password|permission|session/i.test(f.path)) score += 3;
+      if (rules.includes('DYN-RUNTIME-PERCEPTUAL')) score += 3;
+      if (rules.includes('DYN-STATE-INVALIDATION') || rules.includes('DYN-LATE-RESPONSE')) score += 2;
+      if (rules.includes('DYN-SPEC-DRIFT')) score += 2;
+      if (rules.includes('DYN-SECRET')) score += 4;
+      return { path: f.path, score, rules };
+    });
+    return items
+      .filter((i) => i.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 15);
+  } catch {
+    return [];
+  }
+}
