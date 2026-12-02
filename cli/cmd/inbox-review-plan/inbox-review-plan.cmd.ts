@@ -1805,18 +1805,21 @@ export function assessReviewQuality(dir: string): QualityResult {
       hint: `тесты +${testsPlus} > кода +${codePlus}×1.5 — проверь дублирование сценариев/сетапа`,
     });
   }
-  if (filesCount > 40) {
+  const topDirs = new Set(changed.map((p) => p.split('/')[0]));
+  if (filesCount > 40 || topDirs.size > 6) {
     checks.push({
       id: 'scope-bloat',
       ok: false,
       weight: 2,
-      hint: `${filesCount} файлов — проверь, не раздут ли скоуп (лишние файлы/категории)`,
+      hint: `${filesCount} файлов / ${topDirs.size} верхних директорий — проверь, не раздут ли скоуп`,
     });
   }
   const testBodies = taskFiles
     .filter((p) => /(tests|review)\.task\.md$/.test(p))
     .map((p) => readFileSync(p, 'utf8'));
-  const reach = testBodies.map((b) => (extractSection(b, 'Достижимость тестов') ?? '').trim()).join('\n');
+  const reach = testBodies
+    .map((b) => (extractSection(b, 'Достижимость тестов') ?? '').trim())
+    .join('\n');
   if (testBodies.length > 0) {
     const reachFilled = reach.length > 0 && !reach.startsWith('<!-- FILL');
     const hasSynthetic = /synthetic|синтет/i.test(reach);

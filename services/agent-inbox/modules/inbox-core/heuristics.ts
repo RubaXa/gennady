@@ -489,6 +489,17 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     counterCheck: 'Сценарий не визуальный? n/a; иначе — дельта дизайна.',
     severity: 'minor',
   },
+  {
+    id: 'DYN-WIRING',
+    tracks: ['logic', 'ui', 'review'],
+    glob: /(?:handler|component|controller|widget|\.svelte)/i,
+    added: /export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const)\s+[A-Za-z_$]/,
+    requirement: 'Новый экспорт в handler/component — проверить регистрацию/использование (не orphan/мёртвый код).',
+    guidance: 'Найди, где символ импортируется/монтируется/регистрируется (в диффе или репозитории); нет — находка (ORPHAN/TEST).',
+    counterCheck: 'Изолированный util с прямыми тестами? n/a; иначе — wiring/достижимость.',
+    severity: 'major',
+  },
+
 ];
 
 const capsCache = new Map<string, ProjectCapabilities>();
@@ -632,7 +643,8 @@ const STANDING_RULES: StandingRule[] = [
       'Проверить достижимость результата: изменение реально достигается от точки входа (wiring/mount/flag/route), не synthetic и не мёртвый код; тест уводит в реальный сценарий.',
     guidance:
       'Проследи entry → … → наблюдаемый результат. Нет пути/регистрации/флага или тест synthetic → находка (TEST/ORPHAN).',
-    counterCheck: 'Явно изолированный util с прямыми тестами? n/a с причиной; иначе — достижимость.',
+    counterCheck:
+      'Явно изолированный util с прямыми тестами? n/a с причиной; иначе — достижимость.',
     severity: 'major',
   },
   {
@@ -742,7 +754,7 @@ export function guidanceDocFor(id: string): string {
   if (/RUNTIME-PERCEPTUAL/.test(id)) return 'review-guidance.md#runtime';
   if (/DERIVED-UI-CONTEXT/.test(id)) return 'review-guidance.md#state';
   if (/DESIGN-DELTA/.test(id)) return 'review-guidance.md#visual';
-  if (/REACHABILITY/.test(id)) return 'review-guidance.md#reachability';
+  if (/REACHABILITY|WIRING/.test(id)) return 'review-guidance.md#reachability';
   return 'review-guidance.md';
 }
 
