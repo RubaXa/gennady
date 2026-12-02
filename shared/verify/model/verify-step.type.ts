@@ -71,6 +71,7 @@ export type VerifyTestStatsPolicy = {
     | 'vitest-json-v1'
     | 'go-test-json-v1'
     | 'swift-test-summary-v1'
+    | 'cargo-test-summary-v1'
     | 'xctest-summary-v1';
   /** @purpose Exact runner family whose output the protocol parses. */
   readonly runner?:
@@ -79,6 +80,7 @@ export type VerifyTestStatsPolicy = {
     | 'vitest'
     | 'go-test'
     | 'swift-test'
+    | 'cargo-test'
     | 'xcodebuild';
   /** @purpose Builtin, detected or config provenance for the declaration. */
   readonly source: string;

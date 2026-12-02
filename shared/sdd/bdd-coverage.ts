@@ -284,6 +284,67 @@ export function extractTestCaseNames(content: string): string[] {
   return out;
 }
 
+/** Attribute whose path ends in a test-runner marker: `#[test]`, `#[tokio::test]`, `#[rstest]`, `#[test_case(..)]`. */
+const RUST_TEST_ATTRIBUTE_RE =
+  /^#\[\s*(?:[A-Za-z_]\w*::)*(?:test|rstest|test_case|test_matrix|wasm_bindgen_test)\b/;
+
+/** A Rust function header, with optional visibility and `async`/`const`/`unsafe`/`extern` qualifiers. */
+const RUST_FN_RE =
+  /^(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern(?:\s+"[^"]*")?)\s+)*fn\s+([A-Za-z_]\w*)/;
+
+/**
+ * @purpose Extract traceable case names of ACTIVE Rust tests; downstream exact-name matching is the
+ *   same contract `extractTestCaseNames` serves.
+ * @invariant A name is each non-empty line of the `///`/`//` block directly above the attribute
+ *   block (a blank line breaks it); without one, the function name.
+ * @invariant Line-based, no AST: a test carries an attribute matching RUST_TEST_ATTRIBUTE_RE, and
+ *   `#[ignore]` excludes it like `it.skip`. Block comments are not read.
+ * @param content Full Rust source — inline `#[cfg(test)] mod tests` or a `tests/*.rs` file.
+ * @returns Names of active tests, in file order (duplicates possible).
+ */
+export function extractRustTestCaseNames(content: string): string[] {
+  const out: string[] = [];
+  let comments: string[] = [];
+  let attributes = false;
+  let isTest = false;
+  let ignored = false;
+  let depth = 0;
+  const reset = (): void => {
+    comments = [];
+    attributes = false;
+    isTest = false;
+    ignored = false;
+  };
+  const bracketDelta = (line: string): number =>
+    (line.match(/\[/g)?.length ?? 0) - (line.match(/\]/g)?.length ?? 0);
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (depth > 0) {
+      depth = Math.max(0, depth + bracketDelta(line)); // continuation of a multi-line attribute
+      continue;
+    }
+    if (line.startsWith('#[')) {
+      attributes = true;
+      if (RUST_TEST_ATTRIBUTE_RE.test(line)) isTest = true;
+      if (/^#\[\s*ignore\b/.test(line)) ignored = true;
+      depth = Math.max(0, bracketDelta(line));
+      continue;
+    }
+    if (line.startsWith('//') && !line.startsWith('//!')) {
+      const text = line.replace(/^\/\/\/?/, '').trim();
+      if (!attributes && text !== '') comments.push(text);
+      continue;
+    }
+    const fn = RUST_FN_RE.exec(line);
+    if (fn?.[1] !== undefined && isTest && !ignored) {
+      out.push(...(comments.length > 0 ? comments : [fn[1]]));
+    }
+    reset();
+  }
+  return out;
+}
+
 /**
  * @purpose Resolve a declared test-file reference (basename or path) by suffix match against disk.
  * @invariant `f === norm || f.endsWith('/' + norm)`. Pure — `allFiles` must be forward-slash normalized.

@@ -4,7 +4,15 @@
 
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -459,6 +467,46 @@ describe('SddStateCommand', () => {
       }
     } finally {
       rmSync(markerPath, { force: true });
+    }
+  });
+
+  it('Cargo.toml + script-less package.json with stack.use: [rust] is the rust stack, no npm bricks', async () => {
+    const created = [
+      [join(bare, 'Cargo.toml'), '[package]\nname = "fixture"\nversion = "0.1.0"\n'],
+      [join(bare, 'gennady.yaml'), 'stack:\n  use: [rust]\n'],
+    ] as const;
+    const hadPackageJson = existsSync(join(bare, 'package.json'));
+    if (!hadPackageJson) writeFileSync(join(bare, 'package.json'), '{ "name": "mixed" }\n');
+    const fakeBin = mkdtempSync(join(tmpdir(), 'sdd-state-rust-bin-'));
+    const previousPath = process.env['PATH'];
+    for (const [file, content] of created) writeFileSync(file, content, 'utf-8');
+    try {
+      // No toolchain: readiness names rustup, never an npm script.
+      process.env['PATH'] = fakeBin;
+      const missing = await mod.run(argv(bare));
+      assert.strictEqual(missing.ok, true);
+      if (missing.ok) {
+        assert.match(missing.text, /STACK=rust\n/);
+        assert.match(missing.text, /STACK_SOURCE=config:stack\.use/);
+        assert.match(missing.text, /READINESS=not-ready \(missing: cargo \(.*rustup.*\), rustfmt/);
+        assert.doesNotMatch(missing.text, /format:fix|lint:fix|test:coverage|npm run/);
+      }
+      for (const tool of ['cargo', 'rustfmt']) {
+        writeFileSync(join(fakeBin, tool), '#!/bin/sh\nexit 0\n');
+        chmodSync(join(fakeBin, tool), 0o755);
+      }
+      const ready = await mod.run(argv(bare));
+      assert.strictEqual(ready.ok, true);
+      if (ready.ok) {
+        assert.match(ready.text, /STACK=rust\n/);
+        assert.match(ready.text, /READINESS=ready/);
+      }
+    } finally {
+      if (previousPath === undefined) delete process.env['PATH'];
+      else process.env['PATH'] = previousPath;
+      for (const [file] of created) rmSync(file, { force: true });
+      if (!hadPackageJson) rmSync(join(bare, 'package.json'), { force: true });
+      rmSync(fakeBin, { recursive: true, force: true });
     }
   });
 

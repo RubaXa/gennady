@@ -17,6 +17,7 @@ const languages: Record<string, string> = {
   rb: 'Ruby',
   php: 'PHP',
   go: 'Go',
+  rs: 'Rust',
   swift: 'Swift',
   m: 'Objective-C',
   mm: 'Objective-C++',

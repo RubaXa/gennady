@@ -1,8 +1,10 @@
 # Настройка проекта под SDD v2
 
-> Когда нужно: `gennady sdd-state .` показал `READINESS=not-ready` — нет обязательных npm-скриптов, и флоу остановился, не найдя чем верифицировать код.
+> Когда нужно: `gennady sdd-state .` показал `READINESS=not-ready` — нет обязательных npm-скриптов (Node) или тулчейна стека (Go/Rust/Swift), и флоу остановился, не найдя чем верифицировать код.
 
-SDD v2 поддерживает только Node.js. Проект обязан объявить в `package.json#scripts` восемь точных «кирпичей» readiness:
+Требования readiness зависят от стека, который `sdd-state` печатает в `[READINESS]` строкой `STACK=`. Стек определяется по маркеру в корне (`Package.swift`/Xcode → `swift`, `go.mod` → `golang`, `Cargo.toml` → `rust`, `package.json` → `node`) в порядке `swift > golang > rust > node`; явный `stack.use` в `gennady.yaml` сужает выбор. npm-скрипты нужны **только Node-проекту** — остальные стеки описаны в разделе [«Не-Node стеки»](#не-node-стеки) ниже.
+
+Node-проект обязан объявить в `package.json#scripts` восемь точных «кирпичей» readiness:
 
 | скрипт          | назначение                                                                   |
 | --------------- | ---------------------------------------------------------------------------- |
@@ -39,7 +41,42 @@ SDD v2 поддерживает только Node.js. Проект обязан 
 
 `lint` может достигать `gennady` напрямую или через `npm run <x>`-цепочку — это и проверяет sdd-state (`lint→gennady`).
 
+## Не-Node стеки
+
+Go, Rust и Swift не используют npm-скрипты: гейты берутся из встроенного плагина стека, а `READINESS` зависит только от наличия тулчейна в `PATH`.
+
+| стек     | маркер в корне          | `READINESS=ready`, когда                                                       |
+| -------- | ----------------------- | ------------------------------------------------------------------------------ |
+| `golang` | `go.mod`                | в `PATH` есть `go` и `gofmt`                                                   |
+| `rust`   | `Cargo.toml`            | в `PATH` есть `cargo` и `rustfmt` (ставятся через [rustup](https://rustup.rs)) |
+| `swift`  | `Package.swift` / Xcode | работают `swift`/`xcodebuild` и доступны format/build/test гейты               |
+
+Rust-плагин планирует `cargo fmt --all -- --check` → `cargo check --workspace --all-targets` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` (или `cargo nextest run --workspace`, если есть `.config/nextest.toml`) → `cargo deny check` (только при наличии `deny.toml`). Починка в фазе идёт в порядке «сначала линтер, потом форматтер»: `cargo clippy --fix`, затем `cargo fmt`.
+
+Если рядом с `Cargo.toml` лежит `package.json` (например, только ради `gennady` в `devDependencies`), Node-плагин тоже детектится и `gennady verify` потребует его npm-скрипты. Объявите стек явно в `gennady.yaml` — после этого readiness, фазовая лестница и полный verify идут только по Rust:
+
+```yaml
+stack:
+  use: [rust]
+```
+
+Имя Rust-теста не может нести `[<ACR>-REQ-N]`, поэтому для трассировки BDD-сценария каноническим именем теста служит строка `///` (или `//`) непосредственно над блоком атрибутов; без комментария — имя функции:
+
+```rust
+/// [IB-REQ-3] doctor reports a missing toolchain
+#[test]
+fn doctor_reports_missing_toolchain() {}
+```
+
+В Test Scenario Coverage это строка:
+
+```markdown
+- <сценарий> → `crates/core/src/doctor.rs` :: `[IB-REQ-3] doctor reports a missing toolchain`
+```
+
 ## Три уровня готовности
+
+Уровни ниже описывают Node-кирпичи; у не-Node стеков заглушек нет — только `ready` или `not-ready` со списком недостающих инструментов.
 
 `sdd-state` различает три состояния, а не два:
 

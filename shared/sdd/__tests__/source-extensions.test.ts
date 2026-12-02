@@ -14,6 +14,17 @@ describe('SDD source extensions', () => {
     assert.strictEqual(isSddTestFile('Tests/FooTests.swift'), true);
   });
 
+  it('recognizes Rust sources; only tests/, tests.rs and *_test(s).rs are test files by path', () => {
+    assert.strictEqual(isSddSourceFile('crates/core/src/lib.rs'), true);
+    assert.strictEqual(sourceEvidenceLevel('crates/core/src/lib.rs'), 'approximate');
+    assert.strictEqual(isSddTestFile('crates/core/src/lib.rs'), false);
+    assert.strictEqual(isSddTestFile('crates/core/src/latest.rs'), false);
+    assert.strictEqual(isSddTestFile('crates/core/tests/doctor.rs'), true);
+    assert.strictEqual(isSddTestFile('crates/core/src/doctor/tests.rs'), true);
+    assert.strictEqual(isSddTestFile('crates/core/src/doctor_test.rs'), true);
+    assert.strictEqual(isSddTestFile('crates/core/src/doctor_tests.rs'), true);
+  });
+
   it('publishes exact evidence only for ts/tsx and approximate evidence for other languages', () => {
     assert.strictEqual(sourceEvidenceLevel('src/a.ts'), 'exact');
     assert.strictEqual(sourceEvidenceLevel('src/a.tsx'), 'exact');

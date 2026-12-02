@@ -80,6 +80,7 @@ const TEST_STATS_PROTOCOLS = [
   'vitest-json-v1',
   'go-test-json-v1',
   'swift-test-summary-v1',
+  'cargo-test-summary-v1',
   'xctest-summary-v1',
 ] as const;
 const TEST_STATS_RUNNERS = [
@@ -88,6 +89,7 @@ const TEST_STATS_RUNNERS = [
   'vitest',
   'go-test',
   'swift-test',
+  'cargo-test',
   'xcodebuild',
 ] as const;
 
@@ -337,9 +339,11 @@ function testStatsPolicy(
             ? 'go-test'
             : protocol === 'swift-test-summary-v1'
               ? 'swift-test'
-              : protocol === 'xctest-summary-v1'
-                ? 'xcodebuild'
-                : undefined;
+              : protocol === 'cargo-test-summary-v1'
+                ? 'cargo-test'
+                : protocol === 'xctest-summary-v1'
+                  ? 'xcodebuild'
+                  : undefined;
   if (expectedRunner !== undefined && runner !== expectedRunner) {
     errors.push(
       new VerifyConfigError(

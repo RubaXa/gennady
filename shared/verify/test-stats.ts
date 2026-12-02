@@ -15,6 +15,7 @@ const SUPPORTED = new Set([
   'vitest-json-v1:vitest',
   'go-test-json-v1:go-test',
   'swift-test-summary-v1:swift-test',
+  'cargo-test-summary-v1:cargo-test',
   'xctest-summary-v1:xcodebuild',
 ]);
 
@@ -249,6 +250,46 @@ function swiftSummary(policy: VerifyTestStatsPolicy, output: string): ParsedStat
 }
 
 /**
+ * @purpose Parse cargo's own end-of-run summaries: libtest `test result:` lines (one per test
+ *   binary and doctest pass, summed) or the single cargo-nextest `Summary` line.
+ * @invariant A run that printed neither shape yields null — never a fabricated zero-test PASS.
+ */
+function cargoSummary(policy: VerifyTestStatsPolicy, output: string): ParsedStats | null {
+  const base = {
+    schema: 'gennady.verify-test-stats.v1',
+    policy: policy.policy,
+    protocol: policy.protocol!,
+    runner: policy.runner!,
+    source: policy.source,
+  } as const;
+  const nextest = [
+    ...output.matchAll(/^\s*Summary \[[^\]]*\]\s+(\d+)(?:\/\d+)? tests? run: (.*)$/gm),
+  ].at(-1);
+  if (nextest !== undefined) {
+    const count = (label: string): number =>
+      Number(new RegExp(`(\\d+) ${label}`).exec(nextest[2] ?? '')?.[1] ?? 0);
+    const passed = count('passed');
+    const skipped = count('skipped');
+    const failed = Number(nextest[1]) - passed;
+    if (failed < 0) return null;
+    return { ...base, executed: passed + failed + skipped, passed, failed, skipped };
+  }
+  const results = [
+    ...output.matchAll(/^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;/gm),
+  ];
+  if (results.length === 0) return null;
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  for (const result of results) {
+    passed += Number(result[1]);
+    failed += Number(result[2]);
+    skipped += Number(result[3]);
+  }
+  return { ...base, executed: passed + failed + skipped, passed, failed, skipped };
+}
+
+/**
  * @purpose Parse only output produced by the exact declared and supported runner protocol.
  * @param policy Step-owned statistics policy and exact protocol/runner identity.
  * @param stdout Bounded stdout captured for the declared protocol.
@@ -271,5 +312,6 @@ export function parseVerifyTestStats(
   if (policy.protocol === 'swift-test-summary-v1' || policy.protocol === 'xctest-summary-v1') {
     return swiftSummary(policy, output);
   }
+  if (policy.protocol === 'cargo-test-summary-v1') return cargoSummary(policy, output);
   return null;
 }

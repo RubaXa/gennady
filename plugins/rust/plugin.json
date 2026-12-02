@@ -1,0 +1,5 @@
+{
+  "id": "rust",
+  "kind": "stack",
+  "entry": "rust-plugin.ts"
+}

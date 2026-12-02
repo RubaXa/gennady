@@ -92,6 +92,7 @@ import {
   checkBddCoverage,
   checkTestFileAmbiguity,
   checkUnparsedCoverageRows,
+  extractRustTestCaseNames,
   extractTestCaseNames,
   parseTestCoverage,
   resolveTestFileMatches,
@@ -144,6 +145,18 @@ const SKIP_DIRS = new Set([
   'coverage',
   '__tests__',
 ]);
+
+/**
+ * @purpose Recognize Cargo's build-output directory, which holds generated and packaged `.rs` copies.
+ * @invariant Name alone is not enough — a product directory may be called `target`; Cargo marks its
+ *   own with `CACHEDIR.TAG`, so only that exact shape is skipped by source walks.
+ * @param dir Absolute directory path.
+ * @param name Directory basename.
+ * @returns True only for a `target` directory carrying Cargo's cache tag.
+ */
+function isCargoTargetDir(dir: string, name: string): boolean {
+  return name === 'target' && existsSync(join(dir, 'CACHEDIR.TAG'));
+}
 
 /** @purpose Canonical identity of a path, tolerating a missing target by falling back to its absolute form. */
 function realpathSafe(p: string): string {
@@ -541,8 +554,11 @@ function getTestFileIndex(repoRoot: string): TestFileIndex {
       )
         continue;
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && isSddTestFile(full)) files.push(full);
+      if (entry.isDirectory()) {
+        if (!isCargoTargetDir(full, entry.name)) walk(full);
+      }
+      // Rust unit tests live inline in production files, so every `.rs` file is a candidate.
+      else if (entry.isFile() && (isSddTestFile(full) || full.endsWith('.rs'))) files.push(full);
     }
   };
   walk(repoRoot);
@@ -567,6 +583,7 @@ function getTestCaseNames(absPath: string): string[] {
       if (match[1]) names.push(match[1]);
     }
   }
+  if (absPath.endsWith('.rs')) names.push(...extractRustTestCaseNames(content));
   testCaseNamesCache.set(absPath, names);
   return names;
 }
@@ -920,7 +937,10 @@ function walkSources(dir: string, acc: string[], issues: ReadIssue[]): void {
     if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name) || entry.name === '__tests__') {
+      if (
+        (!SKIP_DIRS.has(entry.name) || entry.name === '__tests__') &&
+        !isCargoTargetDir(full, entry.name)
+      ) {
         walkSources(full, acc, issues);
       }
     } else if (entry.isFile() && isSddSourceFile(entry.name)) {
