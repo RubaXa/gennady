@@ -1879,7 +1879,10 @@ export function buildReviewState(dir: string): ReviewState {
         if (!/^\|/.test(line.trim())) continue;
         if (/^\|\s*-/.test(line.trim()) || /\bID\s*\|\s*Файл/.test(line)) continue;
         const cells = line.split('|').map((c) => c.trim());
-        const files = (cells[2] ?? '').split(';').map((x) => x.trim()).filter(Boolean);
+        const files = (cells[2] ?? '')
+          .split(';')
+          .map((x) => x.trim())
+          .filter(Boolean);
         const lines = (cells[3] ?? '').split(';').map((x) => x.trim());
         const fileList = files.length > 0 ? files : [''];
         fileList.forEach((file, idx) =>
@@ -2049,8 +2052,7 @@ export function loadGolden(path: string): BenchFinding[] {
     const link = /\[([^\]:]+\.(?:ts|tsx|js|jsx|svelte|css|md)):(\d+)\]/.exec(body);
     const cr = /path=([^\s>]+)/.exec(body);
     const hash = /#L(\d+)/.exec(body);
-    const file =
-      (pos.new_path as string) ?? (pos.old_path as string) ?? link?.[1] ?? cr?.[1];
+    const file = (pos.new_path as string) ?? (pos.old_path as string) ?? link?.[1] ?? cr?.[1];
     const line =
       (pos.new_line as number) ??
       (pos.old_line as number) ??
@@ -2081,7 +2083,26 @@ export function runBenchmark(dir: string, goldenPath?: string): BenchResult {
   const cands = state.findings.filter((f) => f.file);
   const golden = goldenPath && existsSync(goldenPath) ? loadGolden(goldenPath) : [];
   const norm = (p: string) => p.split('/').pop() ?? p;
-  const STOP = new Set(['that', 'with', 'this', 'from', 'into', 'when', 'then', 'than', 'для', 'что', 'как', 'при', 'или', 'это', 'уже', 'все', 'его', 'если']);
+  const STOP = new Set([
+    'that',
+    'with',
+    'this',
+    'from',
+    'into',
+    'when',
+    'then',
+    'than',
+    'для',
+    'что',
+    'как',
+    'при',
+    'или',
+    'это',
+    'уже',
+    'все',
+    'его',
+    'если',
+  ]);
   const tokens = (t: string) =>
     new Set((t.toLowerCase().match(/[a-zа-я0-9]{4,}/g) ?? []).filter((w) => !STOP.has(w)));
   const overlap = (a: Set<string>, b: Set<string>) => {

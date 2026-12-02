@@ -69,6 +69,12 @@ test('quality — spec/test claims require verdicts', () => {
     JSON.stringify({ changeset: { files: [{ path: 'specs/x.md' }, { path: 'a.test.ts' }] } })
   );
   const r = assessReviewQuality(dir);
-  assert.ok(r.missing.some((m) => m.startsWith('spec-verdict')), JSON.stringify(r));
-  assert.ok(r.missing.some((m) => m.startsWith('test-red-proof')), JSON.stringify(r));
+  assert.ok(
+    r.missing.some((m) => m.startsWith('spec-verdict')),
+    JSON.stringify(r)
+  );
+  assert.ok(
+    r.missing.some((m) => m.startsWith('test-red-proof')),
+    JSON.stringify(r)
+  );
 });
