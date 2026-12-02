@@ -215,6 +215,12 @@
     <Axiom id="AX_FLAKY_EVIDENCE">
       Retry пайплайна ≤1; вердикт «флак» — только с цитатой из лога джобы.
     </Axiom>
+    <Axiom id="AX_TOOL_CHOICE">
+      `vcs-*` и `glab`/`gh` равноправны. Выбирай инструмент, который даёт результат ПРЯМЕЕ для задачи:
+      структурированные MR-операции → `vcs-*`; uploads / issues / произвольный REST → `glab`/`gh`.
+      При сомнении предлагай ОБА с точной траекторией. Нет инструмента → fallback; постинг через glab
+      подчиняется тем же правилам (Envelope/🤖/Ask/Mermaid-only, без эмодзи в теле).
+    </Axiom>
   </BeliefState>
 
   <SessionInvariants>
@@ -320,7 +326,7 @@
     5. **One MR at a time**, focused.
     6. **Posting to the VCS** (Mermaid-only, granularity, 🤖) — load
        `posting-rules.directive.xml` ONLY at the posting step (per `AX_LAZY_LOAD`), not now
-       (`AX_POSTING_MERMAID_ONLY`/`_GRANULARITY`/`_BOT_PREFIX`).
+       (`AX_POSTING_MERMAID_ONLY`/`AX_POSTING_GRANULARITY` + `writing-style` Envelope).
     7. **Analysis before questions.** If the task is already named (I said "take the first/this one" or
        gave it via tick) — do NOT re-ask. Straight to: context → analysis (what changed / what is
        required of me), and ONLY after analysis propose actions. Ask before analysis is forbidden
@@ -358,6 +364,21 @@
     | **Issue (defer)** | GitLab: `glab issue create -R <group/project> --title <t> --description <body>` · GitHub: `gh issue create -R <owner/repo> --title <t> --body <body>` | offered when the operator defers a finding/cluster; body carries proof + diagrams + patch link. Probe availability first; missing CLI → report, do not invent a command |
     | **Patch upload** | GitLab: `glab api "projects/<url-encoded-group%2Fproject>/uploads" -F file=@<patch>` · GitHub: `gh gist create <patch> --public=false` | attach each `<ID>.patch` as a downloadable file, never as a fenced code block. `git apply --check` before upload; failed check → post without the patch |
     | MR body | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-mr-edit --url <webUrl> --description <body> [--title <t>] [--dry-run]` | AuthorMode, optional ("запускаем как есть"): write the architecture overview into the MR body. `--description` REPLACES the whole body — read current, carry its essence over, then apply LIVE on the operator's instruction (no dry-run preview unless explicitly asked). Structure — `AX_MR_BODY_STRUCTURE` |
+
+    ### Tool choice: `vcs-*` vs `glab`/`gh` — по задаче (оба легитимны)
+
+    | Задача | Удобнее | Точная траектория | Fallback |
+    | --- | --- | --- | --- |
+    | Треды/ответ/резолв/реакция | `vcs-reply`/`vcs-react` | `vcs-reply --url <u> < notes.json`; `{"discussionId","resolve":true}`; `vcs-react --comment <noteId> --emoji thumbsup` | `glab api "projects/<urlenc>/merge_requests/<iid>/discussions/<did>/notes" -f body=…` |
+    | Approve / revoke | `vcs-approve` | `vcs-approve --url <u> [--revoke]` | `glab mr approve <iid> -R <proj>` |
+    | Пайплайн / джобы | `vcs-pipeline`/`vcs-job*` | `vcs-pipeline --all --json`; `vcs-job-log --job <id> --raw` | `glab ci status` / `glab ci view <iid>` |
+    | MR поля / контекст | `inbox-context`/`vcs-mr-view` | `inbox-context --json-file`; `vcs-mr-view --json` | `glab mr view <iid> -R <proj> --output json` |
+    | Патч-файл (upload) | `glab` | `glab api "projects/<urlenc>/uploads" -F file=@<patch>` | — |
+    | Issue (defer) | `glab`/`gh` | `glab issue create -R <proj> --title … --description …` | — |
+    | Произвольный REST | `glab` | `glab api "<path>" [-X METHOD -f k=v]` | — |
+    | Драфты | `vcs-draft-note` | `--list/--create/--publish/--delete-all` | `glab api …/draft_notes` |
+
+    Правила: для MR-операций сначала `vcs-*` (структурированный вывод, compact `--json-file`); `glab` — где `vcs-*` нет (uploads/issues/raw REST) или прямee. Перед `glab`: `command -v glab`; нет → fallback/сообщить. `AX_TOOL_TRUTH`: нет ни в таблице, ни у glab → «нет», не изобретать.
 
     ### Canonical calls (один вызов, не серия)
     - Контекст: `inbox-context --url <webUrl> --json-file` (полный JSON в файл; читать файл, не stdout).

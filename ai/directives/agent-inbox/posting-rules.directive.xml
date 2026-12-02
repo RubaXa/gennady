@@ -254,6 +254,7 @@
     </Command>
     <Requirement>GITLAB_PERSONAL_TOKEN environment variable.</Requirement>
     <Requirement>host from --vcs-host; project and iid from the MR ref (group/project!iid).</Requirement>
+    <Alternative>Равноправно `glab` для raw REST: `glab api "projects/&lt;id&gt;/merge_requests/&lt;iid&gt;/discussions/&lt;did&gt;/notes" -f body=…` — тот же Envelope/🤖/Ask; структурированные MR-операции предпочтительнее через `vcs-*` (см. inbox-flow `AX_TOOL_CHOICE`).</Alternative>
   </VcsReplySyntax>
 
   <HaltConditions>
