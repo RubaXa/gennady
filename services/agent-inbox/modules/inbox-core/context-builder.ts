@@ -386,7 +386,8 @@ export async function focusRankingForWorktree(
       let score = reqs.length;
       if (/auth|token|secret|password|permission|session/i.test(f.path)) score += 3;
       if (rules.includes('DYN-RUNTIME-PERCEPTUAL')) score += 3;
-      if (rules.includes('DYN-STATE-INVALIDATION') || rules.includes('DYN-LATE-RESPONSE')) score += 2;
+      if (rules.includes('DYN-STATE-INVALIDATION') || rules.includes('DYN-LATE-RESPONSE'))
+        score += 2;
       if (rules.includes('DYN-SPEC-DRIFT')) score += 2;
       if (rules.includes('DYN-SECRET')) score += 4;
       return { path: f.path, score, rules };

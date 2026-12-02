@@ -201,5 +201,7 @@ test('missing classes — runtime/derived-ui/design-delta', () => {
 });
 
 test('wiring — new export in handler/component fires DYN-WIRING', () => {
-  assert.ok(ids('logic', file('a.handler.ts', 'export function handle() {}')).includes('DYN-WIRING'));
+  assert.ok(
+    ids('logic', file('a.handler.ts', 'export function handle() {}')).includes('DYN-WIRING')
+  );
 });

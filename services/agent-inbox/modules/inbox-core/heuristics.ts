@@ -494,12 +494,13 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['logic', 'ui', 'review'],
     glob: /(?:handler|component|controller|widget|\.svelte)/i,
     added: /export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const)\s+[A-Za-z_$]/,
-    requirement: 'Новый экспорт в handler/component — проверить регистрацию/использование (не orphan/мёртвый код).',
-    guidance: 'Найди, где символ импортируется/монтируется/регистрируется (в диффе или репозитории); нет — находка (ORPHAN/TEST).',
+    requirement:
+      'Новый экспорт в handler/component — проверить регистрацию/использование (не orphan/мёртвый код).',
+    guidance:
+      'Найди, где символ импортируется/монтируется/регистрируется (в диффе или репозитории); нет — находка (ORPHAN/TEST).',
     counterCheck: 'Изолированный util с прямыми тестами? n/a; иначе — wiring/достижимость.',
     severity: 'major',
   },
-
 ];
 
 const capsCache = new Map<string, ProjectCapabilities>();
