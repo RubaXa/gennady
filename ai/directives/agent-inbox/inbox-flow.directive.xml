@@ -342,6 +342,10 @@
     - `reset` — `npx tsx ~/Developer/gennady/cli/gennady.ts inbox --reset` (wipes local state only:
       registry + worktrees). Does NOT touch server-side drafts — those are removed only by an explicit
       `vcs-draft-note --delete-all` on operator request (AI-08).
+    - **`outdate`** — ONE word, alone, any case (also `outdate!`/`outdate.`). Not a review and not a
+      reply: a sync-and-route command for the MR already in this conversation. Re-read the delta,
+      classify what changed, route it, record it — see `<OutdateProcedure>`. If the operator sent the
+      word while no MR is open in the session, ask which MR in one line; never guess.
 
     Outside a VCS repo → pass `--vcs-host=<host>` on every call. Token by provider: GitLab →
     `GITLAB_PERSONAL_TOKEN`; GitHub → `GITHUB_PERSONAL_TOKEN` / `GITHUB_TOKEN`.
@@ -488,12 +492,56 @@
     | `review_needed` (first review) | context → `docs` barrier worker, then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`, fixed order inside a group; one worker per MR+group, never shared across MRs) → read filled files, reconcile same-area findings → helicopter report + verdicts → posting (spec = 1 comment on line 1; code = line, exact fixes = suggestion; already raised = reply into thread; resolved = resolve) → finalization Ask (step 8) with approve + non-blocking comments as checkboxes; `vcs-approve` only after operator consent — never a bare "recommend approve" |
     | `author` (my own MR) | `RE_READ("arch-interrogation.directive.xml")` AuthorMode + `INCLUDE_ONCE("author-handoff.directive.xml")`. Read BOTH: reviewer comments already on the MR (`vcs-discussions --url <webUrl> --all --json`, check each against the code) + my own review (same battery/ladder/depth) + pipeline status per related MR (`vcs-pipeline --all --json`). For each point decide: needs a fix / needs an answer / agree. Deliver ARTIFACTS: `findings.md` (round-based, append-only; every finding carries `AX_ROOT_CAUSE_TRIAGE` — `point-fix`/`arch-suspect` + locus, not just the symptom), `response.md` (template for the development agent: no `sdd-fix`, mandatory RED→CODE→GREEN→SYNC SPECS, and **push-or-explain** per ID — either a pushed commit with the head SHA, or a written refusal/blocker; bare agreement is an invalid round), `descriptions.md` (product-first descriptions of all related MRs). Chat = delta digest + a copyable fenced `text` micro-task block (the open findings → «исправь и запушь, либо напиши причину/блокер», NOT a fix procedure) + Ask (передать findings.md · применить описания — сразу, без показа · опубликовать ответы/реакции). No step-by-step fix procedure, no reply drafts in chat. No comments → the self-review feeds `findings.md` the same way. **Handoff → push → remote delta:** the dev agent commits and pushes its fixes to the MR source branch; only then re-run `inbox-context` and review `lastReviewedHeadSha..newHead` from the fetched worktree. The dev never edits the description or threads; a local patch or the dev's worktree is not reviewable. |
     | `awaiting_reply` / `idle` | nothing — hidden by the CLI, not in the actionable list (visible under `--all`) |
+    | **`outdate`** (operator sends the one word) | `<OutdateProcedure>`: refresh the MR in one silent batch → classify what changed (`head`/`threads`/`review`/`meta`/`ci`/`bots`) → verify each new finding and dev claim against the code → **hand the open set to the development agent first**, reply in threads only when every thread and finding already has an answer → journal row + short digest. No Ask, no approve, no full re-review |
   </ActionMap>
 
   <TickProcedure>
     `npx tsx ~/Developer/gennady/cli/gennady.ts inbox --json` → present per InboxPresentation (delta →
     widget; empty → the `😴` line). No Ask, no posting — exactly what `loop` repeats.
   </TickProcedure>
+
+  <OutdateProcedure>
+    Trigger: the operator sends ONE word `outdate` (case-insensitive; a trailing `!`/`.` is fine). It is
+    a fast update of the MR already open in this session — not a review, not a reply. Silence and speed:
+    no Ask before the digest, no full re-review, no re-scaffold, no plan workers.
+
+    **Step 1 — refresh (one batch, silent).** For the current MR:
+    `inbox-context --url <webUrl> --json-file` (head SHA, `headChanged`, `changeset`, description),
+    `vcs-discussions --url <webUrl> --all --json-file`, `vcs-pipeline --url <webUrl> --all --json`,
+    `vcs-mr-view --url <webUrl> --json` (title, description, approvals, `mergeStatus`, `hasConflicts`),
+    and the local `response.md` / `findings.md` of that MR.
+
+    **Step 2 — name what actually changed.** Nothing new is a valid answer: say «дельты нет» and stop.
+    Otherwise classify every observed change into exactly one bucket:
+    | Bucket | Signals | Route |
+    |---|---|---|
+    | `head` | new commits, `headChanged.kind != none` | dev answered → reconcile claims against the code (`§6`), never on the dev's word |
+    | `threads` | new human thread, human reply, new mention, resolved-by-peer | each human finding/question is a finding of its own |
+    | `review` | reaction, approve, approval reset, reviewer added | ledger only — reaction/approve is not a finding |
+    | `meta` | title, description, conflicts, merge status | fix it in my area (description/title) or note it |
+    | `ci` | pipeline status, failed jobs | note; a red job owned by the code is a finding |
+    | `bots` | automated note (`🤖`, `cr:finding`) | treat as a finding candidate: verify against code like any other |
+
+    **Step 3 — verify, do not trust.** Every new human finding, bot finding, or dev claim passes
+    `STEP_4_DEFECT_PROOF` (path → trigger → counter-check) and, in `myRole=author`, a check against the
+    code — a reviewer can be wrong. Update `findings.md` (`§3` threads, `§4` findings, `§6` statuses)
+    and the decision block of `README.md` («Итог и рекомендации»: what is closed, what blocks, what
+    waits). New finding → new permanent ID; never reuse or renumber.
+
+    **Step 4 — route: hand off first, reply last.** Default action is NOT to answer anyone:
+    - **anything to fix, verify or decide** → append it to `findings.md`, refresh the copyable
+      micro-task block, hand the whole open set to the development agent;
+    - **reply in threads ONLY when every open thread and every open finding has an answer** — i.e. there
+      is nothing left to fix, verify or ask. Answering a subset, while something is still open, is
+      forbidden;
+    - reviewer-owned threads are never resolved by me; my own notes are resolved by their goal;
+    - approval is never given here (`outdate` is not an approve command).
+
+    **Step 5 — record and report.** Append one `Журнал раундов` row (head SHA + bucket counts), one
+    `HISTORY.md` row, and answer with a short digest: what changed (by bucket), what was routed to the
+    development agent, what is still waiting on whom, and the artifact links. No diagrams are required
+    for `outdate`; a one-line delta table is enough.
+  </OutdateProcedure>
 
   <InteractiveProcedure>
     1. **Pre-flight: config.** `npx tsx ~/Developer/gennady/cli/gennady.ts inbox --json`. If the

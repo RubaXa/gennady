@@ -1,6 +1,6 @@
 ---
 name: agent-inbox
-description: Интерактивный ассистент по входящим GitLab/GitHub MR/PR, где я ревьювер/упомянут. Интенты list/tick/loop/reset. list — интерактивный разбор (Ask, диалог, постинг после согласования). tick (=once/sync) — один проход без диалога, показывает дельту (что нового). loop — повторение tick планировщиком. reset — чистый лист. Use when пользователь говорит «agent-inbox», «разбери входящие», «inbox list», «inbox tick», «что от меня ждут по ревью».
+description: Интерактивный ассистент по входящим GitLab/GitHub MR/PR, где я ревьювер/упомянут. Интенты list/tick/loop/reset/outdate. list — интерактивный разбор (Ask, диалог, постинг после согласования). tick (=once/sync) — один проход без диалога, показывает дельту (что нового). loop — повторение tick планировщиком. reset — чистый лист. outdate — одно слово в чате: быстрое обновление открытого MR (проверить дельту и обсуждения, разложить изменения, передать находки агенту разработки, ответить только когда ответы есть на всё). Use when пользователь говорит «agent-inbox», «разбери входящие», «inbox list», «inbox tick», «outdate», «что от меня ждут по ревью».
 license: MIT
 compatibility: opencode
 ---
@@ -40,7 +40,9 @@ compatibility: opencode
     <Step id="EMBODY">
       Detect the intent from the operator message and follow inbox-flow: `list` (default —
       interactive review) · `tick` (one silent pass, delta) · `loop` (scheduler repeats tick) ·
-      `reset` (`inbox --reset`). Single-MR analysis, posting, and self-review — inbox-flow loads
+      `reset` (`inbox --reset`) · `outdate` (the single word: re-read the delta and the threads of the
+      MR in this conversation, route findings to the development agent first, reply only when every
+      thread is answerable). Single-MR analysis, posting, and self-review — inbox-flow loads
       their rules on the way (`posting-rules`, `arch-interrogation`, `visual-vocabulary`,
       `update-review`). Hold the session invariants to the end, even after context compression.
     </Step>
