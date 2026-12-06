@@ -295,6 +295,7 @@ export async function runLocalVerifyPlan(
   if (acquired.kind === 'error') {
     initial.verdict =
       acquired.error.code === 'VERIFY_WORKSPACE_LOCKED' ||
+      acquired.error.code === 'VERIFY_WORKSPACE_STALE_LOCK' ||
       acquired.error.code === 'VERIFY_WORKSPACE_NOT_GIT'
         ? 'blocked'
         : 'violation';

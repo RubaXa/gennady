@@ -64,6 +64,10 @@ function acquire(root: string) {
   return result.guard;
 }
 
+function gitDir(root: string): string {
+  return git(root, 'rev-parse', '--absolute-git-dir');
+}
+
 function lockPath(root: string): string {
   return path.join(root, '.git', 'gennady-workspace-guard.lock');
 }
@@ -874,6 +878,460 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
       assert.ok(outcome.mutations.some((mutation) => mutation.path === 'tracked.txt'));
       assert.deepEqual(fs.readFileSync(target), original);
       assert.deepEqual(guard.release(), { kind: 'released' });
+    });
+  });
+
+  it('recovers a dead staged-candidate owner when the captured candidate is untouched', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const candidate = fs.readFileSync(path.join(root, 'tracked.txt'));
+      const index = fs.readFileSync(path.join(root, '.git', 'index'));
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(
+        opened.kind,
+        'guard',
+        opened.kind === 'error' ? opened.error.message : undefined
+      );
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(lockPath(root), JSON.stringify({ ...payload, pid: 999_999_999 }));
+
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(
+        recovered.kind,
+        'guard',
+        recovered.kind === 'error' ? recovered.error.message : undefined
+      );
+      assert.deepEqual(fs.readFileSync(path.join(root, 'tracked.txt')), candidate);
+      assert.deepEqual(fs.readFileSync(path.join(root, '.git', 'index')), index);
+      if (recovered.kind === 'guard')
+        assert.deepEqual(recovered.guard.release(), { kind: 'released' });
+      assert.deepEqual(
+        fs.readdirSync(path.join(root, '.git', 'gennady-workspace-checkpoints')),
+        []
+      );
+      assert.equal(fs.existsSync(lockPath(root)), false);
+    });
+  });
+
+  it('refuses staged-candidate recovery after user work was re-staged, naming the drift', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(lockPath(root), JSON.stringify({ ...payload, pid: 999_999_999 }));
+
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'user work after the crash\n');
+      git(root, 'add', 'tracked.txt');
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(recovered.kind, 'error');
+      if (recovered.kind === 'error') {
+        assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+        assert.match(recovered.error.message, /tracked\.txt/);
+        assert.match(recovered.error.message, /clear it explicitly with: rm -f .* && rm -rf /);
+      }
+      assert.equal(
+        fs.readFileSync(path.join(root, 'tracked.txt'), 'utf-8'),
+        'user work after the crash\n'
+      );
+      assert.equal(fs.existsSync(lockPath(root)), true);
+    });
+  });
+
+  it('refuses staged-candidate recovery after the branch moved and never resets refs', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(lockPath(root), JSON.stringify({ ...payload, pid: 999_999_999 }));
+      git(root, 'commit', '-qm', 'crashed run branch move');
+      const movedHead = git(root, 'rev-parse', 'HEAD');
+
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(recovered.kind, 'error');
+      if (recovered.kind === 'error') {
+        assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+        assert.match(recovered.error.message, /\.git\/HEAD/);
+      }
+      assert.equal(git(root, 'rev-parse', 'HEAD'), movedHead);
+      assert.equal(fs.existsSync(lockPath(root)), true);
+    });
+  });
+
+  it('isolates the lock per linked worktree so parallel worktrees never block each other', () => {
+    withRepo((root) => {
+      const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-guard-linked-'));
+      fs.rmSync(linked, { recursive: true, force: true });
+      git(root, 'worktree', 'add', '-q', '-b', 'side', linked);
+      try {
+        fs.writeFileSync(path.join(linked, 'tracked.txt'), 'side candidate\n');
+        git(linked, 'add', 'tracked.txt');
+        const mainGuard = acquireWorkspaceGuard(root, { signalHandlers: false });
+        const linkedGuard = acquireWorkspaceGuard(linked, {
+          signalHandlers: false,
+          stagedCandidate: true,
+        });
+        assert.equal(
+          mainGuard.kind,
+          'guard',
+          mainGuard.kind === 'error' ? mainGuard.error.message : undefined
+        );
+        assert.equal(
+          linkedGuard.kind,
+          'guard',
+          linkedGuard.kind === 'error' ? linkedGuard.error.message : undefined
+        );
+        const linkedGitDir = git(linked, 'rev-parse', '--absolute-git-dir');
+        assert.notEqual(path.resolve(linkedGitDir), path.resolve(path.join(root, '.git')));
+        const linkedLock = path.join(linkedGitDir, 'gennady-workspace-guard.lock');
+        assert.equal(fs.existsSync(linkedLock), true);
+        assert.equal(fs.existsSync(lockPath(root)), true);
+
+        const payload = JSON.parse(fs.readFileSync(linkedLock, 'utf-8')) as Record<string, unknown>;
+        fs.writeFileSync(linkedLock, JSON.stringify({ ...payload, pid: 999_999_999 }));
+        if (mainGuard.kind === 'guard') mainGuard.guard.release();
+        const mainAgain = acquireWorkspaceGuard(root, { signalHandlers: false });
+        assert.equal(
+          mainAgain.kind,
+          'guard',
+          mainAgain.kind === 'error' ? mainAgain.error.message : undefined
+        );
+        const linkedAgain = acquireWorkspaceGuard(linked, {
+          signalHandlers: false,
+          stagedCandidate: true,
+        });
+        assert.equal(
+          linkedAgain.kind,
+          'guard',
+          linkedAgain.kind === 'error' ? linkedAgain.error.message : undefined
+        );
+        if (mainAgain.kind === 'guard') mainAgain.guard.release();
+        if (linkedAgain.kind === 'guard') linkedAgain.guard.release();
+      } finally {
+        try {
+          git(root, 'worktree', 'remove', '--force', linked);
+        } catch {
+          fs.rmSync(linked, { recursive: true, force: true });
+        }
+      }
+    });
+  });
+
+  it('recovers the lock left by a SIGKILLed staged-candidate run on the next acquisition', async () => {
+    const root = createRepo();
+    try {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const candidate = fs.readFileSync(path.join(root, 'tracked.txt'));
+      const index = fs.readFileSync(path.join(root, '.git', 'index'));
+      await new Promise<void>((resolve, reject) => {
+        const moduleUrl = new URL('../workspace-guard.ts', import.meta.url).href;
+        const script = [
+          "import fs from 'node:fs';",
+          'const { acquireWorkspaceGuard } = await import(process.env.GUARD_MODULE);',
+          'const result = acquireWorkspaceGuard(process.env.GUARD_ROOT, { signalHandlers: false, stagedCandidate: true });',
+          "if (result.kind !== 'guard') throw new Error(result.error.message);",
+          "process.stdout.write('ready\\n');",
+          'setInterval(() => {}, 1_000);',
+        ].join('\n');
+        const child = spawn(
+          process.execPath,
+          ['--import', 'tsx', '--input-type=module', '--eval', script],
+          {
+            cwd: process.cwd(),
+            env: { ...process.env, GUARD_MODULE: moduleUrl, GUARD_ROOT: root },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          }
+        );
+        let stderr = '';
+        child.stderr.setEncoding('utf-8');
+        child.stderr.on('data', (chunk: string) => {
+          stderr += chunk;
+        });
+        const timeout = setTimeout(() => {
+          child.kill('SIGKILL');
+          reject(new Error(`child did not arm the guard: ${stderr}`));
+        }, 10_000);
+        child.stdout.once('data', () => child.kill('SIGKILL'));
+        child.once('error', (error) => {
+          clearTimeout(timeout);
+          reject(error);
+        });
+        child.once('exit', (code, signal) => {
+          clearTimeout(timeout);
+          try {
+            assert.equal(signal, 'SIGKILL', stderr);
+            assert.equal(fs.existsSync(lockPath(root)), true);
+            assert.equal(
+              fs.readdirSync(path.join(root, '.git', 'gennady-workspace-checkpoints')).length,
+              1
+            );
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        });
+      });
+
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(
+        recovered.kind,
+        'guard',
+        recovered.kind === 'error' ? recovered.error.message : undefined
+      );
+      assert.deepEqual(fs.readFileSync(path.join(root, 'tracked.txt')), candidate);
+      assert.deepEqual(fs.readFileSync(path.join(root, '.git', 'index')), index);
+      if (recovered.kind === 'guard')
+        assert.deepEqual(recovered.guard.release(), { kind: 'released' });
+      assert.equal(fs.existsSync(lockPath(root)), false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('treats an alive pid that started after the lock as reused and recovers', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(
+        lockPath(root),
+        JSON.stringify({
+          ...payload,
+          pid: process.pid,
+          startedAt: '2001-01-01T00:00:00.000Z',
+        })
+      );
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+        processStartedAtMs: () => Date.now(),
+      });
+      assert.equal(
+        recovered.kind,
+        'guard',
+        recovered.kind === 'error' ? recovered.error.message : undefined
+      );
+      if (recovered.kind === 'guard')
+        assert.deepEqual(recovered.guard.release(), { kind: 'released' });
+    });
+  });
+
+  it('keeps the conservative live-owner policy when the owner start time cannot be proven', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(
+        lockPath(root),
+        JSON.stringify({
+          ...payload,
+          pid: process.pid,
+          startedAt: new Date(Date.now() + 60_000).toISOString(),
+        })
+      );
+      const blocked = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+        processStartedAtMs: () => null,
+      });
+      assert.equal(blocked.kind, 'error');
+      if (blocked.kind === 'error') {
+        assert.equal(blocked.error.code, 'VERIFY_WORKSPACE_LOCKED');
+        assert.match(blocked.error.message, /wait for it to finish/);
+      }
+    });
+  });
+
+  it('treats a lock from another host as unverifiable: staged state is compared, workspace restore is refused', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(
+        lockPath(root),
+        JSON.stringify({ ...payload, pid: process.pid, host: 'another-host.example' })
+      );
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(
+        recovered.kind,
+        'guard',
+        recovered.kind === 'error' ? recovered.error.message : undefined
+      );
+      if (recovered.kind === 'guard')
+        assert.deepEqual(recovered.guard.release(), { kind: 'released' });
+    });
+    withRepo((root) => {
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(
+        lockPath(root),
+        JSON.stringify({ ...payload, pid: process.pid, host: 'another-host.example' })
+      );
+      const recovered = acquireWorkspaceGuard(root, { signalHandlers: false });
+      assert.equal(recovered.kind, 'error');
+      if (recovered.kind === 'error') {
+        assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_RESTORE_FAILED');
+        assert.match(recovered.error.message, /another-host\.example/);
+        assert.match(recovered.error.message, /rm -f .* && rm -rf /);
+      }
+      assert.equal(fs.existsSync(lockPath(root)), true);
+    });
+  });
+
+  it('recovers a staged-candidate lock after the worktree was moved (recorded root gone)', () => {
+    withRepo((root) => {
+      const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-guard-moved-'));
+      fs.rmSync(linked, { recursive: true, force: true });
+      const moved = `${linked}-target`;
+      git(root, 'worktree', 'add', '-q', '-b', 'moved-branch', linked);
+      try {
+        fs.writeFileSync(path.join(linked, 'tracked.txt'), 'moved candidate\n');
+        git(linked, 'add', 'tracked.txt');
+        const opened = acquireWorkspaceGuard(linked, {
+          signalHandlers: false,
+          stagedCandidate: true,
+        });
+        assert.equal(
+          opened.kind,
+          'guard',
+          opened.kind === 'error' ? opened.error.message : undefined
+        );
+        const linkedLock = path.join(gitDir(linked), 'gennady-workspace-guard.lock');
+        const payload = JSON.parse(fs.readFileSync(linkedLock, 'utf-8')) as Record<string, unknown>;
+        fs.writeFileSync(linkedLock, JSON.stringify({ ...payload, pid: 999_999_999 }));
+        git(root, 'worktree', 'move', linked, moved);
+        const recovered = acquireWorkspaceGuard(moved, {
+          signalHandlers: false,
+          stagedCandidate: true,
+        });
+        assert.equal(
+          recovered.kind,
+          'guard',
+          recovered.kind === 'error' ? recovered.error.message : undefined
+        );
+        assert.equal(
+          fs.readFileSync(path.join(moved, 'tracked.txt'), 'utf-8'),
+          'moved candidate\n'
+        );
+        if (recovered.kind === 'guard')
+          assert.deepEqual(recovered.guard.release(), { kind: 'released' });
+        assert.equal(
+          fs.existsSync(path.join(gitDir(moved), 'gennady-workspace-guard.lock')),
+          false
+        );
+      } finally {
+        try {
+          git(root, 'worktree', 'remove', '--force', moved);
+        } catch {
+          fs.rmSync(moved, { recursive: true, force: true });
+        }
+      }
+    });
+  });
+
+  it('refuses to restore a workspace checkpoint across a moved worktree root', () => {
+    withRepo((root) => {
+      const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-guard-moved-ws-'));
+      fs.rmSync(linked, { recursive: true, force: true });
+      const moved = `${linked}-target`;
+      git(root, 'worktree', 'add', '-q', '-b', 'moved-workspace', linked);
+      try {
+        const opened = acquireWorkspaceGuard(linked, { signalHandlers: false });
+        assert.equal(opened.kind, 'guard');
+        const linkedLock = path.join(gitDir(linked), 'gennady-workspace-guard.lock');
+        const payload = JSON.parse(fs.readFileSync(linkedLock, 'utf-8')) as Record<string, unknown>;
+        fs.writeFileSync(linkedLock, JSON.stringify({ ...payload, pid: 999_999_999 }));
+        git(root, 'worktree', 'move', linked, moved);
+        const recovered = acquireWorkspaceGuard(moved, { signalHandlers: false });
+        assert.equal(recovered.kind, 'error');
+        if (recovered.kind === 'error') {
+          assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_RESTORE_FAILED');
+          assert.match(recovered.error.message, /moved or pruned worktree/);
+          assert.match(recovered.error.message, /rm -f .* && rm -rf /);
+        }
+        assert.equal(fs.existsSync(path.join(gitDir(moved), 'gennady-workspace-guard.lock')), true);
+      } finally {
+        try {
+          git(root, 'worktree', 'remove', '--force', moved);
+        } catch {
+          fs.rmSync(moved, { recursive: true, force: true });
+        }
+      }
+    });
+  });
+
+  it('refuses a stale staged-candidate lock when the worktree drifted from the index, naming the recovery command', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(lockPath(root), JSON.stringify({ ...payload, pid: 999_999_999 }));
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'dirty after crash\n');
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(recovered.kind, 'error');
+      if (recovered.kind === 'error') {
+        assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+        assert.match(recovered.error.message, /tracked\.txt/);
+        assert.match(recovered.error.message, /clear it explicitly with: rm -f .* && rm -rf /);
+      }
+      assert.equal(fs.readFileSync(path.join(root, 'tracked.txt'), 'utf-8'), 'dirty after crash\n');
+      assert.equal(fs.existsSync(lockPath(root)), true);
     });
   });
 });

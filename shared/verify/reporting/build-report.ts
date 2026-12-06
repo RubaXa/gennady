@@ -97,6 +97,17 @@ export function buildVerifyRunReport(input: {
     mutations: input.execution?.mutations ?? [],
     evidence: input.execution?.evidence ?? [],
     ...(input.execution?.remote === undefined ? {} : { remote: input.execution.remote }),
+    ...(input.execution?.problem === undefined
+      ? {}
+      : {
+          problem: {
+            code: input.execution.problem.code,
+            message: input.execution.problem.message,
+            ...(input.execution.problem.stepId === undefined
+              ? {}
+              : { stepId: input.execution.problem.stepId }),
+          },
+        }),
     rules,
     verdict,
   });

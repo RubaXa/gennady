@@ -149,6 +149,19 @@ export type VerifyRunReport = {
   readonly remote?: VerifyRemoteProof;
   /** @purpose Same rule snapshot used by planning and any receipt sink. */
   readonly rules: VerifyRuleSnapshot;
+  /**
+   * @purpose Dominant actionable diagnostic for a non-pass verdict.
+   * @invariant A blocked/violation/env-fail verdict without results always carries this field,
+   * so an operator never sees a bare verdict with no explanation.
+   */
+  readonly problem?: {
+    /** @purpose Stable machine-readable problem code. */
+    readonly code: string;
+    /** @purpose Operator-facing explanation, including recovery steps. */
+    readonly message: string;
+    /** @purpose Step that produced the problem, when it is step-scoped. */
+    readonly stepId?: string;
+  };
   /** @purpose Terminal run verdict. */
   readonly verdict: 'pass' | 'fail' | 'blocked' | 'env-fail' | 'timeout' | 'violation';
 };

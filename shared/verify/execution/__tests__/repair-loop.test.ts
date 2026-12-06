@@ -12,6 +12,7 @@ import type { CapabilityMatrix } from '../../model/verify-readiness.type.ts';
 import type { VerifyPlan } from '../../model/verify-report.type.ts';
 import type { PlannedVerifyStep } from '../../model/verify-step.type.ts';
 import { runLocalVerifyPlan } from '../repair-loop.ts';
+import { acquireWorkspaceGuard } from '../workspace-guard.ts';
 
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', ['-C', root, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
@@ -552,6 +553,69 @@ describe('target repair loop', () => {
         continuedPath.results.map((entry) => entry.status),
         ['fail', 'pass']
       );
+    });
+  });
+
+  it('blocks with a typed stale-lock problem instead of a bare verdict', async () => {
+    await withRepo(async (root, trace) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const gitDirectory = git(root, 'rev-parse', '--absolute-git-dir');
+      const lockFile = path.join(gitDirectory, 'gennady-workspace-guard.lock');
+      const payload = JSON.parse(fs.readFileSync(lockFile, 'utf-8')) as Record<string, unknown>;
+      fs.writeFileSync(lockFile, JSON.stringify({ ...payload, pid: 999_999_999 }));
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'drifted user work\n');
+      git(root, 'add', 'tracked.txt');
+
+      const observe = step(root, 'node:observe', 'observe', script(trace, 'observe'));
+      const execution = await runLocalVerifyPlan(root, plan([observe]), ready, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(execution.verdict, 'blocked');
+      assert.equal(execution.problem?.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+      assert.match(execution.problem?.message ?? '', /tracked\.txt/);
+      assert.deepEqual(execution.results, []);
+    });
+  });
+
+  it('runs two linked worktrees in parallel without sharing the guard lock', async () => {
+    await withRepo(async (root, trace) => {
+      const linkedSeed = fs.mkdtempSync(path.join(os.tmpdir(), 'repair-loop-linked-'));
+      fs.rmSync(linkedSeed, { recursive: true, force: true });
+      git(root, 'worktree', 'add', '-q', '-b', 'parallel-side', linkedSeed);
+      const linked = fs.realpathSync(linkedSeed);
+      const traceA = `${trace}.a`;
+      const traceB = `${trace}.b`;
+      try {
+        const mainPlan = plan([step(root, 'node:observe-a', 'observe', script(traceA, 'A'))]);
+        const sidePlan = plan([step(linked, 'node:observe-b', 'observe', script(traceB, 'B'))]);
+        const [mainExecution, sideExecution] = await Promise.all([
+          runLocalVerifyPlan(root, mainPlan, ready, { signalHandlers: false }),
+          runLocalVerifyPlan(linked, sidePlan, ready, { signalHandlers: false }),
+        ]);
+        assert.equal(mainExecution.verdict, 'pass', mainExecution.problem?.message);
+        assert.equal(sideExecution.verdict, 'pass', sideExecution.problem?.message);
+        assert.equal(fs.readFileSync(traceA, 'utf8'), 'A');
+        assert.equal(fs.readFileSync(traceB, 'utf8'), 'B');
+        for (const worktree of [root, linked]) {
+          const gitDirectory = git(worktree, 'rev-parse', '--absolute-git-dir');
+          assert.equal(
+            fs.existsSync(path.join(gitDirectory, 'gennady-workspace-guard.lock')),
+            false
+          );
+        }
+      } finally {
+        fs.rmSync(traceA, { force: true });
+        fs.rmSync(traceB, { force: true });
+        try {
+          git(root, 'worktree', 'remove', '--force', linked);
+        } catch {
+          fs.rmSync(linked, { recursive: true, force: true });
+        }
+      }
     });
   });
 });

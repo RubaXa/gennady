@@ -3,6 +3,7 @@
 // @consumers: target local executor (UV-09), repair loop (UV-10)
 
 import { execFileSync } from 'node:child_process';
+import { hostname } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +20,7 @@ type WorkspaceProblemCode =
   | 'VERIFY_WORKSPACE_LOCKED'
   | 'VERIFY_WORKSPACE_CHECKPOINT_FAILED'
   | 'VERIFY_WORKSPACE_RESTORE_FAILED'
+  | 'VERIFY_WORKSPACE_STALE_LOCK'
   | 'VERIFY_WORKSPACE_REPOSITORY_MUTATION'
   | 'VERIFY_WORKSPACE_STEP_STATE'
   | 'VERIFY_WRITE_BOUNDARY_REQUIRED'
@@ -98,6 +100,11 @@ type WorkspaceGuardOptions = {
   readonly signalHandlers?: boolean;
   /** @purpose Internal hook mode: worktree must equal index and repair must remain a no-op. */
   readonly stagedCandidate?: boolean;
+  /**
+   * @purpose Internal platform seam: process start time for owner liveness.
+   * @invariant Returning null means "cannot prove" and keeps the conservative live-owner policy.
+   */
+  readonly processStartedAtMs?: (pid: number) => number | null;
 };
 
 type WorkspaceGuardAcquisition =
@@ -150,6 +157,7 @@ type WorkspaceLock = {
   readonly checkpointId: string;
   readonly phase: 'capturing' | 'ready' | 'restoring';
   readonly mode?: 'workspace' | 'staged-candidate';
+  readonly host?: string;
   readonly startedAt: string;
 };
 
@@ -486,22 +494,59 @@ function loadCheckpoint(directory: string, id: string, expectedRoot: string): Ch
   return checkpoint;
 }
 
-function verifyCheckpointIntegrity(checkpoint: Checkpoint): void {
-  const { directory, manifest } = checkpoint;
-  const expectedHeadPath = (() => {
-    const raw = git(manifest.root, ['rev-parse', '--git-path', 'HEAD']).trim();
-    return path.isAbsolute(raw) ? raw : path.resolve(manifest.root, raw);
-  })();
+function gitPath(root: string, name: string): string {
+  const raw = git(root, ['rev-parse', '--git-path', name]).trim();
+  return path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+}
+
+function assertRepositoryIdentityShape(repository: RepositoryIdentity): void {
   if (
-    manifest.repository.headPath !== expectedHeadPath ||
-    !Number.isInteger(manifest.repository.headMode) ||
-    typeof manifest.repository.headHash !== 'string' ||
-    typeof manifest.repository.resolvedHead !== 'string' ||
-    manifest.repository.refs === null ||
-    typeof manifest.repository.refs !== 'object'
+    !Number.isInteger(repository.headMode) ||
+    typeof repository.headHash !== 'string' ||
+    typeof repository.resolvedHead !== 'string' ||
+    repository.refs === null ||
+    typeof repository.refs !== 'object'
   ) {
     throw new Error('checkpoint repository identity is invalid');
   }
+}
+
+function loadCheckpointRelocated(
+  directory: string,
+  id: string,
+  recordedRoot: string,
+  currentRoot: string
+): Checkpoint {
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(directory, 'manifest.json'), 'utf-8')
+  ) as SnapshotManifest;
+  if (
+    manifest.version !== 1 ||
+    manifest.root !== recordedRoot ||
+    manifest.indexPath !== indexPath(currentRoot) ||
+    !Number.isInteger(manifest.indexMode) ||
+    typeof manifest.indexHash !== 'string' ||
+    manifest.entries === null ||
+    typeof manifest.entries !== 'object' ||
+    manifest.repository === null ||
+    typeof manifest.repository !== 'object'
+  ) {
+    throw new Error('relocated checkpoint metadata does not belong to this worktree');
+  }
+  if (manifest.repository.headPath !== gitPath(currentRoot, 'HEAD')) {
+    throw new Error('relocated checkpoint repository identity is invalid');
+  }
+  assertRepositoryIdentityShape(manifest.repository);
+  const checkpoint = { id, directory, manifest };
+  verifyCheckpointPayload(checkpoint);
+  for (const ref of Object.keys(manifest.repository.refs)) {
+    git(currentRoot, ['check-ref-format', ref]);
+  }
+  return checkpoint;
+}
+
+function verifyCheckpointPayload(checkpoint: Checkpoint): void {
+  const { directory, manifest } = checkpoint;
   for (const [relative, entry] of Object.entries(manifest.entries)) {
     if (normalizedRelativePath(relative, 'checkpoint path') !== relative) {
       throw new Error(`checkpoint contains an unsafe path: ${relative}`);
@@ -546,6 +591,17 @@ function verifyCheckpointIntegrity(checkpoint: Checkpoint): void {
     if (!ref.startsWith('refs/') || !/^[0-9a-f]{40,64}$/.test(oid)) {
       throw new Error(`checkpoint contains invalid ref identity: ${ref}`);
     }
+  }
+}
+
+function verifyCheckpointIntegrity(checkpoint: Checkpoint): void {
+  const { manifest } = checkpoint;
+  if (manifest.repository.headPath !== gitPath(manifest.root, 'HEAD')) {
+    throw new Error('checkpoint repository identity is invalid');
+  }
+  assertRepositoryIdentityShape(manifest.repository);
+  verifyCheckpointPayload(checkpoint);
+  for (const ref of Object.keys(manifest.repository.refs)) {
     git(manifest.root, ['check-ref-format', ref]);
   }
 }
@@ -790,6 +846,7 @@ function parseLock(lockPath: string): WorkspaceLock | null {
       (value.mode !== undefined &&
         value.mode !== 'workspace' &&
         value.mode !== 'staged-candidate') ||
+      (value.host !== undefined && typeof value.host !== 'string') ||
       (value.phase !== 'capturing' && value.phase !== 'ready' && value.phase !== 'restoring')
     ) {
       return null;
@@ -797,6 +854,215 @@ function parseLock(lockPath: string): WorkspaceLock | null {
     return value as WorkspaceLock;
   } catch {
     return null;
+  }
+}
+
+/**
+ * @purpose Prove whether the current workspace still equals the state a checkpoint captured.
+ * @param checkpoint Integrity-checked checkpoint whose captured tree/index/refs are compared.
+ * @returns Match flag plus every path that drifted, sorted and de-duplicated.
+ */
+function workspaceMatchesCheckpoint(
+  checkpoint: Checkpoint,
+  currentRoot: string
+): {
+  readonly matches: boolean;
+  readonly changed: readonly string[];
+} {
+  const changed: string[] = [];
+  const { manifest } = checkpoint;
+  const current = new Set(listedWorkspacePaths(currentRoot));
+  for (const relative of current) {
+    const entry = manifest.entries[relative];
+    if (entry === undefined) {
+      changed.push(relative);
+      continue;
+    }
+    const absolute = path.join(currentRoot, ...relative.split('/'));
+    const stat = safeEntry(currentRoot, relative);
+    if (stat === null) {
+      changed.push(relative);
+      continue;
+    }
+    if (entry.kind === 'symlink') {
+      if (!stat.isSymbolicLink()) {
+        changed.push(relative);
+        continue;
+      }
+      if (sha256(`symlink\0${fs.readlinkSync(absolute)}`) !== entry.hash) changed.push(relative);
+      continue;
+    }
+    if (!stat.isFile() || sha256(fs.readFileSync(absolute)) !== entry.hash) changed.push(relative);
+  }
+  for (const relative of Object.keys(manifest.entries)) {
+    if (!current.has(relative)) changed.push(relative);
+  }
+  try {
+    if (sha256(fs.readFileSync(indexPath(currentRoot))) !== manifest.indexHash) {
+      changed.push('(.git/index)');
+    }
+    changed.push(...repositoryMutationPaths(manifest.repository, repositoryIdentity(currentRoot)));
+  } catch {
+    changed.push('(<drift probe failed>)');
+  }
+  return { matches: changed.length === 0, changed: [...new Set(changed)].sort(compareText) };
+}
+
+/** @purpose Clock-slack bound between lock creation and a compared process start time. */
+const LOCK_OWNER_TOLERANCE_MS = 1_000;
+
+/**
+ * @purpose Read one process start time from the platform process list.
+ * @returns Epoch milliseconds, or null when this platform cannot report it (owner stays "live").
+ */
+function processStartedAtMs(pid: number): number | null {
+  try {
+    const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (started === '') return null;
+    const value = Date.parse(started);
+    return Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @purpose Classify the recorded lock owner without trusting a bare pid.
+ * @invariant A live pid that started after the lock proves pid reuse, not ownership; another host is
+ * `unknown`; an unreadable start time stays `live`.
+ * @returns Dead owner, live owner, or an owner that cannot be verified from this host.
+ */
+function lockOwnerState(
+  stale: WorkspaceLock,
+  probe: (pid: number) => number | null
+): 'dead' | 'live' | 'unknown' {
+  if (stale.host !== undefined && stale.host !== hostname()) return 'unknown';
+  if (!pidAlive(stale.pid)) return 'dead';
+  const lockStart = Date.parse(stale.startedAt);
+  if (!Number.isFinite(lockStart)) return 'live';
+  const processStart = probe(stale.pid);
+  if (processStart === null) return 'live';
+  return processStart > lockStart + LOCK_OWNER_TOLERANCE_MS ? 'dead' : 'live';
+}
+
+type StaleLockRecovery =
+  | { readonly kind: 'recovered' }
+  | { readonly kind: 'error'; readonly error: WorkspaceProblem };
+
+/**
+ * @purpose Recover a lock whose owner process is gone, without ever clobbering user work.
+ * @invariant The stale lock is claimed by atomic rename before inspection. A staged candidate
+ * whose tree, index or refs drifted after capture is never restored; the operator gets the drift
+ * list.
+ * @param input Canonical root, the worktree-owned lock path and its checkpoint directory.
+ * @returns Recovered state, or the actionable typed failure that keeps the lock visible.
+ */
+function recoverStaleLock(input: {
+  readonly root: string;
+  readonly lockPath: string;
+  readonly checkpointsRoot: string;
+  readonly processStartedAtMs: (pid: number) => number | null;
+}): StaleLockRecovery {
+  if (!fs.existsSync(input.lockPath)) return { kind: 'recovered' };
+  const stale = parseLock(input.lockPath);
+  if (stale === null) {
+    return {
+      kind: 'error',
+      error: problem(
+        'VERIFY_WORKSPACE_LOCKED',
+        `workspace lock ${input.lockPath} is unreadable; confirm no verify process is running, then remove it manually`
+      ),
+    };
+  }
+  const owner = lockOwnerState(stale, input.processStartedAtMs);
+  if (owner === 'live') {
+    return {
+      kind: 'error',
+      error: problem(
+        'VERIFY_WORKSPACE_LOCKED',
+        `another verify run holds the workspace lock at ${input.lockPath} (pid ${stale.pid}, host ${stale.host ?? 'unknown'}, started ${stale.startedAt}); wait for it to finish`
+      ),
+    };
+  }
+  const staleDirectory = path.join(input.checkpointsRoot, stale.checkpointId);
+  const claimedPath = `${input.lockPath}.recovery-${randomUUID()}`;
+  const rootDrift = stale.root !== input.root;
+  let userWorkDrift: string[] = [];
+  try {
+    if (path.dirname(staleDirectory) !== input.checkpointsRoot)
+      throw new Error('invalid stale checkpoint id');
+    try {
+      fs.renameSync(input.lockPath, claimedPath);
+    } catch (claimError) {
+      // Another recovery won the race: the canonical lock is gone, so this run can just proceed.
+      if ((claimError as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'recovered' };
+      throw claimError;
+    }
+    if (stale.phase === 'capturing') {
+      // Capture never applied a step; the incomplete checkpoint is the only state to drop.
+      fs.rmSync(staleDirectory, { recursive: true, force: true });
+    } else {
+      const checkpoint = rootDrift
+        ? loadCheckpointRelocated(staleDirectory, stale.checkpointId, stale.root, input.root)
+        : loadCheckpoint(staleDirectory, stale.checkpointId, input.root);
+      if (stale.mode === 'staged-candidate') {
+        const state = workspaceMatchesCheckpoint(checkpoint, input.root);
+        if (!state.matches) {
+          userWorkDrift = [...state.changed];
+          throw new Error(
+            'staged candidate changed after the crashed run captured it; refusing to overwrite user work'
+          );
+        }
+      } else if (stale.phase === 'ready' || stale.phase === 'restoring') {
+        if (rootDrift) {
+          throw new Error(
+            `stale lock was captured for ${stale.root} but this worktree is ${input.root}; automatic checkpoint restore across a moved or pruned worktree is unsafe`
+          );
+        }
+        if (owner === 'unknown') {
+          throw new Error(
+            `stale lock was created on host ${stale.host ?? '<unknown>'}; this host cannot verify its owner, so automatic checkpoint restore is unsafe`
+          );
+        }
+        restoreCheckpoint(checkpoint);
+      }
+      removeCheckpoint(checkpoint);
+    }
+    fs.rmSync(claimedPath, { force: true });
+    return { kind: 'recovered' };
+  } catch (recoveryError) {
+    // Return the claim to its canonical path so the retained state stays discoverable and retryable.
+    // COPYFILE_EXCL never overwrites a fresh live lock created by a concurrent process.
+    try {
+      fs.copyFileSync(claimedPath, input.lockPath, fs.constants.COPYFILE_EXCL);
+    } catch {
+      // A concurrent recovery already published a lock; the retained state stays in the canonical path.
+    } finally {
+      fs.rmSync(claimedPath, { force: true });
+    }
+    const cleanup = `clear it explicitly with: rm -f ${input.lockPath} && rm -rf ${staleDirectory}`;
+    if (userWorkDrift.length > 0) {
+      const relocated = rootDrift ? ` (lock recorded moved worktree root ${stale.root})` : '';
+      return {
+        kind: 'error',
+        error: problem(
+          'VERIFY_WORKSPACE_STALE_LOCK',
+          `stale staged-candidate verify lock from a crashed run cannot be recovered automatically: the working tree changed after capture${relocated} (${userWorkDrift.join(', ')}); inspect the tree, then ${cleanup}`,
+          userWorkDrift
+        ),
+      };
+    }
+    return {
+      kind: 'error',
+      error: problem(
+        'VERIFY_WORKSPACE_RESTORE_FAILED',
+        `cannot recover the previous workspace checkpoint; lock and checkpoint retained at ${input.lockPath} and ${staleDirectory}: ${String(recoveryError)}. Confirm no verify process is running, then ${cleanup}`,
+        rootDrift ? [stale.root] : undefined
+      ),
+    };
   }
 }
 
@@ -830,6 +1096,18 @@ export function acquireWorkspaceGuard(
   const lockPath = path.join(gitDirectory, 'gennady-workspace-guard.lock');
   const checkpointsRoot = path.join(gitDirectory, 'gennady-workspace-checkpoints');
   fs.mkdirSync(checkpointsRoot, { recursive: true });
+
+  // Recover a leftover lock before the staged-candidate preflight: a crashed run's stale lock must
+  // surface as an owner/state diagnosis, never as a generic dirty-tree error, and must never block
+  // every later run in this worktree. A live owner still fails closed here.
+  const processStartProbe = options.processStartedAtMs ?? processStartedAtMs;
+  const preexisting = recoverStaleLock({
+    root,
+    lockPath,
+    checkpointsRoot,
+    processStartedAtMs: processStartProbe,
+  });
+  if (preexisting.kind === 'error') return { kind: 'error', error: preexisting.error };
 
   if (options.stagedCandidate === true) {
     try {
@@ -866,6 +1144,7 @@ export function acquireWorkspaceGuard(
     checkpointId,
     phase: 'capturing',
     mode: options.stagedCandidate === true ? 'staged-candidate' : 'workspace',
+    host: hostname(),
     startedAt: new Date().toISOString(),
   };
   const writeLock = (flag?: 'wx') => {
@@ -891,41 +1170,21 @@ export function acquireWorkspaceGuard(
         error: problem('VERIFY_WORKSPACE_LOCKED', `cannot create workspace lock: ${String(error)}`),
       };
     }
-    const stale = parseLock(lockPath);
-    if (stale === null || pidAlive(stale.pid)) {
+    const recovered = recoverStaleLock({
+      root,
+      lockPath,
+      checkpointsRoot,
+      processStartedAtMs: processStartProbe,
+    });
+    if (recovered.kind === 'error') return { kind: 'error', error: recovered.error };
+    try {
+      writeLock('wx');
+    } catch (retryError) {
       return {
         kind: 'error',
         error: problem(
           'VERIFY_WORKSPACE_LOCKED',
-          `another verify run holds the workspace lock${stale === null ? '' : ` (pid ${stale.pid})`}`
-        ),
-      };
-    }
-    try {
-      if (stale.root !== root) throw new Error('stale lock belongs to another repository root');
-      if (stale.mode === 'staged-candidate') {
-        throw new Error(
-          'stale staged-candidate verify lock cannot be recovered automatically because staged user work may have changed; inspect the index/worktree and remove the lock explicitly'
-        );
-      }
-      const staleDirectory = path.join(checkpointsRoot, stale.checkpointId);
-      if (path.dirname(staleDirectory) !== checkpointsRoot)
-        throw new Error('invalid stale checkpoint id');
-      if (stale.phase === 'ready' || stale.phase === 'restoring') {
-        const staleCheckpoint = loadCheckpoint(staleDirectory, stale.checkpointId, root);
-        restoreCheckpoint(staleCheckpoint);
-        removeCheckpoint(staleCheckpoint);
-      } else {
-        fs.rmSync(staleDirectory, { recursive: true, force: true });
-      }
-      fs.rmSync(lockPath);
-      writeLock('wx');
-    } catch (recoveryError) {
-      return {
-        kind: 'error',
-        error: problem(
-          'VERIFY_WORKSPACE_RESTORE_FAILED',
-          `cannot recover the previous workspace checkpoint; lock retained: ${String(recoveryError)}`
+          `cannot create the workspace lock after recovering a stale one: ${String(retryError)}`
         ),
       };
     }
