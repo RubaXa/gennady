@@ -96,11 +96,11 @@ function wrapAsExecutionLogDocument(logBody: string): string {
 
 /** @purpose What one Execution Log proves about the Phases Overview rows. */
 export type ExecutionLogPhaseCoverage = {
-  /** @purpose Phase IDs with at least one `#### P<N>` block in ANY Round. */
+  /** @purpose Phase IDs with at least one `#### P<N>` block in ANY Round (a reopen adds new PhaseIDs later). */
   readonly present: ReadonlySet<string>;
-  /** @purpose Phase IDs duplicated inside ONE Round; a `— re-run:` in a later Round is legal. */
+  /** @purpose Phase IDs duplicated inside the CURRENT (last) Round. */
   readonly duplicated: ReadonlySet<string>;
-  /** @purpose Every phase ID mentioned by any Round (union) — orphan detection reads this. */
+  /** @purpose Phase IDs mentioned by the CURRENT (last) Round — orphan detection reads this. */
   readonly mentioned: ReadonlySet<string>;
 };
 
@@ -115,18 +115,21 @@ export function executionLogPhaseCoverage(logBody: string): ExecutionLogPhaseCov
   const parsed = parseExecutionLog(wrapAsExecutionLogDocument(logBody));
   if (!parsed || parsed.rounds.length === 0) return null;
   const present = new Set<string>();
-  const duplicated = new Set<string>();
-  const mentioned = new Set<string>();
   for (const round of parsed.rounds) {
-    const perRound = new Map<string, number>();
-    for (const phase of round.phases) {
-      perRound.set(phase.id, (perRound.get(phase.id) ?? 0) + 1);
-      present.add(phase.id);
-      mentioned.add(phase.id);
-    }
-    for (const [id, count] of perRound) {
-      if (count > 1) duplicated.add(id);
-    }
+    for (const phase of round.phases) present.add(phase.id);
+  }
+  // Structural duplicate/orphan checks read only the current (last) Round: earlier rounds are the
+  // append-only audit trail, and a narrow fix Round may legitimately re-run a subset of phases.
+  const current = parsed.rounds[parsed.rounds.length - 1]!;
+  const mentioned = new Set<string>();
+  const duplicated = new Set<string>();
+  const perRound = new Map<string, number>();
+  for (const phase of current.phases) {
+    perRound.set(phase.id, (perRound.get(phase.id) ?? 0) + 1);
+    mentioned.add(phase.id);
+  }
+  for (const [id, count] of perRound) {
+    if (count > 1) duplicated.add(id);
   }
   return { present, duplicated, mentioned };
 }

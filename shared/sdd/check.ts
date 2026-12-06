@@ -595,7 +595,7 @@ export function checkTicket(
       if (logCoverage === null) {
         err(
           'SDD_EXECUTION_LOG_ROUND_MISSING',
-          'Current receipt-aware ticket has no `### Round <n>` in Execution Log. Add the canonical current round with exactly one `#### P<N>` block per Phases Overview row.'
+          'Current receipt-aware ticket has no `### Round <n>` in Execution Log. Add a Round with one `#### P<N>` block per Phases Overview row; a reopened ticket adds its new PhaseIDs in the new Round.'
         );
       } else {
         for (const phase of phases) {
@@ -608,14 +608,14 @@ export function checkTicket(
           else if (logCoverage.duplicated.has(phase.id))
             err(
               'SDD_EXECUTION_LOG_PHASE_DUPLICATE',
-              `One Execution Log Round has more than one \`#### ${phase.id}\` block; keep exactly one per Round (a later Round may re-run the same phase).`
+              `The current (last) Execution Log Round has more than one \`#### ${phase.id}\` block; keep exactly one per Round (a later Round may re-run the same phase).`
             );
         }
         for (const phase of logCoverage.mentioned) {
           if (!ids.has(phase))
             err(
               'SDD_EXECUTION_LOG_PHASE_ORPHAN',
-              `Execution Log has \`#### ${phase}\`, but Phases Overview has no ${phase} row.`
+              `The current (last) Execution Log Round has \`#### ${phase}\`, but Phases Overview has no ${phase} row.`
             );
         }
       }

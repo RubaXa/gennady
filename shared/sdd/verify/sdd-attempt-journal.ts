@@ -540,6 +540,16 @@ function downstreamOwnedFiles(
 }
 
 /**
+ * @purpose True for the operator-sanctioned one-shot payload directory.
+ * @param file Repo-relative path from Git's untracked listing.
+ * @returns True when the path belongs to the scratch payload contract.
+ * @invariant Only UNTRACKED scratch is exempt: a tracked file under `.claude/tmp/` stays verified scope.
+ */
+function isScratchPayloadPath(file: string): boolean {
+  return file === '.claude/tmp' || file.startsWith('.claude/tmp/');
+}
+
+/**
  * @purpose Bind current product/config/rules bytes with the same journal-independent freshness identity used by Verify attempts.
  * @invariant Flow bookkeeping — tracker status/resolved rollup counts written by `sdd-sync` and well-formed group
  *   receipt blocks — does not stale a phase; every other spec, index and ticket byte stays hashed.
@@ -563,11 +573,11 @@ export function currentSddPhaseWorktreeDigest(
   const untracked = exactGitDigest(root, ['ls-files', '--others', '--exclude-standard', '-z'])
     .toString('utf8')
     .split('\0')
-    .filter(Boolean);
-  const files = [...new Set([...tracked, ...untracked])]
+    .filter(Boolean)
     // Sanctioned one-shot CLI payloads live under `.claude/tmp/` (see shared/common/scratch-payload-file.ts):
-    // they are inputs to sdd-log, never verified scope, so writing one after a PASS must not stale it.
-    .filter((file) => file !== '.claude/tmp' && !file.startsWith('.claude/tmp/'))
+    // they are untracked inputs to sdd-log, never verified scope, so writing one after a PASS must not stale it.
+    .filter((file) => !isScratchPayloadPath(file));
+  const files = [...new Set([...tracked, ...untracked])]
     .filter((file) => file === ticketRelative || !downstream.has(file))
     .sort((left, right) => left.localeCompare(right));
   const digestPaths = new Set(files);

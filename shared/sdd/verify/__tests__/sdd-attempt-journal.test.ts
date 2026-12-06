@@ -245,6 +245,22 @@ it('does not stale a PASS when a sanctioned .claude/tmp payload appears afterwar
   }
 });
 
+it('still hashes a TRACKED .claude/tmp file — only untracked scratch payloads are excluded (N12)', () => {
+  const f = fixture();
+  try {
+    mkdirSync(join(f.root, '.claude/tmp'), { recursive: true });
+    writeFileSync(join(f.root, '.claude/tmp/tracked.txt'), 'v1');
+    git(f.root, 'add', '.claude/tmp/tracked.txt');
+    git(f.root, 'commit', '-qm', 'tracked scratch');
+    const before = currentSddPhaseWorktreeDigest(f.root, f.ticket, 'P1');
+    writeFileSync(join(f.root, '.claude/tmp/tracked.txt'), 'v2');
+    const after = currentSddPhaseWorktreeDigest(f.root, f.ticket, 'P1');
+    assert.notEqual(before, after, 'tracked bytes under .claude/tmp stay verified scope');
+  } finally {
+    f.cleanup();
+  }
+});
+
 it('keeps an earlier phase identity stable across a declared later literal-bracket deletion', () => {
   const f = fixture();
   try {
