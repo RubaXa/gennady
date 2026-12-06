@@ -7,6 +7,14 @@ import { istanbulCoverageAdapter } from './istanbul-coverage-adapter.ts';
 import { xccovCoverageAdapter } from './xccov-coverage-adapter.ts';
 
 /** @purpose Sole registration point; add future platform adapters without changing orchestration. */
+// TODO(R10/C8, rust coverage): add an llvm-cov adapter for Rust projects. Producer:
+// `cargo llvm-cov --workspace --json --output-path <file>`; report shape: `data[].files[]` with
+// `filename` and `summary.lines.percent`. It maps onto `CoverageAdapter` like Istanbul: `parseReport`
+// reads `data[].files[]`, `fileDetail` decodes per-line segment hits, `parseTestResults` returns the
+// typed unsupported capability (llvm-cov carries no test counts), `resolveSource` normalizes absolute
+// report paths against the project root. The full contract also needs detect/artifacts/producer/
+// traversal/staleSources plus fixtures, so it is deliberately not half-implemented; Rust projects keep
+// their own `cargo xtask coverage` threshold until this lands.
 const COVERAGE_ADAPTERS: readonly CoverageAdapter[] = [
   istanbulCoverageAdapter,
   xccovCoverageAdapter,

@@ -63,7 +63,7 @@ describe('resolveTargets', () => {
   // ── UT-01: empty targets ──
   it('should return empty files and errors for empty targets', () => {
     const result = mod.resolveTargets([]);
-    assert.deepStrictEqual(result, { files: [], errors: [] });
+    assert.deepStrictEqual(result, { files: [], rustFiles: [], errors: [] });
   });
 
   // ── UT-02: single .ts file ──
@@ -82,6 +82,34 @@ describe('resolveTargets', () => {
     assert.strictEqual(result.errors.length, 0);
     assert.strictEqual(result.files.length, 1);
     assert.strictEqual(result.files[0], abs('component.tsx'));
+  });
+
+  // ── UT-04a: Rust sources are accepted only when the Rust language is selected ──
+  it('should collect Rust sources when the Rust language is selected', () => {
+    mkdir('rust-mixed');
+    writeFile('rust-mixed/app.ts', '// @file: x\n// @consumers: y\n');
+    writeFile('rust-mixed/lib.rs', '//! rust\n');
+    const result = mod.resolveTargets([abs('rust-mixed')], { languages: ['ts', 'rust'] });
+    assert.equal(result.errors.length, 0);
+    assert.deepEqual(
+      result.files.map((file) => file.slice(file.lastIndexOf('/') + 1)),
+      ['app.ts']
+    );
+    assert.deepEqual(
+      result.rustFiles.map((file) => file.slice(file.lastIndexOf('/') + 1)),
+      ['lib.rs']
+    );
+  });
+
+  it('should reject an explicit Rust source when only the JS/TS family is selected', () => {
+    mkdir('only-ts');
+    const rustFile = writeFile('only-ts/lib.rs', '//! rust\n');
+    const result = mod.resolveTargets([rustFile]);
+    assert.equal(result.rustFiles.length, 0);
+    assert.deepEqual(
+      result.errors.map(({ code }) => code),
+      [ERR_CLI_LINT_UNSUPPORTED_TARGET]
+    );
   });
 
   // ── UT-04: explicit unsupported source fails rather than creating vacuous evidence ──
@@ -259,7 +287,7 @@ describe('resolveTargets', () => {
 
     const result = mod.resolveTargets([dir]);
 
-    assert.deepStrictEqual(result, { files: [], errors: [] });
+    assert.deepStrictEqual(result, { files: [], rustFiles: [], errors: [] });
   });
 
   // ── UT-15: cyclic symlink does not hang ──

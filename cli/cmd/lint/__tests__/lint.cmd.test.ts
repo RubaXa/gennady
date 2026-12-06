@@ -17,6 +17,7 @@ import {
 import { execFileSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
+import { ERR_CLI_LINT_RUST_CLIPPY, ERR_CLI_LINT_RUSTFMT } from '../lint.types.ts';
 
 type LintModule = typeof import('../lint.cmd.ts');
 
@@ -972,5 +973,56 @@ describe('LintCommand', () => {
       all.errors.some((e) => e.file.endsWith('broken.test.ts')),
       `--include-all must reach __tests__ files, got ${JSON.stringify(all.errors)}`
     );
+  });
+
+  it('should lint a Rust Cargo package through rustfmt and clippy observation', async () => {
+    const crate = join(tmpDir, 'rust-crate');
+    mkdirSync(join(crate, 'src'), { recursive: true });
+    writeFileSync(join(crate, 'Cargo.toml'), '[package]\nname = "demo"\nversion = "0.0.0"\n');
+    const rustFile = join(crate, 'src', 'lib.rs');
+    writeFileSync(rustFile, 'pub fn demo() {}\n', 'utf-8');
+
+    const bin = join(tmpDir, 'fake-cargo-bin');
+    mkdirSync(bin, { recursive: true });
+    const fakeCargo = join(bin, 'cargo');
+    writeFileSync(
+      fakeCargo,
+      [
+        '#!/bin/sh',
+        'case "$1" in',
+        '  fmt)',
+        '    if [ "$3" = "--check" ] || [ "$4" = "--check" ]; then',
+        '      printf "Diff in %s at line 1:\\n-a\\n+b\\n" "$FAKE_RUST_FILE" >&2',
+        '      exit 1',
+        '    fi',
+        '    exit 0',
+        '    ;;',
+        '  clippy)',
+        '    if [ "$2" = "--fix" ]; then exit 0; fi',
+        '    printf "%s:2:1: error[clippy::unwrap_used]: used unwrap\\n" "$FAKE_RUST_FILE" >&2',
+        '    exit 1',
+        '    ;;',
+        'esac',
+        'exit 0',
+        '',
+      ].join('\n')
+    );
+    chmodSync(fakeCargo, 0o755);
+    const previousPath = process.env.PATH;
+    const previousFile = process.env.FAKE_RUST_FILE;
+    process.env.PATH = `${bin}:${previousPath ?? ''}`;
+    process.env.FAKE_RUST_FILE = rustFile;
+    try {
+      const report = await mod.run(['node', 'gennady', 'lint', rustFile]);
+      assert.strictEqual(report.exitCode, 1);
+      assert.deepStrictEqual(
+        report.errors.map(({ code }) => code).sort(),
+        [ERR_CLI_LINT_RUST_CLIPPY, ERR_CLI_LINT_RUSTFMT].sort()
+      );
+    } finally {
+      process.env.PATH = previousPath;
+      if (previousFile === undefined) delete process.env.FAKE_RUST_FILE;
+      else process.env.FAKE_RUST_FILE = previousFile;
+    }
   });
 });

@@ -3,3 +3,8 @@
 // @consumers: LintCommand, SddTaskCommand
 
 export { isGennadyLintTarget } from '../../../shared/common/gennady-lint-source-policy.ts';
+export {
+  isGennadyRustTarget,
+  lintLanguageOf,
+  type GennadyLintLanguage,
+} from '../../../shared/common/gennady-lint-source-policy.ts';

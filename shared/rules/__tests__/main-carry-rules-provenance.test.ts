@@ -4,8 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { BUILTIN_RULE_SOURCES, loadBuiltinRuleRegistry } from '../builtin-rule-sources.ts';
 
@@ -32,6 +32,11 @@ const CARRY = JSON.parse(
   exceptionHierarchySource: string;
   entries: CarryEntry[];
 };
+/** @purpose Repository-native built-ins added after the frozen MAIN carry; not part of either carry fixture. */
+const NATIVE: readonly { id: string; source: string }[] = [
+  { id: 'rust-rules', source: 'ai/directives/coding/rust-rules.xml' },
+];
+
 const HISTORICAL = JSON.parse(
   readFileSync(new URL('./fixtures/rule-migration-equivalence.json', import.meta.url), 'utf8')
 ) as { entries: { id: string; source: string }[] };
@@ -52,8 +57,8 @@ describe('MAIN rule source provenance', () => {
       CARRY.entries.map(({ id }) => id),
       ['coding-baseline', 'go-rules', 'python-rules', 'testing-baseline']
     );
-    const expected = [...HISTORICAL.entries, ...CARRY.entries];
-    assert.equal(new Set(expected.map(({ id }) => id)).size, 18);
+    const expected = [...HISTORICAL.entries, ...CARRY.entries, ...NATIVE];
+    assert.equal(new Set(expected.map(({ id }) => id)).size, 19);
     assert.deepEqual(
       loadBuiltinRuleRegistry(ROOT)
         .list()
@@ -62,6 +67,12 @@ describe('MAIN rule source provenance', () => {
       expected.map(({ id }) => id).sort()
     );
     assert.deepEqual([...BUILTIN_RULE_SOURCES].sort(), expected.map(({ source }) => source).sort());
+    for (const native of NATIVE) {
+      assert.equal(existsSync(join(ROOT, native.source)), true, native.source);
+      const descriptor = loadBuiltinRuleRegistry(ROOT).get(native.id);
+      assert.equal(descriptor?.source, native.source);
+      assert.equal(descriptor?.type, 'required');
+    }
   });
 
   it('freezes original Git blob/source identities without depending on Git refs at test runtime', () => {

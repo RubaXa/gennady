@@ -13,11 +13,11 @@ Distinct from:
 - [`typescript-rules.xml`](typescript-rules.xml) — TypeScript writing conventions.
 - [`svelte5-runes.xml`](svelte5-runes.xml) — Svelte 5 runes: $state, $derived, $effect, $props, template syntax. **Inherits typescript-rules.**
 - [`sveltekit-rules.xml`](sveltekit-rules.xml) — SvelteKit fullstack: routing, load, form actions, hooks, $app modules. **Inherits svelte5-runes + typescript-rules.**
+- [`rust-rules.xml`](rust-rules.xml) — Rust idioms: `Result`/`?`, ownership over clones, minimal pub surface, `unsafe` justification discipline. **Depends on coding-baseline.**
 
 ## Planned
 
 - `react-rules.xml` — React component patterns, hooks discipline, JSX conventions.
 - `go-rules.xml` — Go idioms, error handling, package layout.
 - `python-rules.xml` — Python style (PEP 8 + project-specific tightening), type hints, dataclasses vs Pydantic.
-- `rust-rules.xml` — Rust idioms, error handling (`Result`, `?` operator), lifetimes & borrowing patterns.
 - `css-rules.xml` — CSS naming (BEM / utility-first), specificity discipline.

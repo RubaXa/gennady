@@ -8,8 +8,11 @@ import {
   parseDeferredEntities,
   reverseUnimplemented,
   checkDeferral,
+  check,
+  collectExports,
   type DeferralCheck,
 } from '../inventory-sync.check.ts';
+import { ERR_CLI_LINT_INVENTORY_UNDECLARED } from '../../lint.types.ts';
 
 /** A valid deferral to `INP-rel-dep`, for the reverse-sweep tests that don't exercise validation. */
 const validDeferral = (taskId: string): DeferralCheck => ({ taskId, valid: true });
@@ -192,5 +195,27 @@ describe('checkDeferral', () => {
 
   it('valid when active, in-scope, AND structurally owns (ticketOwns=true)', () => {
     assert.strictEqual(checkDeferral('DL-fixtures', tickets, 'cli', 'Foo', true).valid, true);
+  });
+});
+
+describe('Rust inventory routing', () => {
+  it('reports undeclared pub items in a Rust source', async () => {
+    const errors = await check('pub fn alpha() {}\npub struct Beta;\n', 'crates/rules/src/lib.rs', [
+      'alpha',
+    ]);
+    assert.deepEqual(
+      errors.map(({ code }) => code),
+      [ERR_CLI_LINT_INVENTORY_UNDECLARED]
+    );
+    assert.match(errors[0]!.message, /`Beta`/);
+  });
+
+  it('collects Rust pub items for the reverse sweep', async () => {
+    const names = await collectExports(
+      'pub fn alpha() {}\npub use crate::core::Thing;\n',
+      'crates/rules/src/lib.rs'
+    );
+    assert.ok(names.includes('alpha'));
+    assert.ok(names.includes('Thing'));
   });
 });

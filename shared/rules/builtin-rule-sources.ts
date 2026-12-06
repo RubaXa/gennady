@@ -10,6 +10,7 @@ export const BUILTIN_RULE_SOURCES = Object.freeze([
   'ai/directives/coding/baseline-rules.xml',
   'ai/directives/coding/go-rules.xml',
   'ai/directives/coding/python-rules.xml',
+  'ai/directives/coding/rust-rules.xml',
   'ai/directives/coding/svelte5-runes.xml',
   'ai/directives/coding/sveltekit-rules.xml',
   'ai/directives/coding/typescript-rules.xml',

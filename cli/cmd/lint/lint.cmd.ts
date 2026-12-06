@@ -73,7 +73,8 @@ import {
 } from '../orient/core/resolve-file-relations.ts';
 import { globToRegex } from './checks/utils/glob-match.ts';
 import { gennadyLintSourcePolicy } from '../../../shared/common/gennady-lint-source-policy.ts';
-import { isGennadyLintTarget } from './lint-source-policy.ts';
+import { isGennadyLintTarget, isGennadyRustTarget } from './lint-source-policy.ts';
+import { lintRustFiles } from './rust-lint.ts';
 
 const LINT_USAGE =
   'usage: gennady lint [paths...] [--staged] [--scope=all] [--autofix] [--include-all] [--include-tests] [--verbose] [--max-invariants=N] [--exclude=GLOB] [--max-words=N] [--max-header-words=N] [--max-contract-words=N] [--max-region-comments=N] [--spec=PATH] [--inventory-reverse=DIR]';
@@ -328,6 +329,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
   // #region START_COLLECT_FILES — invariant: --staged → git diff + ls-files; otherwise resolveTargets
   let files: string[];
+  let rustFiles: string[] = [];
   const resolutionErrors: LintError[] = [];
   const inventoryOnlyFiles: string[] = [];
 
@@ -348,9 +350,11 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
         '--',
       ]);
       const untrackedPaths = gitPaths(['ls-files', '--others', '--exclude-standard', '-z', '--']);
-      files = [...new Set([...stagedPaths, ...untrackedPaths])].filter(
-        (file) => isGennadyLintTarget(file) && existsSync(file)
+      const candidates = [...new Set([...stagedPaths, ...untrackedPaths])].filter((file) =>
+        existsSync(file)
       );
+      files = candidates.filter((file) => isGennadyLintTarget(file));
+      rustFiles = candidates.filter((file) => isGennadyRustTarget(file));
     } catch (cause) {
       const error = new Error('[LintCommand#run] Git scan failed — not a git repository?', {
         cause,
@@ -363,8 +367,10 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
     const result = resolveTargets(positional, {
       includeTests: includeAll || includeTests,
       inventorySources: inventoryReverseDir !== null,
+      languages: ['ts', 'rust'],
     });
     files = result.files;
+    rustFiles = result.rustFiles;
     inventoryOnlyFiles.push(...(result.inventoryOnly ?? []));
     resolutionErrors.push(...result.errors);
     for (const re of result.errors) {
@@ -417,7 +423,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
           : '')
     );
 
-  if (files.length === 0 && inventoryOnlyFiles.length === 0) {
+  if (files.length === 0 && inventoryOnlyFiles.length === 0 && rustFiles.length === 0) {
     logger.debug('[LintCommand#run] [collecting → done] no files to lint');
     return new LintReport([...resolutionErrors, ...specLoadErrors]);
   }
@@ -426,6 +432,11 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
   const allErrors: LintError[] = [...resolutionErrors, ...specLoadErrors];
   let totalAutoFixed = 0;
+  if (rustFiles.length > 0) {
+    const rustResult = lintRustFiles(rustFiles, { autofix, cwd: configRoot });
+    allErrors.push(...rustResult.errors);
+    totalAutoFixed += rustResult.autoFixed;
+  }
   const implementedUnion = new Set<string>();
 
   // #region START_RESOLVE_REFERENCES — invariant: resolve current semantic owner and active ticket relations, never legacy header ownership
@@ -587,7 +598,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
   // JavaScript File Mapping sources contribute only their exports to the reverse sweep.
   if (inventoryReverseDir && declaredInventory !== null && !inventoryVacuous) {
-    for (const filePath of inventoryOnlyFiles) {
+    for (const filePath of [...inventoryOnlyFiles, ...rustFiles]) {
       try {
         const content = readFileSync(filePath, 'utf-8');
         for (const name of await collectExports(content, filePath)) implementedUnion.add(name);
@@ -753,10 +764,16 @@ function inspectLintTarget(target: string): { ok: true } | { ok: false; detail: 
  */
 export function resolveTargets(
   targets: string[],
-  options: { includeTests?: boolean; inventorySources?: boolean } = {}
-): { files: string[]; errors: LintError[]; inventoryOnly?: string[] } {
+  options: {
+    includeTests?: boolean;
+    inventorySources?: boolean;
+    languages?: readonly ('ts' | 'rust')[];
+  } = {}
+): { files: string[]; rustFiles: string[]; errors: LintError[]; inventoryOnly?: string[] } {
   logger.debug(`[resolveTargets] [idle → resolving] ${targets.length} target(s)`);
+  const languages = new Set<'ts' | 'rust'>(options.languages ?? ['ts']);
   const fileSet = new Set<string>();
+  const rustSet = new Set<string>();
   const inventoryOnly = new Set<string>();
   const errors: LintError[] = [];
 
@@ -786,33 +803,38 @@ export function resolveTargets(
     const absTarget = resolve(target);
 
     if (stat.isDirectory()) {
-      walkDir(absTarget, absTarget, fileSet, errors, options);
+      walkDir(absTarget, absTarget, fileSet, rustSet, errors, options, languages);
     } else if (stat.isFile()) {
       if (options.inventorySources && INVENTORY_ONLY_SOURCE_RE.test(target)) {
         // JavaScript in a module's File Mapping: its exports implement inventory entities, but
         // contract lint does not apply to it.
         inventoryOnly.add(absTarget);
-      } else if (isGennadyLintTarget(target)) fileSet.add(absTarget);
+      } else if (isGennadyLintTarget(target) && languages.has('ts')) fileSet.add(absTarget);
+      else if (isGennadyRustTarget(target) && languages.has('rust')) rustSet.add(absTarget);
       else {
+        const supported = languages.has('rust')
+          ? 'the JS/TS source family (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts) or Rust (.rs)'
+          : 'the JS/TS source family (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts)';
         errors.push({
           file: target,
           line: 0,
           col: 0,
           severity: 'error',
           code: ERR_CLI_LINT_UNSUPPORTED_TARGET,
-          message: `Explicit target \`${target}\` is unsupported: gennady lint inspects the JS/TS source family (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts). Pass a supported file or its containing directory; directory traversal ignores other extensions.`,
+          message: `Explicit target \`${target}\` is unsupported: gennady lint inspects ${supported}. Pass a supported file or its containing directory; directory traversal ignores other extensions.`,
         });
       }
     }
   }
 
   const files = [...fileSet].sort();
+  const rustFiles = [...rustSet].sort();
   logger.debug(
-    `[resolveTargets] [resolving → resolved] ${files.length} file(s), ${errors.length} error(s)`
+    `[resolveTargets] [resolving → resolved] ${files.length} JS/TS file(s), ${rustFiles.length} Rust file(s), ${errors.length} error(s)`
   );
   return options.inventorySources
-    ? { files, errors, inventoryOnly: [...inventoryOnly].sort() }
-    : { files, errors };
+    ? { files, rustFiles, errors, inventoryOnly: [...inventoryOnly].sort() }
+    : { files, rustFiles, errors };
 }
 
 // #region START_WALK_DIR — invariant: recursive, lstat, skip hidden/system dirs, filter by SUPPORTED_EXTENSIONS
@@ -820,10 +842,15 @@ function walkDir(
   selectedRoot: string,
   dir: string,
   fileSet: Set<string>,
+  rustSet: Set<string>,
   errors: LintError[],
-  options: { includeTests?: boolean }
+  options: { includeTests?: boolean },
+  languages: ReadonlySet<'ts' | 'rust'>
 ): void {
-  const sourcePolicy = gennadyLintSourcePolicy({ includeTests: options.includeTests });
+  const sourcePolicy = gennadyLintSourcePolicy({
+    includeTests: options.includeTests,
+    languages: [...languages],
+  });
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -844,7 +871,10 @@ function walkDir(
 
     if (entry.isSymbolicLink()) {
       // A selected source symlink is an evidence error; directory aliases stay untraversed.
-      if (isGennadyLintTarget(entry.name)) {
+      if (
+        (languages.has('ts') && isGennadyLintTarget(entry.name)) ||
+        (languages.has('rust') && isGennadyRustTarget(entry.name))
+      ) {
         const inspected = inspectRepoPath(
           selectedRoot,
           relative(selectedRoot, fullPath),
@@ -861,10 +891,12 @@ function walkDir(
     }
 
     if (entry.isDirectory()) {
-      walkDir(selectedRoot, fullPath, fileSet, errors, options);
+      walkDir(selectedRoot, fullPath, fileSet, rustSet, errors, options, languages);
     } else if (entry.isFile()) {
-      if (isGennadyLintTarget(entry.name)) {
+      if (languages.has('ts') && isGennadyLintTarget(entry.name)) {
         fileSet.add(fullPath);
+      } else if (languages.has('rust') && isGennadyRustTarget(entry.name)) {
+        rustSet.add(fullPath);
       }
     }
   }

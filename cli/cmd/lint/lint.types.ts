@@ -200,3 +200,15 @@ export const ERR_CLI_LINT_INVENTORY_REVERSE_NEEDS_SPEC =
 
 /** @purpose Complete reverse inventory cannot be proved for an unresolved export source. */
 export const ERR_CLI_LINT_INVENTORY_INCOMPLETE = 'ERR_CLI_LINT_INVENTORY_INCOMPLETE' as const;
+
+/** @purpose `cargo fmt --check` reports a formatting diff in a selected Rust source. */
+export const ERR_CLI_LINT_RUSTFMT = 'ERR_CLI_LINT_RUSTFMT' as const;
+
+/** @purpose `cargo clippy ... -D warnings` reports a diagnostic in the selected Rust workspace. */
+export const ERR_CLI_LINT_RUST_CLIPPY = 'ERR_CLI_LINT_RUST_CLIPPY' as const;
+
+/** @purpose Rust observation cannot start: cargo/rustfmt is not on PATH (BLOCKED, never clean). */
+export const ERR_CLI_LINT_RUST_TOOLCHAIN = 'ERR_CLI_LINT_RUST_TOOLCHAIN' as const;
+
+/** @purpose A selected `.rs` file belongs to no Cargo package/workspace, so it cannot be observed. */
+export const ERR_CLI_LINT_RUST_MANIFEST = 'ERR_CLI_LINT_RUST_MANIFEST' as const;
