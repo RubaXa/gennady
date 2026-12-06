@@ -36,6 +36,7 @@ type RustTargetStepId =
   | 'clippy'
   | 'test'
   | 'deny'
+  | 'advisories'
   | 'integration'
   | 'coverage';
 
@@ -47,6 +48,7 @@ const TIMEOUTS: Readonly<Record<RustTargetStepId, number>> = {
   clippy: RUST_GATE_TIMEOUTS_MS.clippy,
   test: RUST_GATE_TIMEOUTS_MS.test,
   deny: RUST_GATE_TIMEOUTS_MS.deny,
+  advisories: RUST_GATE_TIMEOUTS_MS.deny,
   integration: RUST_GATE_TIMEOUTS_MS.test,
   coverage: RUST_GATE_TIMEOUTS_MS.test,
 };
@@ -60,6 +62,7 @@ const STEP_TOOLS: Readonly<Record<RustTargetStepId, readonly RustToolId[]>> = {
   clippy: ['cargo', 'cargo-clippy'],
   test: ['cargo'],
   deny: ['cargo', 'cargo-deny'],
+  advisories: ['cargo', 'cargo-deny'],
   integration: [],
   coverage: [],
 };
@@ -191,6 +194,18 @@ export function createRustVerifyPreset(
         project.denyConfig ? (commands?.deny ?? null) : null,
         project.denyConfig ? {} : { tools: [] }
       ),
+      // Advisories are the only rust observation that needs the network (the advisory database).
+      // They are deliberately NOT part of `full`: the blocking SDD gate must stay offline-safe,
+      // and this step is selected explicitly by its own `network` slice.
+      step(
+        project,
+        'advisories',
+        ['network'],
+        ['deny'],
+        'observe',
+        project.denyConfig ? (commands?.advisories ?? null) : null,
+        project.denyConfig ? {} : { tools: [] }
+      ),
       step(project, 'integration', ['integration'], ['test'], 'observe', null, {
         requires: [explicitCommandRequirement('integration')],
       }),
@@ -208,6 +223,8 @@ export function createRustVerifyPreset(
       // observations. Cargo has no universal integration/coverage command, so those two stay out
       // of `full`; a project that declares them selects them by their own phase.
       full: { include: ['code', 'unit', 'supply-chain'] },
+      // Opt-in network slice: the vulnerability database only. Never part of `full`/SDD gates.
+      network: { include: ['network'] },
       ci: REMOTE_CI_SELECTOR,
     },
     sddKinds: BUILTIN_SDD_KIND_SELECTORS,

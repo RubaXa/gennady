@@ -1602,7 +1602,7 @@ describe('SddCheckCommand', () => {
     assert.strictEqual(r.exitCode, 1, 'clean-sheet registry corruption must block');
   });
 
-  it('--all before authoring ignores unrelated Markdown when specs/ and tasks/ are absent, but zero tickets is SDD_NO_TICKETS_FOUND (exit 2), not a clean pass', async () => {
+  it('--all before authoring ignores unrelated Markdown when specs/ and tasks/ are absent, and zero tickets is informational SDD_NO_TICKETS_FOUND (exit 0), not a red check', async () => {
     const root = join(dir, 'empty-pre-authoring-proj');
     mkdirSync(join(root, 'ai', 'directives'), { recursive: true });
     writeFileSync(
@@ -1614,8 +1614,9 @@ describe('SddCheckCommand', () => {
     try {
       process.chdir(root);
       const r = await mod.run(argv('--all'));
-      assert.strictEqual(r.exitCode, 2);
+      assert.strictEqual(r.exitCode, 0);
       assert.match(r.text, /SDD_NO_TICKETS_FOUND/);
+      assert.doesNotMatch(r.text, /error: SDD_NO_TICKETS_FOUND/);
       // the unrelated bundled-example.md outside specs/tasks is still not walked/reported.
       assert.doesNotMatch(r.text, /bundled-example/);
     } finally {
@@ -1623,14 +1624,14 @@ describe('SddCheckCommand', () => {
     }
   });
 
-  it('--all: zero tickets is SDD_NO_TICKETS_FOUND (error, exit 2) even when specs/ exists with a spec but no ticket', async () => {
+  it('--all: zero tickets is informational SDD_NO_TICKETS_FOUND (warn, exit 0) even when specs/ exists with a spec but no ticket', async () => {
     const root = join(dir, 'no-tickets-proj');
     const scopeDir = join(root, 'specs', 'cli');
     mkdirSync(scopeDir, { recursive: true });
     writeFileSync(join(scopeDir, 'cli.spec.md'), '# cli\n\nno tickets scaffolded yet.\n', 'utf-8');
     const r = await mod.run(argv('--all', root));
-    assert.strictEqual(r.exitCode, 2);
-    assert.match(r.text, /error: SDD_NO_TICKETS_FOUND/);
+    assert.strictEqual(r.exitCode, 0);
+    assert.match(r.text, /warn: SDD_NO_TICKETS_FOUND/);
   });
 
   it('--all: at least one ticket resolved (even a legacy one) does not trigger SDD_NO_TICKETS_FOUND', async () => {

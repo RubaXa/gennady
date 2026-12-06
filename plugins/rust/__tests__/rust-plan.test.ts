@@ -99,7 +99,7 @@ describe('planRustGates', () => {
         check: 'cargo check --workspace --all-targets --locked',
         clippy: 'cargo clippy --workspace --all-targets --locked -- -D warnings',
         test: 'cargo test --workspace --locked',
-        deny: 'cargo deny check',
+        deny: 'cargo deny check bans licenses sources',
       });
       assert.ok(gates.every((gate) => gate.stack === 'rust' && gate.cwd === root));
     });
@@ -132,7 +132,7 @@ describe('planRustGates', () => {
           check: 'cargo check -p app-core --all-targets --locked',
           clippy: 'cargo clippy -p app-core --all-targets --locked -- -D warnings',
           test: 'cargo nextest run -p app-core --locked',
-          deny: 'cargo deny check',
+          deny: 'cargo deny check bans licenses sources',
         });
       }
     );
@@ -208,5 +208,23 @@ describe('planRustGates', () => {
       assert.ok(matches('warning: spurious network error (3 tries remaining)'));
       assert.equal(matches('test tests::answer ... FAILED\nassertion failed'), undefined);
     });
+  });
+});
+
+describe('offline supply-chain policy', () => {
+  it('advisory-database network failure carries the opt-in/waive hint, not a silent skip', async () => {
+    const plan = await import('../rust-plan.logic.ts');
+    const signature = plan.RUST_ENV_FAIL_SIGNATURES.find((entry) =>
+      /advisory/i.test(entry.pattern)
+    );
+    assert.ok(signature, 'a dedicated advisory-database network predicate must exist');
+    const sample =
+      'error: failed to fetch advisory database: error sending request for url (https://api.osv.dev)';
+    assert.ok(new RegExp(signature.pattern, 'm').test(sample));
+    assert.match(signature.hint, /opt-in|waived/);
+    const commands = plan.RUST_ENV_FAIL_SIGNATURES.every(
+      (entry) => !/cargo deny check bans licenses sources|deny\.toml/.test(entry.pattern)
+    );
+    assert.ok(commands, 'offline supply-chain argv never enters an env-fail predicate');
   });
 });

@@ -52,6 +52,11 @@ export const RUST_ENV_FAIL_SIGNATURES: readonly {
   },
   {
     pattern:
+      'failed to (?:download|fetch|get) .*(?:advisory|advisories|advisory-db|vulnerability)|unable to update (?:the )?(?:advisory|advisories|vulnerability)|error fetching (?:the )?(?:advisory|advisories)',
+    hint: 'the advisory database needs network: run `cargo deny check advisories` online, or keep it opt-in/waived via verify.presets.rust.steps.advisories.enabled: false with a reason — the default SDD gate never selects it',
+  },
+  {
+    pattern:
       'failed to (?:download|fetch|get) .*(?:registry|index|crates\\.io)|[Cc]ould not resolve host|spurious network error|failed to query replaced source registry|unable to update registry',
     hint: 'restore access to the configured crates registry or mirror and retry',
   },
@@ -81,8 +86,10 @@ type RustCommands = {
   readonly clippyFix: readonly string[];
   /** @purpose `cargo nextest run …` when nextest is configured, else `cargo test …`, both `--locked`. */
   readonly test: readonly string[];
-  /** @purpose `cargo deny check` — always workspace-wide. */
+  /** @purpose `cargo deny check bans licenses sources` — always workspace-wide, offline-safe. */
   readonly deny: readonly string[];
+  /** @purpose `cargo deny check advisories` — opt-in network step for the vulnerability database. */
+  readonly advisories: readonly string[];
 };
 
 /**
@@ -115,7 +122,8 @@ export function rustCommands(project: RustProject, scope: RustScope): RustComman
     test: project.nextestConfig
       ? [cargo, 'nextest', 'run', ...build, '--locked']
       : [cargo, 'test', ...build, '--locked'],
-    deny: [cargo, 'deny', 'check'],
+    deny: [cargo, 'deny', 'check', 'bans', 'licenses', 'sources'],
+    advisories: [cargo, 'deny', 'check', 'advisories'],
   };
 }
 
@@ -124,7 +132,7 @@ const GATE_LABELS: Readonly<Record<RustGateId, string>> = {
   check: 'cargo check',
   clippy: 'cargo clippy -D warnings',
   test: 'cargo test',
-  deny: 'cargo deny check',
+  deny: 'cargo deny check bans licenses sources',
 };
 
 function gate(

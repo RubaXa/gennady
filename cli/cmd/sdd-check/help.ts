@@ -105,9 +105,9 @@ export function printHelp(): void {
     '  --authoring: `repo-relative-file:line: severity: stable-code  [SECTION] Fix: …`.'
   );
   console.info(
-    '  --all: zero resolvable tickets under [project-root] is SDD_NO_TICKETS_FOUND, not a clean pass'
+    '  --all: zero resolvable tickets under [project-root] is an informational SDD_NO_TICKETS_FOUND (pre-scaffold state, exit 0)'
   );
   console.info(
-    'Exit codes: 0 clean (warnings allowed)   1 error(s) found   2 --all found zero tickets (SDD_NO_TICKETS_FOUND) or --task named an unknown Task-ID (ERR_CLI_SDD_CHECK_UNKNOWN_ID)   4 bad invocation'
+    'Exit codes: 0 clean (warnings/info allowed)   1 error(s) found   2 --task named an unknown Task-ID (ERR_CLI_SDD_CHECK_UNKNOWN_ID)   4 bad invocation'
   );
 }

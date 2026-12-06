@@ -112,7 +112,8 @@ it('the real CLI resolves both recovered owners and still refuses ticket complet
         }
       );
     const check = run();
-    assert.equal(check.status, 2, check.stdout + check.stderr);
+    // D-CK041: a pre-scaffold project (owners resolved, no tickets yet) is informational, not red.
+    assert.equal(check.status, 0, check.stdout + check.stderr);
     assert.match(check.stdout + check.stderr, /SDD_NO_TICKETS_FOUND/);
     assert.doesNotMatch(check.stdout + check.stderr, /SDD_FILE_SPEC_OWNER_UNRESOLVED/);
     const runner = join(root, 'scripts/test.mjs');

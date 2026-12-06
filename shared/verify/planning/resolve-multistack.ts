@@ -620,7 +620,19 @@ export function resolveMultistackVerifyPlan(
     detected: prepared.flatMap((stack) => (stack.detected === undefined ? [] : [stack.detected])),
     files,
   });
-  const plan = selectPhase(composed.presets, phase, [...affected]);
+  // A selector that only some detected stacks declare (e.g. rust's opt-in `network` slice) must
+  // still be selectable in a mixed repo: seed only the declaring presets, keep the full composed
+  // DAG for dependency closure. When no preset declares the phase, keep every affected plugin so
+  // the planner fails closed with its usual "unknown phase" diagnostic.
+  const declaredSeedPlugins = [...affected].filter(
+    (plugin) =>
+      composed.presets.find((preset) => preset.plugin === plugin)?.phases[phase] !== undefined
+  );
+  const plan = selectPhase(
+    composed.presets,
+    phase,
+    declaredSeedPlugins.length > 0 ? declaredSeedPlugins : [...affected]
+  );
   const planPlugins = new Set(plan.steps.map((step) => step.plugin));
   const policyByPlugin = new Map(composed.policies.map((policy) => [policy.plugin, policy]));
   const stacks = prepared.map(({ active }) => {
@@ -678,6 +690,36 @@ export function resolveMultistackVerifyPlan(
       });
     }
   }
+  // With no `stack.use`, every detected stack participates (D-68); a secondary stack that is not
+  // ready then blocks the run with requirements the operator never configured. The failure itself
+  // is honest, but its cause ("you have Cargo.toml next to package.json") is invisible — so add an
+  // explicit, non-blocking hint naming the exact narrowing edit.
+  // #region START_STACK_USE_HINT — an undeclared mixed repo must say how to narrow it
+  const detectedIds = selected.map((entry) => entry.plugin.id);
+  if (stackLoad.config?.use === undefined && detectedIds.length > 1) {
+    const primary = detectedIds[0]!;
+    for (const plugin of detectedIds.slice(1)) {
+      const blocks = entries.some(
+        (entry) => entry.plugin === plugin && entry.status === 'BLOCKED' && entry.blocking !== false
+      );
+      if (!blocks) continue;
+      entries.push({
+        plugin,
+        phase,
+        requirementId: `${plugin}:policy:stack-use-hint`,
+        status: 'DEGRADED',
+        message:
+          `multiple stacks detected (${detectedIds.join(', ')}) and no stack.use is declared; ` +
+          `${plugin} is not ready and blocks the run. Add \`stack.use: [${primary}]\` to ` +
+          `gennady.yaml to narrow detection to the primary stack, or record an explicit ` +
+          `verify.presets.${plugin}.blocking: false with a reason.`,
+        fix: `add 'stack.use: [${primary}]' to gennady.yaml (or verify.presets.${plugin}.blocking: false with a reason)`,
+        blocking: false,
+      });
+    }
+  }
+  // #endregion END_STACK_USE_HINT
+
   const readiness = {
     status: entries.some((entry) => entry.status === 'BLOCKED' && entry.blocking !== false)
       ? ('BLOCKED' as const)

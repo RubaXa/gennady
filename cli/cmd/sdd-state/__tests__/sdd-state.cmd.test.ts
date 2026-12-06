@@ -503,6 +503,10 @@ describe('SddStateCommand', () => {
       if (ready.ok) {
         assert.match(ready.text, /STACK=rust\n/);
         assert.match(ready.text, /READINESS=ready/);
+        // N7: the rust readiness card carries no npm gate bricks at all.
+        assert.doesNotMatch(ready.text, /package\.json\t/);
+        assert.doesNotMatch(ready.text, /# required-script/);
+        assert.doesNotMatch(ready.text, /lint→gennady|check→verify-full|gennady-installed/);
       }
     } finally {
       if (previousPath === undefined) delete process.env['PATH'];
@@ -750,7 +754,7 @@ describe('SddStateCommand — install-preflight gate (AX no install/sync knowled
     assert.match(o.message, /ERR_CLI_SDD_STATE_DIRECTIVES_MISSING/);
     assert.match(o.message, /ai\/directives\/sdd-v2\/ \(project root\): absent/);
     assert.match(o.message, /node_modules\/gennady\/ai\/directives\/sdd-v2\/: absent/);
-    assert.match(o.message, /next: npm i -D gennady && npx gennady sync-skills/);
+    assert.match(o.message, /next: npm i -D gennady && npx gennady sync/);
     assert.doesNotMatch(o.message, /\[READINESS\]/);
   });
 

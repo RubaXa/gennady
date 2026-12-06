@@ -1301,11 +1301,9 @@ export async function run(
   const findings: Finding[] = [];
   let fileCount = 0;
   let taskBanner: string | null = null;
-  // `--all` over a tree with zero resolvable tickets (wrong root, or a specs-only tree with no
-  // tasks/ yet) is a misconfiguration, not a clean pass — SDD_NO_TICKETS_FOUND forces exit 2 so
-  // callers can tell "nothing to check" apart from "0 error(s)" (set near the end of the --all
-  // branch, only when no other finding already explains the empty result).
-  let noTicketsFound = false;
+  // `--all` over a tree with zero resolvable tickets is the normal pre-scaffold state: it stays a
+  // visible informational finding (so it cannot be mistaken for a clean pass) without flipping the
+  // exit code. See D-CK041.
 
   if (specPath) {
     let repoRoot: string;
@@ -1757,14 +1755,13 @@ export async function run(
       }
     }
     if (ticketsWereZero && findings.length === 0) {
-      noTicketsFound = true;
       findings.push({
-        severity: 'error',
+        severity: 'warn',
         code: 'SDD_NO_TICKETS_FOUND',
         file: relative(process.cwd(), root) || root,
         message:
-          'sdd-check --all resolved zero v2 or legacy tickets under this root — check the ' +
-          '[project-root] argument, or scaffold at least one ticket before auditing.',
+          'sdd-check --all resolved zero v2 or legacy tickets under this root — nothing to audit ' +
+          'yet; scaffold at least one ticket when the project has its first task.',
       });
     }
     // #endregion END_ALL
@@ -1797,7 +1794,6 @@ export async function run(
         }
       : { format: outputFormat }
   );
-  if (noTicketsFound) result.exitCode = 2;
   if (all || changed) {
     const ownership = {
       domain: 'declared-and-header-positive',

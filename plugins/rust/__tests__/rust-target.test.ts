@@ -70,7 +70,7 @@ describe('Rust target StackPlugin', () => {
           'rust:check': 'cargo check --workspace --all-targets --locked',
           'rust:clippy': 'cargo clippy --workspace --all-targets --locked -- -D warnings',
           'rust:test': 'cargo test --workspace --locked',
-          'rust:deny': 'cargo deny check',
+          'rust:deny': 'cargo deny check bans licenses sources',
         });
         assert.equal(result.readiness.status, 'READY');
         assert.deepEqual(
@@ -277,15 +277,15 @@ describe('mixed repository: Cargo.toml + package.json without gate scripts', () 
     );
   });
 
-  it('WITHOUT gennady.yaml rust is primary by priority, but full verify still plans node too', () => {
+  it('WITHOUT gennady.yaml rust is primary, node still participates, and the report names the stack.use fix', () => {
     withRustRepo(MIXED_FILES, TOOLS, (root) => {
       const detected = detectRepoStack(root, null);
       assert.deepEqual(detected.stacks, ['rust', 'node']);
       assert.equal(primaryStackOf(detected), 'rust');
       assert.equal(detected.source, 'marker:Cargo.toml,marker:package.json');
 
-      // Unchanged node behaviour: an undeclared package.json still participates in `verify`,
-      // so its missing npm scripts block the run until `stack.use: [rust]` narrows the stacks.
+      // D-68 keeps the node stack blocking while it is detected; the run itself is honest, but the
+      // cause used to be invisible. N2 adds a non-blocking, actionable narrowing hint.
       const result = resolve(root, 'full');
       assert.deepEqual(result.stacks.map((stack) => stack.plugin).sort(), ['node', 'rust']);
       assert.equal(result.readiness.status, 'BLOCKED');
@@ -294,7 +294,50 @@ describe('mixed repository: Cargo.toml + package.json without gate scripts', () 
           .filter((entry) => entry.status === 'BLOCKED')
           .every((entry) => entry.plugin === 'node')
       );
+      const hint = result.readiness.entries.find(
+        (entry) => entry.requirementId === 'node:policy:stack-use-hint'
+      );
+      assert.ok(hint, 'the report must explain how to narrow the detected stacks');
+      assert.equal(hint.blocking, false);
+      assert.match(hint.message, /multiple stacks detected \(rust, node\)/);
+      assert.match(hint.fix ?? '', /stack\.use: \[rust\]/);
       assert.equal(fs.existsSync(path.join(root, 'gennady.yaml')), false);
     });
+  });
+
+  it('advisories are an opt-in network slice and never part of the offline-safe full gate', () => {
+    withRustRepo(
+      { ...WORKSPACE_FILES, 'deny.toml': '[advisories]\n' },
+      [...TOOLS, 'cargo-deny'],
+      (root) => {
+        const full = resolve(root, 'full');
+        assert.ok(!Object.keys(planned(full)).includes('rust:advisories'));
+        assert.equal(planned(full)['rust:deny'], 'cargo deny check bans licenses sources');
+
+        const network = resolve(root, 'network');
+        assert.equal(
+          planned(network)['rust:advisories'],
+          'cargo deny check advisories',
+          'the network slice is the only selector that runs advisories'
+        );
+        assert.equal(network.readiness.status, 'READY');
+      }
+    );
+    // Without deny.toml the network slice is not-applicable, exactly like deny.
+    withRustRepo(WORKSPACE_FILES, TOOLS, (root) => {
+      const network = resolve(root, 'network');
+      assert.equal(planned(network)['rust:advisories'], null);
+    });
+    // A mixed repo has no node `network` selector: only the declaring rust preset contributes
+    // seeds, so the opt-in slice stays reachable without a bogus unknown-phase error.
+    withRustRepo(
+      { ...MIXED_FILES, 'deny.toml': '[advisories]\n' },
+      [...TOOLS, 'cargo-deny'],
+      (root) => {
+        const network = resolve(root, 'network');
+        assert.ok(Object.keys(planned(network)).every((id) => id.startsWith('rust:')));
+        assert.equal(planned(network)['rust:advisories'], 'cargo deny check advisories');
+      }
+    );
   });
 });

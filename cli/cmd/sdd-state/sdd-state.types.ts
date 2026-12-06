@@ -117,13 +117,22 @@ export function formatSnapshot(s: StateSnapshot): string {
     '[READINESS]',
     `STACK=${s.stack.stacks.length > 0 ? s.stack.stacks.join(',') : 'none'}`,
     `STACK_SOURCE=${s.stack.source || 'none'}`,
-    `package.json\t${s.readiness.packageJsonPresent ? '✔' : '✘'}`,
-    '# required-script\tdeclared',
   ];
+  // The npm gate bricks describe the Node gate model only: `package.json`, the declared-script
+  // index and the `lint→gennady`/`check→verify-full`/`gennady-installed` probes are meaningless
+  // for rust/golang/swift adapters, whose readiness never reads package.json. Keep the card
+  // stack-aware instead of printing empty npm rows.
+  const nodeGateModel = s.stack.stacks[0] === undefined || s.stack.stacks[0] === 'node';
+  if (nodeGateModel) {
+    lines.push(`package.json\t${s.readiness.packageJsonPresent ? '✔' : '✘'}`);
+    lines.push('# required-script\tdeclared');
+  }
   for (const r of s.readiness.required) lines.push(`${r.name}\t${r.present ? '✔' : '✘'}`);
-  lines.push(`lint→gennady\t${s.readiness.lintHasGennady ? '✔' : '✘'}`);
-  lines.push(`check→verify-full\t${s.readiness.checkUsesUniversalVerify ? '✔' : '✘'}`);
-  lines.push(`gennady-installed\t${s.readiness.gennadyAvailable ? '✔' : '✘'}`);
+  if (nodeGateModel) {
+    lines.push(`lint→gennady\t${s.readiness.lintHasGennady ? '✔' : '✘'}`);
+    lines.push(`check→verify-full\t${s.readiness.checkUsesUniversalVerify ? '✔' : '✘'}`);
+    lines.push(`gennady-installed\t${s.readiness.gennadyAvailable ? '✔' : '✘'}`);
+  }
   lines.push(
     s.readiness.level === 'ready'
       ? 'READINESS=ready'
@@ -324,9 +333,7 @@ export function directivesMissing(
   rootStatus: DirectivesLocationStatus,
   nodeModulesStatus: DirectivesLocationStatus
 ): StateOutcome {
-  const next = packageInstalled
-    ? 'npx gennady sync-skills'
-    : 'npm i -D gennady && npx gennady sync-skills';
+  const next = packageInstalled ? 'npx gennady sync' : 'npm i -D gennady && npx gennady sync';
   const why = packageInstalled
     ? 'gennady is installed but its sdd-v2 directives were never synced into this project — skills read them from the project root, not from node_modules.'
     : 'gennady is not installed here — skills assume the directives are already in place, and sdd-state is the only command that checks for that.';
