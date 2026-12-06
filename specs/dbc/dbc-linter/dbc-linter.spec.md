@@ -16,27 +16,28 @@ DBC-DBC-LINTER
 
 _Это полный список сущностей модуля. Любое введение сущности execution-агентом помимо этого списка считается drift'ом и требует обновления spec._
 
-| Name                        | Type         | Purpose                                                                                                                                                  |
-| --------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DbcAstAdapter`             | Port         | Абстракция парсинга исходного файла: извлечение экспортируемых сущностей, их членов, сигнатур и ассоциированных JSDoc-контрактов                         |
-| `DbcLinter`                 | Port         | Абстракция линтинга: проверка покрытия контрактами + валидация + сверка сигнатур + autofix                                                               |
-| `DbcTsAstAdapter`           | Adapter      | Реализация `DbcAstAdapter` для TypeScript через tree-sitter                                                                                              |
-| `DbcTsLinter`               | Adapter      | Реализация `DbcLinter` для TypeScript: pass 1–4                                                                                                          |
-| `DbcParseResult`            | Value Object | Результат `DbcAstAdapter.parseFile()`: discriminated union                                                                                               |
-| `DbcExportNames`            | Value Object | Имена ES-экспорта файла: `local`, `reexported`, `hasDefault`, `starReexport` — результат `DbcTsAstAdapter.parseExportNames()` (D-021)                    |
-| `DbcExportedEntity`         | Value Object | Экспортируемая сущность: имя, kind, члены, контракт, сигнатура                                                                                           |
-| `DbcMember`                 | Value Object | Член сущности: имя, kind, контракт, сигнатура                                                                                                            |
-| `DbcSignatureInfo`          | Value Object | Сигнатура: параметры + возвращаемый тип; `implicitReturn` (нет аннотации возврата), `valueFunction` (функция в `const`)                                  |
-| `DbcParamInfo`              | Value Object | Параметр: имя, тип, optional, isRest                                                                                                                     |
-| `DbcLintOptions`            | Value Object | Опции линтинга: `strategy?: 'full'`, `content?: string` (предварительно прочитанный контент)                                                             |
-| `DbcLintReport`             | Value Object | Результат `lint()`: ошибки + `format()`                                                                                                                  |
-| `DbcLintFixReport`          | Value Object | Результат `lintAndFix()`: оставшиеся ошибки + `autoFixed` + `format()`                                                                                   |
-| `DbcLintError`              | Value Object | Одна ошибка: file, line, col, severity, code, message                                                                                                    |
-| `DbcLintIssueCode`          | Value Object | Union 10 констант кодов ошибок линтера                                                                                                                   |
-| `ERR_DBC_LINT_*` ×10        | Constant     | Стабильные строковые коды ошибок линтера                                                                                                                 |
-| `DbcContractMatchValidator` | Service      | Сервис сверки контракта с сигнатурой: проверка param-ов, returns, порядка, избыточных типов, implements+@see redundancy                                  |
-| `DbcValidateContext`        | Value Object | Контекст для `validate()`: `implementsInterfaces?: string[]` (имена интерфейсов), `memberName?: string` (имя метода для @see-матчинга внутри validate()) |
-| `bindContractParams`        | Function     | Связывает деструктурированные параметры сигнатуры с позиционными именами `@param` контракта; общая для валидатора и autofix                              |
+| Name                        | Type         | Purpose                                                                                                                                                                                                                |
+| --------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DbcAstAdapter`             | Port         | Абстракция парсинга исходного файла: извлечение экспортируемых сущностей, их членов, сигнатур и ассоциированных JSDoc-контрактов                                                                                       |
+| `DbcLinter`                 | Port         | Абстракция линтинга: проверка покрытия контрактами + валидация + сверка сигнатур + autofix                                                                                                                             |
+| `DbcTsAstAdapter`           | Adapter      | Реализация `DbcAstAdapter` для TypeScript через tree-sitter                                                                                                                                                            |
+| `DbcTsLinter`               | Adapter      | Реализация `DbcLinter` для TypeScript: pass 1–4                                                                                                                                                                        |
+| `DbcParseResult`            | Value Object | Результат `DbcAstAdapter.parseFile()`: discriminated union                                                                                                                                                             |
+| `DbcExportNames`            | Value Object | Имена ES-экспорта файла: `local`, `reexported`, `hasDefault`, `starReexport` — результат `DbcTsAstAdapter.parseExportNames()` (D-021)                                                                                  |
+| `DbcExportedEntity`         | Value Object | Экспортируемая сущность: имя, kind, члены, контракт, сигнатура                                                                                                                                                         |
+| `DbcMember`                 | Value Object | Член сущности: имя, kind, контракт, сигнатура                                                                                                                                                                          |
+| `DbcSignatureInfo`          | Value Object | Сигнатура: параметры + возвращаемый тип; `implicitReturn` (нет аннотации возврата), `valueFunction` (функция в `const`)                                                                                                |
+| `DbcParamInfo`              | Value Object | Параметр: имя, тип, optional, isRest                                                                                                                                                                                   |
+| `DbcLintOptions`            | Value Object | Опции линтинга: `strategy?: 'full'`, `content?: string` (предварительно прочитанный контент)                                                                                                                           |
+| `DbcLintReport`             | Value Object | Результат `lint()`: ошибки + `format()`                                                                                                                                                                                |
+| `DbcLintFixReport`          | Value Object | Результат `lintAndFix()`: оставшиеся ошибки + `autoFixed` + `format()`                                                                                                                                                 |
+| `DbcLintError`              | Value Object | Одна ошибка: file, line, col, severity, code, message                                                                                                                                                                  |
+| `DbcLintIssueCode`          | Value Object | Union 10 констант кодов ошибок линтера                                                                                                                                                                                 |
+| `ERR_DBC_LINT_*` ×10        | Constant     | Стабильные строковые коды ошибок линтера                                                                                                                                                                               |
+| `DbcContractMatchValidator` | Service      | Сервис сверки контракта с сигнатурой: проверка param-ов, returns, порядка, избыточных типов, implements+@see redundancy                                                                                                |
+| `DbcValidateContext`        | Value Object | Контекст для `validate()`: `implementsInterfaces?: string[]` (имена интерфейсов), `memberName?: string` (имя метода для @see-матчинга внутри validate())                                                               |
+| `DbcRustDocLinter`          | Service      | Rust-реализация тех же DBC-правил: структурный парсер `///`-контрактов экспортируемых итемов (fn, trait-методы, `pub`-поля struct), маскирование литералов, `cfg(test)`-пропуск; `parseRustEntities` + `lintRustDocs`. |
+| `bindContractParams`        | Function     | Связывает деструктурированные параметры сигнатуры с позиционными именами `@param` контракта; общая для валидатора и autofix                                                                                            |
 
 ## 3. Entity Surfaces
 
@@ -111,6 +112,19 @@ _Это полный список сущностей модуля. Любое в
 - **Errors & Degradation:** Не кидает исключений. Неизвестный `kind` сущности → пустой массив ошибок.
 - **Consumers:**
   - Internal: `DbcTsLinter` (pass 2)
+  - External: N/A
+
+### `DbcRustDocLinter`
+
+- **Type:** Service
+- **Purpose:** Собрать экспортируемые Rust-итемы и проверить их `///`-контракты: та же матрица `@param`/`@returns`, что у TypeScript, поверх структурного парсера.
+- **Public Operations:**
+  - `parseRustEntities(content: string) → RustEntity[]`
+  - `lintRustDocs(content: string, filePath: string) → DbcLintError[]`
+- **Lifecycle:** stateless; pure functions
+- **Errors & Degradation:** Не кидает исключений; `ERR_DBC_LINT_PARSE_FAILED` для непарсибельных `pub`-деклараций
+- **Consumers:**
+  - Internal: `RustDbcContractCheck` (CLI-LINT)
   - External: N/A
 
 ### Value Objects
@@ -295,6 +309,27 @@ ERR_DBC_LINT_TYPE_REDUNDANT   = 'ERR_DBC_LINT_TYPE_REDUNDANT'
   - Не мутирует входные данные
   - Ошибки возвращаются в порядке: `PARAM_REDUNDANT_IN_IMPLEMENTS` → `PARAM_MISSING` → `PARAM_EXTRA` → `PARAM_OPTIONAL_MISMATCH` → `PARAM_ORDER` → `RETURNS_MISSING` → `RETURNS_UNEXPECTED` → `TYPE_REDUNDANT`
 
+#### Service: `DbcRustDocLinter`
+
+- **Purpose:** DBC-контракты Rust-итемов.
+- **Consumers:**
+  - Internal: `RustDbcContractCheck` (CLI-LINT)
+  - External: N/A
+- **Runtime Backing:** `real-runtime`
+- **Verification Levels:** `unit`
+
+**Contract (DbC):**
+
+- Preconditions:
+  - `content` — текст `.rs`-файла
+- Postconditions:
+  - Каждый экспортируемый итем (`pub fn/struct/enum/trait/type/const/static/mod`, trait-метод, `pub`-поле struct) без контракта → `ERR_DBC_LINT_MISSING_CONTRACT`
+  - `@param`/`@returns`/порядок проверяются как в TypeScript; `@returns` на не-функции → `ERR_DBC_LINT_RETURNS_UNEXPECTED`
+  - `#[doc(hidden)]` и `#[cfg(test)]`-итемы контракта не требуют
+- Invariants:
+  - Семейство кодов `ERR_DBC_LINT_*` общее с TypeScript-линтером
+  - Внутренности `impl`-блоков не сканируются (отличие от TS, зафиксировано в CLI-LINT D-029)
+
 ## 5. Public Options & Policies
 
 | Option             | Bound to                                     | Status        |
@@ -409,6 +444,14 @@ services/dbc/linter/
 - **Why:** TSX — надмножество JavaScript. Типизированный `export const value: number = 1` проходил `.js` lint и syntax check при принятом DbC-исключении, хотя JavaScript runtime его отвергает.
 - **Decision:** JavaScript family использует настоящую JavaScript grammar с JSX; `.ts/.mts/.cts` и `.tsx` сохраняют соответствующие TypeScript grammar. `parseFile` и `parseExportNames` выбирают одну grammar по расширению. Native JavaScript dependency резолвится относительно `tree-sitter-typescript`, который явно её объявляет: hoisting не требуется.
 - **Evidence:** `dbc-source-grammar.test.ts` — TypeScript-only syntax rejected in JS family, typed TS positive, JSX/CommonJS positive, accepted DbC exemption retains syntax rejection. Project compiler/tests остаются отдельными обязательствами.
+
+### D-023 — Rust DBC-контракты
+
+- **Status:** active
+- **Recorded:** session Execution, dbc, rust-parity
+- **Why:** Rust-проект (wisehub-app) не мог пройти SDD-аудит: `gennady lint` видел `.rs` только через `cargo fmt/clippy`, а `///`-контракты не проверялись. Добавлен `DbcRustDocLinter` — структурный парсер с маскированием литералов/комментариев, балансом скобок (многострочные сигнатуры, generics, raw idents), token-осознанным `cfg(test)` и явным `ERR_DBC_LINT_PARSE_FAILED`.
+- **Risk accepted:** Inherent `impl`-методы не считаются контрактными сущностями в первом раунде; trait-методы и `pub`-поля struct проверяются.
+- **Rejected alternatives:** Регулярки по первой строке (audit показал ложные находки и fail-open); tree-sitter Rust-грамматика (тяжёлая зависимость, структурного парсера достаточно для контрактного уровня).
 
 ## 8. Inter-Module Dependencies
 
