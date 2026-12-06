@@ -298,8 +298,12 @@ export function evaluateRustReadiness(
       continue;
     }
     const authored = stepById.get(planned.id);
+    // Both supply-chain observations are config-gated: without `deny.toml` they carry no argv and no
+    // requirements. Declare them not-applicable instead of letting the executor block on a missing
+    // command (VERIFY_LOCAL_COMMAND_MISSING).
+    const configGated = planned.id === 'rust:deny' || planned.id === 'rust:advisories';
     if (
-      planned.id === 'rust:deny' &&
+      configGated &&
       authored !== undefined &&
       authored.command === undefined &&
       authored.requires.length === 0
@@ -307,11 +311,11 @@ export function evaluateRustReadiness(
       entries.push({
         plugin: 'rust',
         phase: plan.phase,
-        requirementId: 'rust:deny:not-applicable',
+        requirementId: `${planned.id}:not-applicable`,
         stepId: planned.id,
         disposition: 'not-applicable',
         status: 'READY',
-        message: 'rust:deny is not applicable: no deny.toml at the repository root',
+        message: `${planned.id} is not applicable: no deny.toml at the repository root`,
       });
     }
     for (const requirement of authored?.requires ?? []) {

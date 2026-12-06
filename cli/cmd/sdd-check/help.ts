@@ -108,6 +108,6 @@ export function printHelp(): void {
     '  --all: zero resolvable tickets under [project-root] is an informational SDD_NO_TICKETS_FOUND (pre-scaffold state, exit 0)'
   );
   console.info(
-    'Exit codes: 0 clean (warnings/info allowed)   1 error(s) found   2 --task named an unknown Task-ID (ERR_CLI_SDD_CHECK_UNKNOWN_ID)   4 bad invocation'
+    'Exit codes: 0 clean (warnings/info allowed)   1 error(s) found   2 --task named an unknown or ambiguous Task-ID (ERR_CLI_SDD_CHECK_UNKNOWN_ID / ERR_CLI_SDD_CHECK_AMBIGUOUS_ID)   4 bad invocation'
   );
 }

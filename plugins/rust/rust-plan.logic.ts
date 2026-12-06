@@ -52,7 +52,7 @@ export const RUST_ENV_FAIL_SIGNATURES: readonly {
   },
   {
     pattern:
-      'failed to (?:download|fetch|get) .*(?:advisory|advisories|advisory-db|vulnerability)|unable to update (?:the )?(?:advisory|advisories|vulnerability)|error fetching (?:the )?(?:advisory|advisories)',
+      'failed to (?:update|load|fetch|get|download) .*(?:advisory|advisories|advisory-db|vulnerability)|(?:unable to|could not) (?:update|load|fetch) (?:the )?(?:advisory|advisories|vulnerability)(?: database)?|error (?:fetching|loading|updating) (?:the )?(?:advisory|advisories)',
     hint: 'the advisory database needs network: run `cargo deny check advisories` online, or keep it opt-in/waived via verify.presets.rust.steps.advisories.enabled: false with a reason — the default SDD gate never selects it',
   },
   {

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Gate } from 'gennady/stack';
 import { detectRustProject, type RustProject } from '../rust-detect.logic.ts';
+import { outputMatches } from '../../../shared/verify/plugin-api.ts';
 import { RUST_GATE_ORDER, planRustGates } from '../rust-plan.logic.ts';
 import { rustPlugin } from '../rust-plugin.ts';
 import { isRustScopePath, resolveRustScope } from '../rust-scope.logic.ts';
@@ -212,16 +213,54 @@ describe('planRustGates', () => {
 });
 
 describe('offline supply-chain policy', () => {
-  it('advisory-database network failure carries the opt-in/waive hint, not a silent skip', async () => {
+  it('real advisory-database offline texts map to the opt-in/waive hint, not to the registry predicate', async () => {
     const plan = await import('../rust-plan.logic.ts');
-    const signature = plan.RUST_ENV_FAIL_SIGNATURES.find((entry) =>
+    const advisoryIndex = plan.RUST_ENV_FAIL_SIGNATURES.findIndex((entry) =>
       /advisory/i.test(entry.pattern)
     );
-    assert.ok(signature, 'a dedicated advisory-database network predicate must exist');
-    const sample =
-      'error: failed to fetch advisory database: error sending request for url (https://api.osv.dev)';
-    assert.ok(new RegExp(signature.pattern, 'm').test(sample));
-    assert.match(signature.hint, /opt-in|waived/);
+    const registryIndex = plan.RUST_ENV_FAIL_SIGNATURES.findIndex((entry) =>
+      /registry/i.test(entry.pattern)
+    );
+    assert.ok(advisoryIndex >= 0, 'a dedicated advisory-database network predicate must exist');
+    assert.ok(registryIndex >= 0, 'the generic registry predicate must still exist');
+    assert.ok(
+      advisoryIndex < registryIndex,
+      'the advisory predicate must precede the generic registry predicate'
+    );
+    const advisory = plan.RUST_ENV_FAIL_SIGNATURES[advisoryIndex]!;
+    const registry = plan.RUST_ENV_FAIL_SIGNATURES[registryIndex]!;
+    const realSamples = [
+      'error: failed to fetch advisory database: error sending request for url (https://api.osv.dev)',
+      'failed to update advisory database',
+      'Error: failed to load advisory database',
+      'unable to update advisory database',
+      'could not load the advisory database',
+      'error loading advisory database',
+    ];
+    for (const sample of realSamples) {
+      assert.match(
+        sample,
+        new RegExp(advisory.pattern, 'm'),
+        `advisory predicate missed: ${sample}`
+      );
+      assert.doesNotMatch(
+        sample,
+        new RegExp(registry.pattern, 'm'),
+        `registry predicate captured an advisory failure: ${sample}`
+      );
+    }
+    assert.match(advisory.hint, /opt-in|waived/);
+
+    // First-match resolution over the ordered predicate list must pick the advisory hint.
+    const predicates = plan.RUST_ENV_FAIL_SIGNATURES.map((signature) =>
+      outputMatches(new RegExp(signature.pattern, 'm'), signature.hint)
+    );
+    const stderr = 'error: failed to update advisory database';
+    const matched = predicates.find((predicate) =>
+      predicate({ exitCode: 1, timedOut: false, stdout: '', stderr, output: stderr })
+    );
+    assert.match(matched?.hint ?? '', /opt-in|waived/);
+
     const commands = plan.RUST_ENV_FAIL_SIGNATURES.every(
       (entry) => !/cargo deny check bans licenses sources|deny\.toml/.test(entry.pattern)
     );

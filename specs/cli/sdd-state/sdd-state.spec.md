@@ -40,7 +40,7 @@ _Обзор пути от контракта к реализации и пров
 **Invariants:**
 
 - `FLOW_VERSION=v1` ⇔ `<root>/tasks/` — каталог (старая раскладка); роутер на этом halt'ит в миграцию
-- `READINESS=ready` ⇔ есть `package.json` + восемь required scripts + read-only `format`/`lint` + mutating repair leaves + canonical-order `fix` + `lint` достигает `gennady` + `gennady` установлен; объявленный optional `check` обязан быть read-only
+- `READINESS=ready` ⇔ для **node**-стека есть `package.json` + восемь required scripts + read-only `format`/`lint` + mutating repair leaves + canonical-order `fix` + `lint` достигает `gennady` + `gennady` установлен; объявленный optional `check` обязан быть read-only. Не-node стеки (`rust`/`golang`/`swift`) идут через свой readiness-адаптер: карточка `[READINESS]` печатает гейты стека (например, rust — `fix`, `type-check`, `test` при наличии `cargo`, `rustfmt` и `cargo-clippy` на `PATH`) и **не содержит** `package.json`, `# required-script`, `lint→gennady`, `check→verify-full`, `gennady-installed` — эти строки описывают только node gate model (см. D-ST019)
 - exit `0` снимок · `2` корень не директория · `4` лишние аргументы
 <!--/SECTION:MODULE_VISION-->
 
@@ -74,6 +74,15 @@ EXECUTION_READY=no
 AUTHORING_SCOPE=backend	READY=yes
 GATE_QUEUE=none
 NEXT=scaffold may create the declared bootstrap tickets; product execute remains blocked, and only an exact active GATE_QUEUE phase may run with setup verification
+
+# Тот же проект на стеке rust: карточка stack-aware, npm-кирпичи не печатаются.
+[READINESS]
+STACK=rust
+STACK_SOURCE=config:stack.use
+fix	✔
+type-check	✔
+test	✔
+READINESS=ready
 
 [SPEC_SCHEMA]
 VERSION=sdd-v2.schema-1
@@ -283,6 +292,12 @@ shared/sdd/         portal.ts · readiness.ts · gate-queue.ts · probe.ts · sp
 - **Status:** active · **Supersedes:** D-ST017
 - **Why:** распознавание временного manifest создавало скрытый nested review route и возвращало удалённую state machine. Команда теперь сообщает только flow version, portal/scopes, schema, readiness, gate queue и repository probe. Текущий approval определяют человекочитаемые маркеры в canonical artifacts и семантическая проверка модели.
 - **Risk accepted:** `sdd-state` не пытается механически доказать, устарело ли утверждение после смысловой правки; при сомнении authoring/scaffold сбрасывает marker в pending.
+
+### D-ST019 — Карточка `[READINESS]` stack-aware; npm-кирпичи только для node gate model
+
+- **Status:** active · **Extends:** D-ST016/D-ST018 (readiness остаётся структурным фактом)
+- **Why:** после появления стека `rust` (PR #135/#137) `sdd-state` печатал для него `package.json ✘`, пустой `# required-script` и probes `lint→gennady`/`check→verify-full`/`gennady-installed`, хотя readiness rust-адаптера их не читает. Это шум, который агент принимает за реальный gap и уходит патчить `package.json` вместо настройки стека. Теперь npm-строки печатаются только для node gate model (или когда стек не определён); для rust/golang/swift карточка показывает гейты адаптера и `READINESS` из его PATH-фактов, а setup-обязанность принадлежит задаче настройки этого стека.
+- **Risk accepted:** формат `[READINESS]` для двух моделей различается; потребители, парсящие конкретные npm-строки, должны читать их только для node-стека (единственный существующий потребитель — `readiness.directive`, обновлён в этой же поставке).
 
 </details>
 <!--/SECTION:MODULE_DECISION_LOG-->

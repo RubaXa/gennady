@@ -24,6 +24,13 @@
     handed-over command list for anything that FAILED when the agent tried it (typically dependency
     installs the corporate proxy 403s).
 
+    Stack-aware readiness: for a non-node stack (`rust`/`golang`/`swift`) the `[READINESS]` block
+    carries that adapter's own gates (rust: `fix`, `type-check`, `test` when `cargo`, `rustfmt` and
+    `cargo-clippy` are on `PATH`) and prints NO `package.json` / `# required-script` /
+    `lint→gennady` / `check→verify-full` / `gennady-installed` rows. Patching `package.json` below
+    applies only to the node gate model; for another stack the environment setup belongs to that
+    stack's own setup task and this flow does not invent npm bricks for it.
+
     Out of scope: choosing the real tool stack with a Decision Log (the infra branch), and the project
     portal (the root branch). This flow only makes the commands EXIST and runnable.
   </Mission>
