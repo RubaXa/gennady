@@ -1058,6 +1058,24 @@ describe('LintCommand', () => {
     const fakeCargo = join(bin, 'cargo');
     writeFileSync(fakeCargo, '#!/bin/sh\nexit 0\n');
     chmodSync(fakeCargo, 0o755);
+    const fakeRustfmt = join(bin, 'rustfmt');
+    writeFileSync(
+      fakeRustfmt,
+      [
+        '#!/bin/sh',
+        'last=""',
+        'for a in "$@"; do last="$a"; done',
+        'case "$last" in',
+        '  */lib.rs)',
+        '    printf "Diff in %s:1:\\n-a\\n+b\\n" "$last" >&2',
+        '    exit 1',
+        '    ;;',
+        'esac',
+        'exit 0',
+        '',
+      ].join('\n')
+    );
+    chmodSync(fakeRustfmt, 0o755);
     const previousPath = process.env.PATH;
     process.env.PATH = `${bin}:${previousPath ?? ''}`;
     try {
@@ -1106,6 +1124,8 @@ describe('LintCommand', () => {
         'node',
         'gennady',
         'lint',
+        '--exclude',
+        '**/skip.rs',
         join(crate, 'src'),
         '--exclude',
         '**/dirty.rs',

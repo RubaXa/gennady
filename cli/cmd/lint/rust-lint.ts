@@ -119,10 +119,12 @@ type CargoMetadata = {
   readonly workspace_members?: readonly string[];
 };
 
+/** @purpose Per-run memo of `cargo metadata` answers keyed by canonical package manifest. */
+type CargoMetadataCache = Map<string, CargoMetadata | null>;
+
 const FMT_DIFF = /^Diff in (.+?)(?: at line (\d+)|:(\d+)):?\s*$/;
 const SHORT_DIAGNOSTIC =
   /^(?<file>[^:]+\.rs):(?<line>\d+):(?<col>\d+):\s*(?<level>error|warning)(?:\[(?<code>[^\]]+)\])?:\s*(?<message>.+)$/;
-const FATAL_CARGO_OUTPUT = /^\s*error(?:\[[^\]]+\])?:\s/m;
 
 function normalizePath(path: string): string {
   const absolute = resolve(path);
@@ -271,9 +273,14 @@ function readCargoMetadata(
  *   package fails closed.
  * @param absoluteFile Absolute Rust source path.
  * @param [executor] Optional diagnostic executor; `cargo metadata` makes membership authoritative.
+ * @param [metadataCache] Per-run memo so one package pays for `cargo metadata` at most once.
  * @returns Cargo roots, package name and edition, or an exact teaching error.
  */
-export function cargoContextFor(absoluteFile: string, executor?: RustLintExecutor): CargoContext {
+export function cargoContextFor(
+  absoluteFile: string,
+  executor?: RustLintExecutor,
+  metadataCache?: CargoMetadataCache
+): CargoContext {
   let cursor = dirname(absoluteFile);
   let packageRoot: string | null = null;
   let packageManifest: string | null = null;
@@ -321,8 +328,16 @@ export function cargoContextFor(absoluteFile: string, executor?: RustLintExecuto
   }
   const inherited = sectionBody(workspaceManifest, 'workspace.package');
   const packageManifestPath = join(packageRoot, 'Cargo.toml');
-  const metadata =
-    executor === undefined ? null : readCargoMetadata(executor, packageManifestPath, workspaceRoot);
+  let metadata: CargoMetadata | null = null;
+  if (executor !== undefined && workspaceRoot !== packageRoot) {
+    const cacheKey = normalizePath(packageManifestPath);
+    if (metadataCache?.has(cacheKey) === true) {
+      metadata = metadataCache.get(cacheKey)!;
+    } else {
+      metadata = readCargoMetadata(executor, packageManifestPath, workspaceRoot);
+      metadataCache?.set(cacheKey, metadata);
+    }
+  }
   let edition: string | null = null;
   let membership: boolean | null = null;
   if (metadata !== null && metadata.packages !== undefined) {
@@ -439,7 +454,20 @@ function rustfmtObservation(
       message: `rustfmt --check reports a formatting diff in ${shown}. Run the project formatter (or re-run with --autofix) and commit the result; formatting is a required gate.`,
     };
   }
-  if (diffs.length > 0) return null;
+  if (diffs.length > 0) {
+    return {
+      file: shown,
+      line: 0,
+      col: 0,
+      severity: 'error',
+      code: ERR_CLI_LINT_RUSTFMT,
+      message: `rustfmt --check in \`${context.packageRoot}\` reported diffs for files outside the selected set (${diffs
+        .map((match) => displayPath(normalizePath(resolve(context.packageRoot, match[1]!)), cwd))
+        .join(
+          ', '
+        )}); per-file scope cannot be proven (skip_children was refused or ignored), so the observation is BLOCKED instead of clean.`,
+    };
+  }
   return {
     file: shown,
     line: 0,
@@ -587,13 +615,14 @@ export function lintRustFiles(files: readonly string[], options: RustLintOptions
   if (files.length === 0) return { errors, autoFixed, notes };
   const executor = options.executor ?? defaultRustLintExecutor;
   const cwd = resolve(options.cwd);
+  const metadataCache: CargoMetadataCache = new Map();
   const groups = new Map<
     string,
     { context: Extract<CargoContext, { workspaceRoot: string }>; selected: Set<string> }
   >();
   for (const file of files) {
     const absolute = absoluteTarget(file, cwd);
-    const context = cargoContextFor(absolute, executor);
+    const context = cargoContextFor(absolute, executor, metadataCache);
     if ('error' in context) {
       errors.push(manifestError(displayPath(absolute, cwd), context.error));
       continue;
@@ -670,15 +699,15 @@ export function lintRustFiles(files: readonly string[], options: RustLintOptions
       errors.push(...own);
       continue;
     }
-    if (all.length > 0) continue;
-    if (observation.status !== 0 && FATAL_CARGO_OUTPUT.test(output)) {
+    if (observation.status !== 0) {
+      const foreign = all.length;
       errors.push({
         file: displayPath(group.context.packageRoot, cwd),
         line: 0,
         col: 0,
         severity: 'error',
         code: ERR_CLI_LINT_RUST_CLIPPY,
-        message: `cargo clippy failed in \`${group.context.packageRoot}\` with exit ${String(observation.status)}: ${firstLine(output) || 'no diagnostic'}; a failing clippy observation is never a clean verdict.`,
+        message: `cargo clippy failed in \`${group.context.packageRoot}\` with exit ${String(observation.status)}: ${firstLine(output) || 'no diagnostic'}${foreign > 0 ? ` (${String(foreign)} diagnostic(s) target files outside the selected set)` : ''}; a failing clippy observation is never a clean verdict regardless of which file carries the diagnostic.`,
       });
     }
   }

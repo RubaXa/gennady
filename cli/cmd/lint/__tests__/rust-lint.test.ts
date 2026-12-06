@@ -95,7 +95,7 @@ describe('Rust lint runner', () => {
     assert.match(result.errors[0]!.message, /never clean/);
   });
 
-  it('observes only the selected files, not the whole workspace', () => {
+  it('never attributes a peer diagnostic to the selected file but still fails on it', () => {
     const { dir, file } = cargoPackage('scope');
     const other = join(dir, 'src', 'other.rs');
     writeFileSync(other, '//! other\n');
@@ -111,7 +111,14 @@ describe('Rust lint runner', () => {
       return failure(`${other}:1:1: error[clippy::nope]: peer file lint\n`);
     });
     const result = lintRustFiles([file], { autofix: false, cwd: root, executor });
-    assert.equal(result.errors.length, 0, 'diagnostics of non-selected files stay out');
+    assert.equal(result.errors.length, 1, 'a failing package observation is never clean');
+    assert.equal(result.errors[0]!.code, ERR_CLI_LINT_RUST_CLIPPY);
+    assert.equal(
+      result.errors[0]!.file.endsWith('other.rs'),
+      false,
+      'error is not authored by the peer'
+    );
+    assert.match(result.errors[0]!.message, /outside the selected set/);
   });
 
   it('repairs formatting from --emit stdout and re-observes, never the whole workspace', () => {
@@ -149,7 +156,7 @@ describe('Rust lint runner', () => {
     assert.ok(order.indexOf('fmt-check') > lastRepair, 'observation starts after the last repair');
   });
 
-  it('ignores rustfmt diffs of out-of-line modules outside the selected set', () => {
+  it('fails closed when rustfmt reports child-module diffs despite skip_children', () => {
     const { dir, file } = cargoPackage('child-scope');
     const peer = join(dir, 'src', 'peer.rs');
     writeFileSync(peer, '//! peer\n');
@@ -161,7 +168,64 @@ describe('Rust lint runner', () => {
       return { status: 0, stdout: `${file}:\n\n//! test\n`, stderr: '' };
     });
     const result = lintRustFiles([file], { autofix: false, cwd: root, executor });
-    assert.equal(result.errors.length, 0, "a child-module diff is not this file's error");
+    assert.equal(result.errors.length, 1);
+    assert.equal(result.errors[0]!.code, ERR_CLI_LINT_RUSTFMT);
+    assert.match(result.errors[0]!.message, /BLOCKED|outside the selected set/);
+  });
+
+  it('fails closed when clippy dirties only files outside the selected set', () => {
+    const { dir, file } = cargoPackage('peer-compile-error');
+    const peer = join(dir, 'src', 'peer.rs');
+    writeFileSync(peer, '//! peer\n');
+    const executor = new FakeExecutor((call) => {
+      if (call.command === 'rustfmt') return ok;
+      if (call.args[0] === 'metadata') return ok;
+      return failure(
+        `${peer}:3:9: error[E0308]: mismatched types\nerror: could not compile \`peer-compile-error\`\n`
+      );
+    });
+    const result = lintRustFiles([file], { autofix: false, cwd: root, executor });
+    assert.equal(result.errors.length, 1, 'a package compile error is never a clean verdict');
+    assert.equal(result.errors[0]!.code, ERR_CLI_LINT_RUST_CLIPPY);
+    assert.match(result.errors[0]!.message, /never a clean verdict/);
+  });
+
+  it('asks cargo metadata at most once per package', () => {
+    const workspace = join(root, 'ws-memo');
+    mkdirSync(join(workspace, 'member', 'src'), { recursive: true });
+    writeFileSync(join(workspace, 'Cargo.toml'), '[workspace]\nmembers = ["member"]\n');
+    writeFileSync(
+      join(workspace, 'member', 'Cargo.toml'),
+      '[package]\nname = "member"\nversion = "0.0.0"\n'
+    );
+    const first = join(workspace, 'member', 'src', 'lib.rs');
+    const second = join(workspace, 'member', 'src', 'peer.rs');
+    writeFileSync(first, '//! one\n');
+    writeFileSync(second, '//! two\n');
+    let metadataCalls = 0;
+    const executor = new FakeExecutor((call) => {
+      if (call.args[0] === 'metadata') {
+        metadataCalls += 1;
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            packages: [
+              {
+                id: 'path+member',
+                name: 'member',
+                edition: '2021',
+                manifest_path: join(workspace, 'member', 'Cargo.toml'),
+              },
+            ],
+            workspace_members: ['path+member'],
+          }),
+          stderr: '',
+        };
+      }
+      return ok;
+    });
+    lintRustFiles([first, second], { autofix: false, cwd: root, executor });
+    assert.equal(metadataCalls, 1);
   });
 
   it('writes back only the selected section when stdout also carries a child module', () => {

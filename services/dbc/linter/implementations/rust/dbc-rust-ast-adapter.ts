@@ -11,11 +11,63 @@ export type RustExportNamesResult =
   | { readonly ok: false; readonly error: string };
 
 const PUB_ITEM =
-  /^\s*pub\s+(?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)/;
+  /^\s*pub\s+(?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*fn\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 const PUB_DATA_ITEM =
-  /^\s*pub\s+(?:struct|enum|trait|union|type|const|static|mod)\s+([A-Za-z_][A-Za-z0-9_]*)/;
+  /^\s*pub\s+(?:struct|enum|trait|union|type|const|static|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 const PUB_USE = /^\s*pub\s+use\s+([^;]+);/;
-const CFG_ATTR = /^\s*#\s*\[\s*cfg\s*\([^\]]*?\)\s*\]\s*(.*)$/;
+
+/**
+ * @purpose Split one `#[cfg(...)]` attribute line into predicate body and trailing item text.
+ * @invariant Returns null unless the line starts with a cfg attribute whose parentheses and `]` close
+ *   on that same line; other attributes (derive, allow, …) are left untouched.
+ * @param line One source line.
+ * @returns Predicate body and the rest after the attribute, or null.
+ */
+function cfgAttribute(line: string): { body: string; rest: string } | null {
+  const trimmed = line.trimStart();
+  if (!trimmed.startsWith('#[')) return null;
+  const afterHash = trimmed.slice(2);
+  const head = /^cfg\s*\(/.exec(afterHash);
+  if (head === null) return null;
+  const open = 2 + head[0].length - 1;
+  let depth = 0;
+  let close = -1;
+  for (let index = open; index < trimmed.length; index += 1) {
+    const ch = trimmed[index]!;
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        close = index;
+        break;
+      }
+    }
+  }
+  if (close < 0) return null;
+  const rest = trimmed.slice(close + 1).trimStart();
+  if (!rest.startsWith(']')) return null;
+  return { body: trimmed.slice(open + 1, close), rest: rest.slice(1) };
+}
+
+/**
+ * @purpose Decide whether a cfg predicate can be true only with `test` enabled.
+ * @invariant `test` and `all(..., test, ...)` are test-only; `not(test)`, `any(test, ...)` and any
+ *   feature/target predicate can apply to production builds, so those items must never be stripped.
+ * @param body Raw text inside `cfg(...)`.
+ * @returns True when the item exists only in test builds.
+ */
+function isTestOnlyCfg(body: string): boolean {
+  const normalized = body.replace(/\s+/g, ' ').trim();
+  if (normalized === 'test') return true;
+  const all = /^all\s*\((.*)\)$/.exec(normalized);
+  if (all !== null) {
+    return all[1]!
+      .split(',')
+      .map((part) => part.trim())
+      .some((part) => part === 'test');
+  }
+  return false;
+}
 
 /** @purpose Strip line and block comments so commented-out declarations never count. */
 function stripComments(content: string): string {
@@ -60,12 +112,16 @@ function stripTestBlocks(content: string): string {
   };
   for (const line of lines) {
     if (state === 'code') {
-      const attribute = CFG_ATTR.exec(line);
+      const attribute = cfgAttribute(line);
       if (attribute === null) {
         kept.push(line);
         continue;
       }
-      const rest = attribute[1]!.trim();
+      if (!isTestOnlyCfg(attribute.body)) {
+        kept.push(attribute.rest.trim() === '' ? line : attribute.rest);
+        continue;
+      }
+      const rest = attribute.rest.trim();
       if (rest === '') {
         state = 'awaitItem';
         continue;
@@ -154,12 +210,12 @@ function collectUseNames(body: string, names: Set<string>): boolean {
   const addSegment = (segment: string): void => {
     const trimmed = segment.trim();
     if (trimmed === '' || trimmed === 'self' || trimmed === '_') return;
-    const alias = /^(.+?)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(trimmed);
+    const alias = /^(.+?)\s+as\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)$/.exec(trimmed);
     if (alias !== null) {
       if (alias[2] !== '_') names.add(alias[2]!);
       return;
     }
-    const last = lastPathSegment(trimmed);
+    const last = lastPathSegment(trimmed).replace(/^r#/, '');
     if (last === '*' || trimmed.endsWith('::*')) {
       star = true;
       return;
