@@ -50,9 +50,12 @@ export function check(
   for (const line of lines) {
     const trimmed = line.trim();
 
-    // The header must precede the first dependency declaration of either family.
+    // The header must precede the first dependency declaration of either family. Rust dependencies
+    // include restricted-visibility re-exports (`pub(crate) use …`, `pub(super) use …`) and modules.
     if (
-      family === 'ts' ? trimmed.startsWith('import ') : /^(?:pub\s+)?(?:use|mod)\s/.test(trimmed)
+      family === 'ts'
+        ? trimmed.startsWith('import ')
+        : /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:use|mod)\s/.test(trimmed)
     ) {
       break;
     }

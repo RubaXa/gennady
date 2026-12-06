@@ -16,18 +16,25 @@ const CYRILLIC_RE = /\p{Script=Cyrillic}/u;
  * @param content Source text to validate.
  * @param filePath File path for error messages.
  * @param [commentLanguage] Project `lint.commentLanguage`; defaults to `en`.
+ * @param [family] Source family; `rust` also treats `///` and `//!` doc comments as contracts.
  * @returns List of lint errors in ascending line order, empty when the language is allowed.
  */
 export function check(
   content: string,
   filePath: string,
-  commentLanguage: CommentLanguage = 'en'
+  commentLanguage: CommentLanguage = 'en',
+  family: 'ts' | 'rust' = 'ts'
 ): LintError[] {
   if (commentLanguage !== 'en') return [];
   const errors: LintError[] = [];
   const lines = content.split('\n');
 
   const jsDocRanges = collectJsDocRanges(lines);
+  if (family === 'rust') {
+    for (let index = 0; index < lines.length; index++) {
+      if (/^\s*\/\/[/!]/.test(lines[index] as string)) jsDocRanges.add(index);
+    }
+  }
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];

@@ -118,3 +118,28 @@ it('accepts a fully documented Rust file with no contract findings', () => {
   );
   assert.deepEqual(found, []);
 });
+
+it('flags Cyrillic inside Rust /// contracts when the project language is en', () => {
+  const content = [
+    '// @file: Probe helpers.',
+    '// @consumers: N/A',
+    '',
+    '/// Добавляет единицу.',
+    '/// @purpose Add one.',
+    '/// @returns The value.',
+    'pub fn add_one() -> u64 { 1 }',
+  ].join('\n');
+  const errors = check(content, 'src/lib.rs', OPTIONS);
+  assert.ok(
+    errors.some((error) => error.code === 'ERR_CLI_LINT_NON_ENGLISH' && error.line === 4),
+    errors.map((error) => `${error.line}:${error.code}`).join(',')
+  );
+});
+
+it('honours a resolved dbc exemption without disabling the other Rust contracts', () => {
+  const content = ['use std::fmt;', 'pub fn undeclared() -> u64 { 1 }'].join('\n');
+  const errors = check(content, 'src/lib.rs', { ...OPTIONS, dbcEnabled: false });
+  const found = errors.map((error) => error.code);
+  assert.ok(found.includes('ERR_CLI_LINT_MISSING_FILE'), found.join(','));
+  assert.ok(!found.includes('ERR_DBC_LINT_MISSING_CONTRACT'), found.join(','));
+});

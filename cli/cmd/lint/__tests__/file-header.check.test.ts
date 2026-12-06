@@ -102,4 +102,21 @@ describe('FileHeaderCheck', () => {
     assert.strictEqual(errors[1].code, ERR_CLI_LINT_MISSING_CONSUMERS);
     // #endregion END_EMPTY_FILE_TRIGGER_AND_ASSERT
   });
+
+  it('treats pub(crate) use and pub(super) use as Rust dependencies that end the header', () => {
+    const late = [
+      'pub(crate) use crate::inner::Thing;',
+      '// @file: Late.',
+      '// @consumers: N/A',
+    ].join('\n');
+    assert.ok(
+      check(late, 'src/lib.rs', 'rust').some((error) => error.code === 'ERR_CLI_LINT_MISSING_FILE')
+    );
+    const lateSuper = ['pub(super) mod inner;', '// @file: Late.', '// @consumers: N/A'].join('\n');
+    assert.ok(
+      check(lateSuper, 'src/lib.rs', 'rust').some(
+        (error) => error.code === 'ERR_CLI_LINT_MISSING_FILE'
+      )
+    );
+  });
 });

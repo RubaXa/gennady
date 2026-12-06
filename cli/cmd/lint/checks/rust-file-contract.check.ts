@@ -18,6 +18,8 @@ export interface RustFileContractOptions {
   readonly maxRegionComments: number;
   /** @purpose Project comment language; `en` flags Cyrillic in headers and contracts. */
   readonly commentLanguage: CommentLanguage;
+  /** @purpose False when a canonical file-level exemption covers the `dbc` check. */
+  readonly dbcEnabled?: boolean;
 }
 
 /**
@@ -37,10 +39,10 @@ export function check(
   return [
     ...checkFileHeader(content, filePath, 'rust'),
     ...checkAnchors(content, filePath),
-    ...checkLanguage(content, filePath, options.commentLanguage),
+    ...checkLanguage(content, filePath, options.commentLanguage, 'rust'),
     ...checkDisables(content, filePath),
     ...checkAnchorThin(content, filePath),
     ...checkRegionComment(content, filePath, options.maxRegionComments),
-    ...checkRustDbc(content, filePath),
+    ...(options.dbcEnabled === false ? [] : checkRustDbc(content, filePath)),
   ];
 }

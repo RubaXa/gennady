@@ -392,6 +392,13 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
     });
     logger.debug(`[LintCommand#run] [filtering → filtered] ${before} → ${files.length} file(s)`);
   }
+  if (rustFiles.length > 0 && excludeRegexes.length > 0) {
+    const rustCwd = resolve('.');
+    rustFiles = rustFiles.filter((file) => {
+      const rel = file.startsWith('/') ? relative(rustCwd, file) : file;
+      return !excludeRegexes.some((re) => re.test(rel));
+    });
+  }
   // #endregion END_EXCLUDE_FILTER
 
   // `lint.scope: owned` — legacy files no SDD spec or ticket owns are skipped, not reported.
@@ -415,6 +422,16 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
     }
   }
 
+  // Rust-only runs with `lint.scope=owned` must apply the same ownership filter; the block above
+  // only runs when TypeScript files were collected, and `files.length` must not gate Rust.
+  if (effectiveScope === 'owned' && rustFiles.length > 0) {
+    const ownedRust = selectOwnedLintFiles(
+      configRoot,
+      rustFiles.map((file) => resolve(file))
+    );
+    rustFiles = ownedRust.files;
+  }
+
   // Preserve the existing default CLI response; report policy provenance when it changes the run.
   if (scopeOverride || configuredScopeSource !== 'default' || lintConfig.scope !== 'all')
     console.log(
@@ -433,25 +450,6 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
   const allErrors: LintError[] = [...resolutionErrors, ...specLoadErrors];
   let totalAutoFixed = 0;
-  // #region START_RUST_CONTRACT_LOOP — invariant: .rs files get the same source contracts as .ts;
-  // cargo fmt/clippy observation follows separately and never replaces these findings
-  for (const filePath of rustFiles) {
-    try {
-      logger.debug(`[LintCommand#run] [linting → reading-rust] ${filePath}`);
-      const content = readFileSync(filePath, 'utf-8');
-      allErrors.push(
-        ...checkRustFileContract(content, filePath, {
-          maxRegionComments,
-          commentLanguage: lintConfig.commentLanguage,
-        })
-      );
-    } catch (cause) {
-      const error = lintReadError(filePath, cause);
-      allErrors.push(error);
-      logger.error(`[LintCommand#run] [reading-rust → failed] ${filePath}: ${error.message}`);
-    }
-  }
-  // #endregion END_RUST_CONTRACT_LOOP
   if (rustFiles.length > 0) {
     const rustResult = lintRustFiles(rustFiles, { autofix, cwd: configRoot });
     allErrors.push(...rustResult.errors);
@@ -468,26 +466,17 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
   const foundSpecPaths = new Set<string>();
   // #endregion END_RESOLVE_REFERENCES
 
-  // #region START_LINT_LOOP — invariant: autofix is followed by a complete read-only pass over
-  // freshly re-read bytes; no pre-fix content reaches the final report or inventory checks
-  for (const filePath of files) {
-    const absPath = resolve(filePath);
-
-    let content: string;
-    try {
-      logger.debug(`[LintCommand#run] [linting → reading] ${filePath}`);
-      content = readFileSync(absPath, 'utf-8');
-    } catch (cause) {
-      const error = lintReadError(filePath, cause);
-      allErrors.push(error);
-      logger.error(`[LintCommand#run] [reading → failed] ${filePath}: ${error.message}`);
-      continue;
-    }
-
-    const errorCountBefore = allErrors.length;
-    let filePermissions: ReadonlySet<'dbc' | 'inventory'> = new Set();
+  // #region START_RESOLVE_PERMISSIONS — invariant: a canonical file-level exemption is resolved once
+  // per file and reused by every check it covers (TS and Rust alike)
+  const resolveFilePermissions = (
+    absPath: string,
+    content: string,
+    displayPath: string
+  ): ReadonlySet<'dbc' | 'inventory'> => {
+    let permissions: ReadonlySet<'dbc' | 'inventory'> = new Set();
     const disable = findFileLintDisable(content);
-    if (disable) {
+    if (!disable) return permissions;
+    {
       exceptionCoverage ??= readSddCoverage(projectRoot, { kind: 'project' }, 'audit', {
         observeSources: false,
       });
@@ -512,24 +501,20 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
         : null;
       const document = proof?.ok ? readProvenRepoFile(proof.identity) : null;
       const permission = document?.ok
-        ? authorizeFileLintDisable(
-            content,
-            relative(projectRoot, absPath).split(sep).join('/'),
-            document.content
-          )
+        ? authorizeFileLintDisable(content, relativeFile, document.content)
         : {
             ok: false as const,
             detail:
               'Cannot prove one declaration owner agreeing with the header; repair File Mapping/targets before resolving the module Decision Log',
           };
       if (permission.ok) {
-        filePermissions = permission.checks;
+        permissions = permission.checks;
         console.log(
-          `EXEMPTED ${relative(projectRoot, absPath)} checks=${[...permission.checks].join(',')} decision=${permission.ref}; ownership, syntax and project tests remain required`
+          `EXEMPTED ${relativeFile} checks=${[...permission.checks].join(',')} decision=${permission.ref}; ownership, syntax and project tests remain required`
         );
       } else
         allErrors.push({
-          file: filePath,
+          file: displayPath,
           line: disable.line,
           col: 1,
           severity: 'error',
@@ -542,6 +527,54 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
               : ''),
         });
     }
+    return permissions;
+  };
+  // #endregion END_RESOLVE_PERMISSIONS
+
+  // #region START_RUST_CONTRACT_LOOP — invariant: .rs files get the same source contracts as .ts;
+  // cargo fmt/clippy observation ran earlier and never replaces these findings
+  for (const filePath of rustFiles) {
+    const absPath = resolve(filePath);
+    let content: string;
+    try {
+      logger.debug(`[LintCommand#run] [linting → reading-rust] ${filePath}`);
+      content = readFileSync(absPath, 'utf-8');
+    } catch (cause) {
+      const error = lintReadError(filePath, cause);
+      allErrors.push(error);
+      logger.error(`[LintCommand#run] [reading-rust → failed] ${filePath}: ${error.message}`);
+      continue;
+    }
+    const rustPermissions = resolveFilePermissions(absPath, content, filePath);
+    allErrors.push(
+      ...checkRustFileContract(content, filePath, {
+        maxRegionComments,
+        commentLanguage: lintConfig.commentLanguage,
+        dbcEnabled: !rustPermissions.has('dbc'),
+      })
+    );
+  }
+  // #endregion END_RUST_CONTRACT_LOOP
+
+  // #region START_LINT_LOOP — invariant: autofix is followed by a complete read-only pass over
+  // freshly re-read bytes; no pre-fix content reaches the final report or inventory checks
+  for (const filePath of files) {
+    const absPath = resolve(filePath);
+
+    let content: string;
+    try {
+      logger.debug(`[LintCommand#run] [linting → reading] ${filePath}`);
+      content = readFileSync(absPath, 'utf-8');
+    } catch (cause) {
+      const error = lintReadError(filePath, cause);
+      allErrors.push(error);
+      logger.error(`[LintCommand#run] [reading → failed] ${filePath}: ${error.message}`);
+      continue;
+    }
+
+    const errorCountBefore = allErrors.length;
+    const filePermissions = resolveFilePermissions(absPath, content, filePath);
+
     if (autofix) {
       const fixResult = await checkDbcContracts(
         content,

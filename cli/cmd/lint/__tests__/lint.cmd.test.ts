@@ -1037,4 +1037,77 @@ describe('LintCommand', () => {
       else process.env.FAKE_RUST_FILE = previousFile;
     }
   });
+
+  it('surfaces Rust source-contract errors through the lint command', async () => {
+    const crate = join(tmpDir, 'rust-contract-crate');
+    mkdirSync(join(crate, 'src'), { recursive: true });
+    writeFileSync(join(crate, 'Cargo.toml'), '[package]\nname = "demo"\nversion = "0.0.0"\n');
+    const rustFile = join(crate, 'src', 'lib.rs');
+    writeFileSync(rustFile, 'pub fn undocumented(value: u64) -> u64 { value }\n', 'utf-8');
+
+    const bin = join(tmpDir, 'rust-contract-cargo-bin');
+    mkdirSync(bin, { recursive: true });
+    const fakeCargo = join(bin, 'cargo');
+    writeFileSync(fakeCargo, '#!/bin/sh\nexit 0\n');
+    chmodSync(fakeCargo, 0o755);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${bin}:${previousPath ?? ''}`;
+    try {
+      const report = await mod.run(['node', 'gennady', 'lint', rustFile]);
+      assert.strictEqual(report.exitCode, 1, JSON.stringify(report.errors));
+      const codes = report.errors.map(({ code }) => code);
+      assert.ok(codes.includes('ERR_CLI_LINT_MISSING_FILE'), codes.join(','));
+      assert.ok(codes.includes('ERR_DBC_LINT_MISSING_CONTRACT'), codes.join(','));
+    } finally {
+      process.env.PATH = previousPath;
+    }
+  });
+
+  it('applies --exclude globs to Rust files as it does for TypeScript', async () => {
+    const crate = join(tmpDir, 'rust-exclude-crate');
+    mkdirSync(join(crate, 'src'), { recursive: true });
+    writeFileSync(join(crate, 'Cargo.toml'), '[package]\nname = "demo"\nversion = "0.0.0"\n');
+    writeFileSync(
+      join(crate, 'src', 'clean.rs'),
+      [
+        '// @file: Clean Rust file.',
+        '// @consumers: N/A',
+        '',
+        '/// Contract.',
+        '/// @purpose Probe.',
+        '/// @returns One.',
+        'pub fn one() -> u64 { 1 }',
+      ].join('\n')
+    );
+    writeFileSync(join(crate, 'src', 'dirty.rs'), 'pub fn dirty(value: u64) -> u64 { value }\n');
+
+    const bin = join(tmpDir, 'rust-exclude-cargo-bin');
+    mkdirSync(bin, { recursive: true });
+    const fakeCargo = join(bin, 'cargo');
+    writeFileSync(fakeCargo, '#!/bin/sh\nexit 0\n');
+    chmodSync(fakeCargo, 0o755);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${bin}:${previousPath ?? ''}`;
+    try {
+      const unfiltered = await mod.run(['node', 'gennady', 'lint', join(crate, 'src')]);
+      assert.ok(
+        unfiltered.errors.some((error) => error.file.endsWith('dirty.rs')),
+        JSON.stringify(unfiltered.errors)
+      );
+      const filtered = await mod.run([
+        'node',
+        'gennady',
+        'lint',
+        join(crate, 'src'),
+        '--exclude',
+        '**/dirty.rs',
+      ]);
+      assert.ok(
+        filtered.errors.every((error) => !error.file.endsWith('dirty.rs')),
+        JSON.stringify(filtered.errors)
+      );
+    } finally {
+      process.env.PATH = previousPath;
+    }
+  });
 });

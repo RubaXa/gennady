@@ -8,7 +8,7 @@ CLI-LINT
 
 ## 1. Module Vision
 
-Модуль `lint` — команда `gennady lint`: многослойная валидация TypeScript-файлов (file header, anchor-разметка, язык контрактов/хедеров, DBC-контракты, дисциплина отключений, лимит инвариантов, запрет anchor-разделителей в теле класса, минимальная наполненность регионов) с ESLint-совместимым выводом и autofix. Принимает файлы и директории — директории обходятся рекурсивно, собираются файлы поддерживаемых расширений (`.ts`, `.tsx`).
+Модуль `lint` — команда `gennady lint`: многослойная валидация TypeScript-файлов (file header, anchor-разметка, язык контрактов/хедеров, DBC-контракты, дисциплина отключений, лимит инвариантов, запрет anchor-разделителей в теле класса, минимальная наполненность регионов) с ESLint-совместимым выводом и autofix. Принимает файлы и директории — директории обходятся рекурсивно, собираются файлы поддерживаемых расширений (`.ts`, `.tsx`, `.rs`). Файлы Rust (`.rs`) проходят те же исходные контракты, что и TypeScript: заголовок, якоря, язык контрактов, дисциплина отключений, region-лимиты и `///`-DBC-контракты; `cargo fmt`/`cargo clippy` добавляются как внешняя наблюдаемость и не подменяют эти находки.
 
 → Parent scope: [../cli.spec.md](../cli.spec.md)
 
@@ -21,26 +21,28 @@ References в отчёте ошибок происходят из canonical `@sp
 
 _Это полный список сущностей модуля. Любое введение сущности execution-агентом помимо этого списка считается drift'ом и требует обновления spec._
 
-| Name                   | Type         | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ---------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LintCommand`          | Service      | CLI-обвязка: parseArgs, сбор файлов из директорий (рекурсивно), git scan (`--staged`), цикл по файлам, агрегация ошибок, резолвинг связанных spec/task файлов для ошибочных файлов, вывод в ESLint-формате                                                                                                                                                                                                                                                                                                                                                                                      |
-| `LintError`            | Value Object | Единый тип ошибки: `file`, `line`, `col`, `severity`, `code`, `message`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `LintOptions`          | Value Object | Опции запуска: `files` (абсолютные пути после `resolveTargets`), `autofix`, `gitMode`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `LintReport`           | Value Object | Результат линтинга: `errors`, `autoFixed`, `taskPaths`, `specPaths`, `exitCode`, `format()`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `FileHeaderCheck`      | Service      | Проверка `// @file:` и `// @consumers:` в начале файла                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `LanguageCheck`        | Service      | Проверка языка JSDoc-контрактов и file headers (`@file:`, `@consumers:`) по `lint.commentLanguage`: `en` (по умолчанию) — кириллица → `ERR_CLI_LINT_NON_ENGLISH`; `ru`, `any` — без ошибок.                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `LintConfig`           | Service      | Секция `lint` в `gennady.yaml` / `.gennadyrc`: строгая схема (`commentLanguage: en \| ru \| any`, `scope: all \| owned`), по умолчанию `en` / `all`; неизвестный ключ или значение → `ERR_CLI_LINT_BAD_CONFIG`, exit 4 до линтинга.                                                                                                                                                                                                                                                                                                                                                             |
-| `LintScope`            | Service      | `lint.scope: owned`: оставляет в выборке только файлы, которыми владеет SDD — заголовок `@spec`, запись File Mapping или Target File тикета; остальные пропускаются с одной строкой-счётчиком. Экспорт `selectOwnedLintFiles`, `OwnedLintSelection`, `LINT_SCOPES`, `LintScope`.                                                                                                                                                                                                                                                                                                                |
-| `AnchorCheck`          | Service      | Проверка парности и вложенности `// #region START/END`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `DbcContractCheck`     | Service      | Адаптер к `DbcTsLinter`: вызов `lint()` / `lintAndFix()` с контентом                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `DisablesCheck`        | Service      | Проверка дисциплины отключений TypeScript / линтера (`@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, `eslint-disable*`, `gennady-lint-disable`): каждый маркер обязан в той же строке нести (a) ссылку `D-\d+` на Decision Log, (b) purpose (≥ 8 непробельных символов после удаления маркера и токена `D-NNN`). Реализация политики D-007 из `cli.spec.md`.                                                                                                                                                                                                                                   |
-| `FileLintDisable`      | Service      | Файловый маркер `// gennady-lint-disable: <ACR>-DL-N <причина>` в ведущем блоке `//`-комментариев: предлагает исключение; только уникальное accepted решение декларационного владельца с exact file/checks разрешает соответствующие `DbcContractCheck`/`InventorySyncCheck`; остальные проверки, заголовок и `sdd-check` остаются. Экспорт `findFileLintDisable`, `FILE_LINT_DISABLE_MARKER`, `DECISION_LOG_REF_RE`, `MIN_DISABLE_PURPOSE_CHARS`.                                                                                                                                              |
-| `InvariantCountCheck`  | Service      | Проверка лимита инвариантов: подсчитывает `@invariant` в JSDoc-контрактах и `invariant:` в регион-комментариях на каждую экспортируемую сущность. Превышение порога → `ERR_CLI_LINT_TOO_MANY_INVARIANTS`.                                                                                                                                                                                                                                                                                                                                                                                       |
-| `AnchorClassBodyCheck` | Service      | Проверка, что `// #region START` / `// #endregion END` не находятся на уровне тела класса (между декларациями методов). Допустимы только внутри тел методов/функций/геттеров/сеттеров. Нарушение → `ERR_CLI_LINT_ANCHOR_AT_CLASS_BODY`.                                                                                                                                                                                                                                                                                                                                                         |
-| `AnchorThinCheck`      | Service      | Проверка минимальной наполненности регионов: внутри `#region START` / `#endregion END` должно быть ≥ 2 meaningful строк кода (не пустых, не комментариев, не маркеров региона). Регионы, оборачивающие только комментарии — ошибка с предложением оставить комментарий и убрать обёртку. Нарушение → `ERR_CLI_LINT_ANCHOR_TOO_THIN`.                                                                                                                                                                                                                                                            |
-| `WordCountCheck`       | Service      | Два семантических prose-budget: file headers (24) и JSDoc contracts (30). Синтаксис тега/параметра/типа и голые URL/path/reference/identifier не считаются прозой; multiline-описание принадлежит тегу до следующего тега/`*/`. Typed override имеет приоритет над legacy `--max-words`.                                                                                                                                                                                                                                                                                                        |
-| `RegionCommentCheck`   | Service      | Проверка количества комментариев в теле региона и длины START-аннотации. Считает любые `//` и `/*` строки внутри региона (исключая маркеры `#region`/`#endregion`). Аннотация на START-строке проверяется на лимит слов (по умолчанию 30, не настраивается). Комментарии в теле — абсолютный лимит (по умолчанию 3), настраивается через `--max-region-comments <n>`. Нарушения → `ERR_CLI_LINT_REGION_TOO_MANY_COMMENTS`, `ERR_CLI_LINT_REGION_START_ANNOTATION_TOO_LONG`. Вложенные регионы: комментарии внутренних регионов засчитываются внешним. Дополняет `AnchorThinCheck`, не заменяет. |
-| `InventorySyncCheck`   | Service      | Активируется с `--spec=<module-spec>` только для production targets. Recognized test targets продолжают обычный lint, но не участвуют в production Entity Inventory. Прямое направление: production-экспорт вне inventory → `ERR_CLI_LINT_INVENTORY_UNDECLARED`. Обратное: каждая сущность обязана иметь production-реализацию → `ERR_CLI_LINT_INVENTORY_UNIMPLEMENTED`; test-only export её не удовлетворяет. Deferral — только валидный active same-scope structural owner (D-018, D-019). Учитываются все формы ES-экспорта (D-027).                                                         |
+| Name                    | Type         | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LintCommand`           | Service      | CLI-обвязка: parseArgs, сбор файлов из директорий (рекурсивно), git scan (`--staged`), цикл по файлам, агрегация ошибок, резолвинг связанных spec/task файлов для ошибочных файлов, вывод в ESLint-формате                                                                                                                                                                                                                                                                                                                                                                                      |
+| `LintError`             | Value Object | Единый тип ошибки: `file`, `line`, `col`, `severity`, `code`, `message`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `LintOptions`           | Value Object | Опции запуска: `files` (абсолютные пути после `resolveTargets`), `autofix`, `gitMode`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `LintReport`            | Value Object | Результат линтинга: `errors`, `autoFixed`, `taskPaths`, `specPaths`, `exitCode`, `format()`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `FileHeaderCheck`       | Service      | Проверка `// @file:` и `// @consumers:` в начале файла; параметр `family` задаёт границу заголовка (`import` для TS, `use`/`mod` включая `pub(crate) use` для Rust)                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `LanguageCheck`         | Service      | Проверка языка JSDoc-контрактов и file headers (`@file:`, `@consumers:`) по `lint.commentLanguage`: `en` (по умолчанию) — кириллица → `ERR_CLI_LINT_NON_ENGLISH`; `ru`, `any` — без ошибок. В Rust дополнительно проверяются `///` и `//!` doc-комментарии (`family='rust'`).                                                                                                                                                                                                                                                                                                                   |
+| `LintConfig`            | Service      | Секция `lint` в `gennady.yaml` / `.gennadyrc`: строгая схема (`commentLanguage: en \| ru \| any`, `scope: all \| owned`), по умолчанию `en` / `all`; неизвестный ключ или значение → `ERR_CLI_LINT_BAD_CONFIG`, exit 4 до линтинга.                                                                                                                                                                                                                                                                                                                                                             |
+| `LintScope`             | Service      | `lint.scope: owned`: оставляет в выборке только файлы, которыми владеет SDD — заголовок `@spec`, запись File Mapping или Target File тикета; остальные пропускаются с одной строкой-счётчиком. Экспорт `selectOwnedLintFiles`, `OwnedLintSelection`, `LINT_SCOPES`, `LintScope`.                                                                                                                                                                                                                                                                                                                |
+| `AnchorCheck`           | Service      | Проверка парности и вложенности `// #region START/END`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `DbcContractCheck`      | Service      | Адаптер к `DbcTsLinter`: вызов `lint()` / `lintAndFix()` с контентом                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `DisablesCheck`         | Service      | Проверка дисциплины отключений TypeScript / линтера (`@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, `eslint-disable*`, `gennady-lint-disable`): каждый маркер обязан в той же строке нести (a) ссылку `D-\d+` на Decision Log, (b) purpose (≥ 8 непробельных символов после удаления маркера и токена `D-NNN`). Реализация политики D-007 из `cli.spec.md`.                                                                                                                                                                                                                                   |
+| `FileLintDisable`       | Service      | Файловый маркер `// gennady-lint-disable: <ACR>-DL-N <причина>` в ведущем блоке `//`-комментариев: предлагает исключение; только уникальное accepted решение декларационного владельца с exact file/checks разрешает соответствующие `DbcContractCheck`/`InventorySyncCheck`; остальные проверки, заголовок и `sdd-check` остаются. Экспорт `findFileLintDisable`, `FILE_LINT_DISABLE_MARKER`, `DECISION_LOG_REF_RE`, `MIN_DISABLE_PURPOSE_CHARS`.                                                                                                                                              |
+| `InvariantCountCheck`   | Service      | Проверка лимита инвариантов: подсчитывает `@invariant` в JSDoc-контрактах и `invariant:` в регион-комментариях на каждую экспортируемую сущность. Превышение порога → `ERR_CLI_LINT_TOO_MANY_INVARIANTS`.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `AnchorClassBodyCheck`  | Service      | Проверка, что `// #region START` / `// #endregion END` не находятся на уровне тела класса (между декларациями методов). Допустимы только внутри тел методов/функций/геттеров/сеттеров. Нарушение → `ERR_CLI_LINT_ANCHOR_AT_CLASS_BODY`.                                                                                                                                                                                                                                                                                                                                                         |
+| `AnchorThinCheck`       | Service      | Проверка минимальной наполненности регионов: внутри `#region START` / `#endregion END` должно быть ≥ 2 meaningful строк кода (не пустых, не комментариев, не маркеров региона). Регионы, оборачивающие только комментарии — ошибка с предложением оставить комментарий и убрать обёртку. Нарушение → `ERR_CLI_LINT_ANCHOR_TOO_THIN`.                                                                                                                                                                                                                                                            |
+| `WordCountCheck`        | Service      | Два семантических prose-budget: file headers (24) и JSDoc contracts (30). Синтаксис тега/параметра/типа и голые URL/path/reference/identifier не считаются прозой; multiline-описание принадлежит тегу до следующего тега/`*/`. Typed override имеет приоритет над legacy `--max-words`.                                                                                                                                                                                                                                                                                                        |
+| `RegionCommentCheck`    | Service      | Проверка количества комментариев в теле региона и длины START-аннотации. Считает любые `//` и `/*` строки внутри региона (исключая маркеры `#region`/`#endregion`). Аннотация на START-строке проверяется на лимит слов (по умолчанию 30, не настраивается). Комментарии в теле — абсолютный лимит (по умолчанию 3), настраивается через `--max-region-comments <n>`. Нарушения → `ERR_CLI_LINT_REGION_TOO_MANY_COMMENTS`, `ERR_CLI_LINT_REGION_START_ANNOTATION_TOO_LONG`. Вложенные регионы: комментарии внутренних регионов засчитываются внешним. Дополняет `AnchorThinCheck`, не заменяет. |
+| `RustFileContractCheck` | Service      | Bundle исходных контрактов для `.rs`: заголовок (`family='rust'`), якоря, язык, дисциплина отключений, region-лимиты и `///`-DBC; DBC-часть можно отключить только разрешённым файловым исключением (`dbcEnabled: false`).                                                                                                                                                                                                                                                                                                                                                                      |
+| `RustDbcContractCheck`  | Service      | Адаптер к `lintRustDocs`: переводит находки Rust-контрактов в `LintError`; переиспользует те же коды `ERR_DBC_LINT_*`, что и TypeScript.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `InventorySyncCheck`    | Service      | Активируется с `--spec=<module-spec>` только для production targets. Recognized test targets продолжают обычный lint, но не участвуют в production Entity Inventory. Прямое направление: production-экспорт вне inventory → `ERR_CLI_LINT_INVENTORY_UNDECLARED`. Обратное: каждая сущность обязана иметь production-реализацию → `ERR_CLI_LINT_INVENTORY_UNIMPLEMENTED`; test-only export её не удовлетворяет. Deferral — только валидный active same-scope structural owner (D-018, D-019). Учитываются все формы ES-экспорта (D-027).                                                         |
 
 ## 3. Entity Surfaces
 
@@ -107,9 +109,9 @@ _Это полный список сущностей модуля. Любое в
 ### `FileHeaderCheck`
 
 - **Type:** Service
-- **Purpose:** Проверка наличия `// @file:` и `// @consumers:` в начале TypeScript-файла (до первого `import`).
+- **Purpose:** Проверка наличия `// @file:` и `// @consumers:` в начале файла (до первой зависимости выбранного семейства).
 - **Public Operations:**
-  - `check(content: string, filePath: string) → LintError[]` — проверить контент файла
+  - `check(content: string, filePath: string, family?: 'ts' \| 'rust') → LintError[]` — проверить контент файла; `rust` завершает заголовок на `use`/`mod`, включая `pub(crate) use` и `pub(super) use`
 - **Lifecycle:** stateless; pure function
 - **Errors & Degradation:** Не кидает исключений. Отсутствие `// @file:` → `ERR_CLI_LINT_MISSING_FILE`. Отсутствие `// @consumers:` → `ERR_CLI_LINT_MISSING_CONSUMERS`.
 - **Consumers:**
@@ -145,7 +147,7 @@ _Это полный список сущностей модуля. Любое в
 - **Type:** Service
 - **Purpose:** Проверка языка: JSDoc-контракты (DbC: `@purpose`, `@implements`, `@invariant`, `@param`, `@returns`, `@consumer`, `@sideEffect`) и file headers (`// @file:`, `// @consumers:`) по языку комментариев проекта `lint.commentLanguage`. При `en` (по умолчанию) кириллица → ошибка; при `ru` разрешены русский и английский; при `any` проверка не выполняется.
 - **Public Operations:**
-  - `check(content: string, filePath: string, commentLanguage?: CommentLanguage) → LintError[]` — проверить контент файла; `commentLanguage` по умолчанию `en`
+  - `check(content: string, filePath: string, commentLanguage?: CommentLanguage, family?: 'ts' \| 'rust') → LintError[]` — `rust` дополнительно считает `///` и `//!` контрактами — проверить контент файла; `commentLanguage` по умолчанию `en`
 - **Lifecycle:** stateless; pure function
 - **Errors & Degradation:** Не кидает исключений. При `en` каждый кириллический символ в file header и первый кириллический символ в каждой строке JSDoc-блока → `ERR_CLI_LINT_NON_ENGLISH`; при `ru` и `any` ошибок нет. Обычные `//` комментарии и строковые литералы не проверяются.
 - **Consumers:**
@@ -205,6 +207,30 @@ _Это полный список сущностей модуля. Любое в
   - Internal: `DisablesCheck`, `DbcContractCheck`, `InventorySyncCheck`
   - External: N/A
 
+### `RustFileContractCheck`
+
+- **Type:** Service
+- **Purpose:** Прогнать над одним `.rs` тот же набор исходных контрактов, что TypeScript получает в `LintCommand`: `FileHeaderCheck(family='rust')`, `AnchorCheck`, `LanguageCheck(family='rust')`, `DisablesCheck`, `AnchorThinCheck`, `RegionCommentCheck` и `RustDbcContractCheck`.
+- **Public Operations:**
+  - `check(content: string, filePath: string, options: RustFileContractOptions) → LintError[]` — `options.maxRegionComments`, `options.commentLanguage`, `options.dbcEnabled`
+- **Lifecycle:** stateless; pure function
+- **Errors & Degradation:** Не кидает исключений; находки — обычные `LintError`
+- **Consumers:**
+  - Internal: `LintCommand`
+  - External: N/A
+
+### `RustDbcContractCheck`
+
+- **Type:** Service
+- **Purpose:** Тонкий адаптер `lintRustDocs` → `LintError[]`: те же правила контрактов, что у TypeScript (missing contract, `@param`/`@returns`, порядок), поверх структурного Rust-парсера.
+- **Public Operations:**
+  - `check(content: string, filePath: string) → LintError[]`
+- **Lifecycle:** stateless; pure function
+- **Errors & Degradation:** Не кидает исключений; непарсибельная экспортируемая декларация даёт `ERR_DBC_LINT_PARSE_FAILED`, а не тихий clean
+- **Consumers:**
+  - Internal: `RustFileContractCheck`
+  - External: N/A
+
 ### Value Objects
 
 | Name                      | Key Properties                                                                                                                                                 |
@@ -251,7 +277,7 @@ ERR_CLI_LINT_INVENTORY_REVERSE_NEEDS_SPEC = 'ERR_CLI_LINT_INVENTORY_REVERSE_NEED
 
 #### Service: `FileHeaderCheck`
 
-- **Purpose:** Проверка file header в TypeScript-файле: наличие `// @file:` и `// @consumers:`.
+- **Purpose:** Проверка file header: наличие `// @file:` и `// @consumers:`; граница заголовка задаётся семейством.
 - **Consumers:**
   - Internal: `LintCommand`
   - External: N/A
@@ -269,7 +295,8 @@ ERR_CLI_LINT_INVENTORY_REVERSE_NEEDS_SPEC = 'ERR_CLI_LINT_INVENTORY_REVERSE_NEED
   - Отсутствие `// @file:` → `ERR_CLI_LINT_MISSING_FILE`
   - Отсутствие `// @consumers:` → `ERR_CLI_LINT_MISSING_CONSUMERS`
 - Invariants:
-  - Проверяет только строки до первого `import`
+  - `family='ts'`: проверяет только строки до первого `import`
+  - `family='rust'`: проверяет только строки до первого `use`/`mod`, включая `pub(crate) use` и `pub(super) use`
   - Не кидает исключений
 
 #### Service: `AnchorCheck`
@@ -559,6 +586,50 @@ ERR_CLI_LINT_INVENTORY_REVERSE_NEEDS_SPEC = 'ERR_CLI_LINT_INVENTORY_REVERSE_NEED
   - Чистая функция, не зависит от внешнего состояния
   - Не кидает исключений
 
+#### Service: `RustFileContractCheck`
+
+- **Purpose:** Полный набор исходных контрактов для одного расшаренного `.rs`-файла.
+- **Consumers:**
+  - Internal: `LintCommand`
+  - External: N/A
+- **Runtime Backing:** `real-runtime`
+- **Verification Levels:** `unit`, `integration`
+
+**Contract (DbC):**
+
+- Preconditions:
+  - `content` — текст `.rs`-файла
+  - `filePath` — путь для диагностик
+  - `options.dbcEnabled` по умолчанию `true`
+- Postconditions:
+  - Заголовок, якоря, язык, disables, region-лимиты и `///`-DBC выполняются в порядке, перечисленном в Entity Inventory
+  - `options.dbcEnabled === false` убирает только `ERR_DBC_LINT_*`, остальные контракты остаются
+  - Cyrillic в `///`/`//!` при `commentLanguage='en'` → `ERR_CLI_LINT_NON_ENGLISH`
+- Invariants:
+  - Чистая функция, не кидает исключений
+  - Не читает файл с диска
+
+#### Service: `RustDbcContractCheck`
+
+- **Purpose:** DBC-контракты для Rust.
+- **Consumers:**
+  - Internal: `RustFileContractCheck`
+  - External: N/A
+- **Runtime Backing:** `real-runtime`
+- **Verification Levels:** `unit`
+
+**Contract (DbC):**
+
+- Preconditions:
+  - `content` — текст `.rs`-файла
+- Postconditions:
+  - Экспортируемая сущность без `///`/`/**`/`#[doc = "..."]` → `ERR_DBC_LINT_MISSING_CONTRACT`
+  - Функции требуют `@param` для именованных параметров и `@returns` для не-unit возврата; trait-методы и `pub`-поля struct — сущности с контрактами
+  - `@param`-порядок сверяется только при равных наборах (как в TypeScript)
+- Invariants:
+  - Структурный парсер маскирует литералы/комментарии и балансирует скобки, поэтому многострочные сигнатуры и generics не дают ложных находок
+  - `#[cfg(test)]`, `#[cfg(any(test…))]`, `#[cfg(all(test…))]`-блоки пропускаются целиком
+
 ## 5. Public Options & Policies
 
 | Option                  | Bound to                                        | Status        |
@@ -812,6 +883,26 @@ cli/cmd/lint/
 | UT-22 | Относительный путь → нормализация                                     | Все пути в `files` — абсолютные                                                     |
 | UT-23 | Пробелы в путях                                                       | Корректная обработка                                                                |
 | UT-24 | Кириллица в путях                                                     | Корректная обработка                                                                |
+
+### Unit: Rust source contracts (`rust-file-contract.check.test.ts`, `dbc-rust-doc-linter.test.ts`)
+
+| ID    | Сценарий                                      | Ожидаемый результат                              |
+| ----- | --------------------------------------------- | ------------------------------------------------ |
+| RT-01 | `pub fn` без `///`                            | `ERR_DBC_LINT_MISSING_CONTRACT`                  |
+| RT-02 | Многострочная сигнатура с `@param`/`@returns` | ошибок нет                                       |
+| RT-03 | Generics, `impl Fn(...)->...` и `where`       | параметры и возврат разобраны без ложных находок |
+| RT-04 | raw identifier `r#match`/`r#type`             | имя и параметр без `r#`                          |
+| RT-05 | `#[cfg(test)]`-блок со скобками в строках     | остаток файла не скрыт, ложных ошибок нет        |
+| RT-06 | stacked attrs и `{` на следующей строке       | блок пропущен                                    |
+| RT-07 | `cfg(any(test,…))`/`cfg(all(test,…))`         | блок пропущен; `cfg(not(test))` не пропускается  |
+| RT-08 | trait-метод без контракта                     | `ERR_DBC_LINT_MISSING_CONTRACT`                  |
+| RT-09 | `pub`-поле struct без контракта               | `ERR_DBC_LINT_MISSING_CONTRACT`                  |
+| RT-10 | `/** */` и `#[doc = "..."]`                   | считаются контрактом                             |
+| RT-11 | `_`-параметр и tuple-паттерн                  | не требуют `@param`                              |
+| RT-12 | дубликат `@param`                             | без лишнего `PARAM_ORDER`                        |
+| RT-13 | непарсибельный `pub`-итем                     | `ERR_DBC_LINT_PARSE_FAILED`, не clean            |
+| RT-14 | `--exclude` для `.rs`                         | исключённый файл не проверяется                  |
+| RT-15 | `pub(crate) use` в header                     | заголовок после него не засчитывается            |
 
 ### Integration: `lint.cmd.test.ts` (CLI-обвязка)
 
@@ -1084,6 +1175,8 @@ cli/cmd/lint/
 - D-026 (module) — Проверка только файлов, которыми владеет SDD. **Was:** lint проверял каждый выбранный файл, поэтому в существующем большом проекте `gennady lint <каталог>` (и `npm run check`) краснел на сотнях неразмеченных файлов, которые ещё никто не взял в SDD; внедрение начиналось с огромного диффа с заголовками и контрактами чужого кода. **Now:** `lint.scope: owned` в `gennady.yaml` оставляет только файлы с `// @spec:`, из File Mapping или из Target Files тикета; по умолчанию `all`, без конфига поведение не меняется. **Rejected:** пропускать файл просто по отсутствию `@spec` — удаление одной строки выключало бы lint для файла, который спека по-прежнему объявляет, а новый файл без заголовка молча выпадал бы; делать `owned` поведением по умолчанию — самому gennady и новым проектам нужна строгая проверка. Файл, который уже принадлежит модулю, но слишком дорог для полной разметки, по-прежнему исключается явным маркером `gennady-lint-disable` с ссылкой на Decision Log.
 - D-027 (module) — Обратная сверка понимает все формы ES-экспорта. **Was:** экспорты брались из сущностей DbC-адаптера, поэтому `export { a }`, `export default x`, реэкспорты, второй декларатор `export const a = 1, b = 2` и безымянный default не попадали в реализованное; сверка требовала удалить из Entity Inventory реально существующие сущности, а агент удалял строки. **Now:** `DbcTsAstAdapter.parseExportNames` перечисляет имена всех форм; безымянный default сопоставляется по пометке `Default Export: <path>`; файл с `export *` или ошибкой разбора даёт предупреждение `INVENTORY_UNVERIFIABLE` вместо ошибки; текст `UNIMPLEMENTED` прямо говорит проверить формы экспорта до удаления строки. **Rejected:** разрешать `export *` по графу модулей — нужен резолвер путей и алиасов, а цель сверки — расхождение спеки, а не сборка; сопоставлять безымянный default по имени файла — неоднозначно и молча засчитывает чужое. **Risk accepted:** сущность, которую может реэкспортировать `export *`, не проверяется, пока файл с `export *` в сканировании.
 - D-028 (module) — JS-файлы модуля участвуют в обратной сверке описи. **Was:** lint принимал только `.ts`/`.tsx`, поэтому сущности из `.js`-файлов File Mapping (легаси-хелперы в смешанном проекте) никогда не считались реализованными, и `--inventory-reverse` требовал удалить их строки из Entity Inventory. **Now:** при `--inventory-reverse` явно переданные `.js`/`.mjs`/`.cjs`/`.jsx` читаются только ради имён экспорта; заголовок, контракты и прочие проверки к ним не применяются, поэтому легаси-код не нужно размечать. **Rejected:** линтить JS как TS — контракты и заголовки в легаси-JS никто не писал, сверка стала бы красной на каждом файле; убирать JS-строки из Entity Inventory — опись перестала бы описывать модуль. **Risk accepted:** JS-файл, переданный без `--inventory-reverse`, остаётся неподдерживаемой целью.
+- D-029 (module) — Rust-файлы получают те же исходные контракты, что TypeScript. **Was:** `.rs` обрабатывался только внешней наблюдаемостью (`cargo fmt`/`clippy`), а собственные проверки (`@file`/`@consumers`, якоря, язык, дисциплина отключений, region-лимиты, DBC) на Rust не распространялись, и `--exclude`/`scope=owned` фильтровали только `files`, не `rustFiles`. **Now:** `RustFileContractCheck` собирает тот же bundle; Rust-DBC — структурный парсер `parseRustEntities`/`lintRustDocs` с маскированием литералов и комментариев, балансом скобок (многострочные сигнатуры, generics, raw identifiers, same-line attributes), token-осознанным `cfg(test)` и явным `ERR_DBC_LINT_PARSE_FAILED` вместо skip. **Rejected:** игнорировать Rust в lint — тогда `gennady lint` на Rust-проекте даёт ложный clean. **Risk accepted:** inherent `impl`-методы пока не считаются контрактными сущностями (trait-методы и `pub`-поля — да); отступление зафиксировано здесь. **Diagnostics:** находки по тегам указывают на строку контракта, `MISSING_CONTRACT` — на строку декларации.
+- D-030 (module) — Файловое исключение действует и на Rust-DBC. **Was:** `authorizeFileLintDisable` возвращал `dbc`-разрешение, но Rust-путь его не читал, поэтому разрешённый файл всё равно краснел на `///`-контрактах. **Now:** разрешение резолвится один раз (`resolveFilePermissions`) до обоих циклов и передаётся в `dbcEnabled`; остальные Rust-контракты остаются обязательными. **Risk:** нет — разрешение по-прежнему требует canonical accepted decision с exact file/checks.
 - Все архитектурные решения — на уровне scope (D-001, D-002 в `cli.spec.md`).
 
 ## 8. Inter-Module Dependencies
