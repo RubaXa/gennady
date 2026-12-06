@@ -62,13 +62,14 @@ Narrowing checks the owning crates only — dependents are covered by the whole-
 gates, in order. Every gate argv below is a read-only observation. The only writer they declare is
 the `fmt` gate's separate `fixer`, which runs only when the `fix` phase-ladder command is asked for.
 
-| gate     | command                                                          | notes                                                 |
-| -------- | ---------------------------------------------------------------- | ----------------------------------------------------- |
-| `fmt`    | `cargo fmt --all -- --check`                                     | fixer: `cargo fmt --all`                              |
-| `check`  | `cargo check --workspace --all-targets --locked`                 |                                                       |
-| `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |                                                       |
-| `test`   | `cargo test --workspace --locked`                                | `cargo nextest run --workspace --locked` with nextest |
-| `deny`   | `cargo deny check`                                               | planned only when a root `deny.toml` exists           |
+| gate         | command                                                          | notes                                                                                     |
+| ------------ | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `fmt`        | `cargo fmt --all -- --check`                                     | fixer: `cargo fmt --all`                                                                  |
+| `check`      | `cargo check --workspace --all-targets --locked`                 |                                                                                           |
+| `clippy`     | `cargo clippy --workspace --all-targets --locked -- -D warnings` |                                                                                           |
+| `test`       | `cargo test --workspace --locked`                                | `cargo nextest run --workspace --locked` with nextest                                     |
+| `deny`       | `cargo deny check bans licenses sources`                         | planned only when a root `deny.toml` exists; offline-safe                                 |
+| `advisories` | `cargo deny check advisories`                                    | opt-in `network` slice only; needs the advisory DB over the network; never part of `full` |
 
 The read-only cargo gates pass `--locked` (via `-p <crate>` when narrowed): a stale or missing
 `Cargo.lock` fails the gate instead of being silently created or rewritten. `fmt` cannot take it —
@@ -87,6 +88,7 @@ One immutable DAG:
 
 ```text
 clippy-fix → format-fix → fmt → check → clippy → test ─┬→ deny
+                                                       ├→ advisories   (opt-in, network)
                                                        ├→ integration
                                                        └→ coverage
 ```
@@ -105,6 +107,11 @@ clippy-fix → format-fix → fmt → check → clippy → test ─┬→ deny
   READY without YAML when the tools are present; the five read-only gate argv above are exactly
   its observation part.
 - `deny` is `not-applicable` (skipped, not blocked) without a root `deny.toml`.
+- `advisories` is the single rust observation that needs the network (the advisory database).
+  It is deliberately **outside every default selector** — `code`, `unit`, `supply-chain` and
+  `full` never select it — so the blocking SDD gate stays offline-safe. It runs only through the
+  explicit opt-in `network` slice (`gennady verify --phase network`, or a project overlay that
+  selects the `network` tag); it is `not-applicable` without a root `deny.toml`.
 - `integration` and `coverage` have no universal cargo identity: they are commandless and
   `BLOCKED` until the project sets `verify.presets.rust.steps.<id>.command`, and they stay outside
   `full`.
@@ -125,6 +132,24 @@ runs `cargo clippy --fix`, so cargo+rustfmt alone would claim a repair that cann
 A missing cargo subcommand or rustup component, a pinned toolchain that is not installed, and an
 unreachable crates registry are `ENV_FAIL` signatures with a concrete repair; an ordinary compile,
 lint or test failure is `FAIL`.
+
+## Offline contract
+
+The default zero-YAML gate — including the SDD phase ladder and `full` — performs no network I/O:
+`cargo fmt/check/clippy/test|nextest` run `--locked` against the existing lockfile, and `deny`
+checks only `bans`, `licenses` and `sources`, which read local manifests and the local
+`deny.toml`/registry cache.
+
+The vulnerability database is the one check that cannot be honest offline. It is therefore a
+separate, explicit step (`advisories`, `network` slice), never selected silently:
+
+- running the `network` slice offline fails at the environment level with a dedicated hint
+  (advisory DB unreachable) — a visible `ENV_FAIL`, never a fabricated pass;
+- a project that wants advisories as a normal gate opts in with a selector/phase overlay, and a
+  project that does not want them can record an explicit waiver:
+  `verify.presets.rust.steps.advisories.enabled: false` with a `reason` — the standard visible
+  `WAIVED`/`DEGRADED` projection, no silent skip;
+- the blocking SDD gate never depends on the network because it never selects `network`.
 
 ## Receipt environment
 

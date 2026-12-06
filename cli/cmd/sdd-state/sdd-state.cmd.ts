@@ -119,7 +119,7 @@ export async function run(rawArgs: string[]): Promise<StateOutcome> {
 
   // #region START_DIRECTIVES_GATE — invariant: sdd-state is the ONLY command that checks the install is
   // intact. The project-root copy is the one skills actually read, so a complete package under
-  // node_modules must never mask a stale or absent materialized flow. Install, then `sync-skills`.
+  // node_modules must never mask a stale or absent materialized flow. Install, then `sync`.
   const nodeModulesPkgDir = join(root, 'node_modules', 'gennady');
   const rootDirectivesStatus = checkDirectivesLocation(join(root, SDD_V2_SUBDIR));
   if (rootDirectivesStatus.missing.length > 0) {
