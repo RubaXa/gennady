@@ -75,6 +75,7 @@ import { globToRegex } from './checks/utils/glob-match.ts';
 import { gennadyLintSourcePolicy } from '../../../shared/common/gennady-lint-source-policy.ts';
 import { isGennadyLintTarget, isGennadyRustTarget } from './lint-source-policy.ts';
 import { lintRustFiles } from './rust-lint.ts';
+import { check as checkRustFileContract } from './checks/rust-file-contract.check.ts';
 
 const LINT_USAGE =
   'usage: gennady lint [paths...] [--staged] [--scope=all] [--autofix] [--include-all] [--include-tests] [--verbose] [--max-invariants=N] [--exclude=GLOB] [--max-words=N] [--max-header-words=N] [--max-contract-words=N] [--max-region-comments=N] [--spec=PATH] [--inventory-reverse=DIR]';
@@ -432,6 +433,25 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
   const allErrors: LintError[] = [...resolutionErrors, ...specLoadErrors];
   let totalAutoFixed = 0;
+  // #region START_RUST_CONTRACT_LOOP — invariant: .rs files get the same source contracts as .ts;
+  // cargo fmt/clippy observation follows separately and never replaces these findings
+  for (const filePath of rustFiles) {
+    try {
+      logger.debug(`[LintCommand#run] [linting → reading-rust] ${filePath}`);
+      const content = readFileSync(filePath, 'utf-8');
+      allErrors.push(
+        ...checkRustFileContract(content, filePath, {
+          maxRegionComments,
+          commentLanguage: lintConfig.commentLanguage,
+        })
+      );
+    } catch (cause) {
+      const error = lintReadError(filePath, cause);
+      allErrors.push(error);
+      logger.error(`[LintCommand#run] [reading-rust → failed] ${filePath}: ${error.message}`);
+    }
+  }
+  // #endregion END_RUST_CONTRACT_LOOP
   if (rustFiles.length > 0) {
     const rustResult = lintRustFiles(rustFiles, { autofix, cwd: configRoot });
     allErrors.push(...rustResult.errors);

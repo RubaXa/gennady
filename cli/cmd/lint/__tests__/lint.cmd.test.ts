@@ -980,7 +980,19 @@ describe('LintCommand', () => {
     mkdirSync(join(crate, 'src'), { recursive: true });
     writeFileSync(join(crate, 'Cargo.toml'), '[package]\nname = "demo"\nversion = "0.0.0"\n');
     const rustFile = join(crate, 'src', 'lib.rs');
-    writeFileSync(rustFile, 'pub fn demo() {}\n', 'utf-8');
+    writeFileSync(
+      rustFile,
+      [
+        '// @file: Demo library.',
+        '// @consumers: N/A',
+        '',
+        '/// Shows a documented unit function.',
+        '/// @purpose Demonstrate the contract-clean fixture.',
+        'pub fn demo() {}',
+        '',
+      ].join('\n'),
+      'utf-8'
+    );
 
     const bin = join(tmpDir, 'fake-cargo-bin');
     mkdirSync(bin, { recursive: true });

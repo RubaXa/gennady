@@ -11,9 +11,14 @@ import { ERR_CLI_LINT_MISSING_CONSUMERS, ERR_CLI_LINT_MISSING_FILE } from '../li
  * @invariant Scans only lines before the first import statement; tags after import are ignored.
  * @param content Raw file content as string.
  * @param filePath Path to the file for error reporting.
+ * @param [family] Source family; `rust` stops the header scan at the first `use`/`mod` line.
  * @returns Empty array when both directives are present.
  */
-export function check(content: string, filePath: string): LintError[] {
+export function check(
+  content: string,
+  filePath: string,
+  family: 'ts' | 'rust' = 'ts'
+): LintError[] {
   const errors: LintError[] = [];
 
   if (content.length === 0) {
@@ -45,7 +50,10 @@ export function check(content: string, filePath: string): LintError[] {
   for (const line of lines) {
     const trimmed = line.trim();
 
-    if (trimmed.startsWith('import ')) {
+    // The header must precede the first dependency declaration of either family.
+    if (
+      family === 'ts' ? trimmed.startsWith('import ') : /^(?:pub\s+)?(?:use|mod)\s/.test(trimmed)
+    ) {
       break;
     }
 
