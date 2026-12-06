@@ -659,7 +659,7 @@ describe('readiness engine — adapters (V-06)', () => {
     }
   });
 
-  it('rust readiness needs only cargo + rustfmt on PATH and names rustup when they are missing', () => {
+  it('rust readiness needs cargo, rustfmt and cargo-clippy on PATH and names rustup when they are missing', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'readiness-rust-'));
     const bin = path.join(root, 'bin');
     const previousPath = process.env['PATH'];
@@ -688,6 +688,12 @@ describe('readiness engine — adapters (V-06)', () => {
 
       fs.writeFileSync(path.join(bin, 'rustfmt'), '#!/bin/sh\nexit 0\n');
       fs.chmodSync(path.join(bin, 'rustfmt'), 0o755);
+      const noClippy = adapter.evaluate(adapter.gather(root));
+      assert.deepEqual(noClippy.missingGates, ['fix']);
+      assert.equal(noClippy.ready, false);
+
+      fs.writeFileSync(path.join(bin, 'cargo-clippy'), '#!/bin/sh\nexit 0\n');
+      fs.chmodSync(path.join(bin, 'cargo-clippy'), 0o755);
       const ready = adapter.evaluate(adapter.gather(root));
       assert.equal(ready.packageJsonPresent, false);
       assert.deepEqual(

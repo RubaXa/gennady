@@ -45,13 +45,13 @@ Node-проект обязан объявить в `package.json#scripts` вос
 
 Go, Rust и Swift не используют npm-скрипты: гейты берутся из встроенного плагина стека, а `READINESS` зависит только от наличия тулчейна в `PATH`.
 
-| стек     | маркер в корне          | `READINESS=ready`, когда                                                       |
-| -------- | ----------------------- | ------------------------------------------------------------------------------ |
-| `golang` | `go.mod`                | в `PATH` есть `go` и `gofmt`                                                   |
-| `rust`   | `Cargo.toml`            | в `PATH` есть `cargo` и `rustfmt` (ставятся через [rustup](https://rustup.rs)) |
-| `swift`  | `Package.swift` / Xcode | работают `swift`/`xcodebuild` и доступны format/build/test гейты               |
+| стек     | маркер в корне          | `READINESS=ready`, когда                                                                       |
+| -------- | ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `golang` | `go.mod`                | в `PATH` есть `go` и `gofmt`                                                                   |
+| `rust`   | `Cargo.toml`            | в `PATH` есть `cargo`, `rustfmt` и `cargo-clippy` (ставятся через [rustup](https://rustup.rs)) |
+| `swift`  | `Package.swift` / Xcode | работают `swift`/`xcodebuild` и доступны format/build/test гейты                               |
 
-Rust-плагин планирует `cargo fmt --all -- --check` → `cargo check --workspace --all-targets` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` (или `cargo nextest run --workspace`, если есть `.config/nextest.toml`) → `cargo deny check` (только при наличии `deny.toml`). Починка в фазе идёт в порядке «сначала линтер, потом форматтер»: `cargo clippy --fix`, затем `cargo fmt`.
+Rust-плагин планирует `cargo fmt --all -- --check` → `cargo check --workspace --all-targets --locked` → `cargo clippy --workspace --all-targets --locked -- -D warnings` → `cargo test --workspace --locked` (или `cargo nextest run --workspace --locked`, если есть `.config/nextest.toml`) → `cargo deny check` (только при наличии `deny.toml`). `--locked` есть только у read-only-гейтов: устаревший `Cargo.lock` валит гейт, а не перезаписывается. Полный профиль (`full`) сначала чинит, затем наблюдает — как и у Node: «сначала линтер, потом форматтер» — `cargo clippy --fix`, затем `cargo fmt`.
 
 Если рядом с `Cargo.toml` лежит `package.json` (например, только ради `gennady` в `devDependencies`), Node-плагин тоже детектится и `gennady verify` потребует его npm-скрипты. Объявите стек явно в `gennady.yaml` — после этого readiness, фазовая лестница и полный verify идут только по Rust:
 

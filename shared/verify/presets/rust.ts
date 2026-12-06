@@ -74,18 +74,33 @@ function phaseCommand(
   const gates = rustPluginGates(root, config, targets);
   if (name === 'fix') {
     // Rust repairs lint-first: a clippy autofix may leave code that rustfmt still has to settle,
-    // so the order is the opposite of Node's `format:fix` → `lint:fix`.
+    // so the order is the opposite of Node's `format:fix` → `lint:fix`. Each half is skipped
+    // independently, so `skipGates: [clippy]` keeps the formatter repair and `skipGates: [fmt]`
+    // keeps the clippy repair instead of silently disabling both.
     const detection = rustPlugin.detect(root);
+    if (!detection) return null;
+    const project = detection.details as RustProject;
+    // A half runs only when its gate is enabled AND its tool is on PATH: a config skip must not
+    // disable the other half, but a missing toolchain must not advertise a repair that cannot work.
+    const clippyEnabled =
+      gates.find((gate) => gate.id === 'clippy')?.skipped === null &&
+      project.tools['cargo-clippy'].bin !== null;
     const fmt = gates.find((gate) => gate.id === 'fmt');
-    if (!detection || !fmt?.fixer || fmt.skipped !== null) return null;
+    const fmtFix =
+      fmt !== undefined && fmt.skipped === null && project.tools.rustfmt.bin !== null
+        ? fmt.fixer?.argv
+        : undefined;
+    if (!clippyEnabled && fmtFix === undefined) return null;
     const scope = rustPlugin.verify.resolveScope(detection, {
       mode: targets.length > 0 ? 'files' : 'all',
       targets,
     }) as RustScope;
-    const commands = rustCommands(detection.details as RustProject, scope);
-    return commands === null
-      ? null
-      : `${renderArgv(commands.clippyFix)} && ${renderArgv(fmt.fixer.argv)}`;
+    const commands = rustCommands(project, scope);
+    if (commands === null) return null;
+    return [
+      ...(clippyEnabled ? [renderArgv(commands.clippyFix)] : []),
+      ...(fmtFix === undefined ? [] : [renderArgv(fmtFix)]),
+    ].join(' && ');
   }
   const gate = gates.find((candidate) => candidate.id === (PHASE_GATE_IDS[name] ?? name));
   return gate && gate.skipped === null ? renderArgv(gate.argv) : null;

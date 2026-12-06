@@ -63,6 +63,9 @@ const RUST_ENV_FAIL: readonly EnvFailPredicate[] = RUST_ENV_FAIL_SIGNATURES.map(
 
 /**
  * @purpose Every cargo argv the rust stack runs, for one project and scope.
+ * @invariant Read-only verdicts pass `--locked`, so a stale lockfile fails instead of being
+ *   rewritten. Repairs stay unlocked: `clippy --fix` may refresh the lock, `cargo fmt` rejects the
+ *   flag.
  * @consumer rust-plan.logic, rust-target.logic, presets/rust (through `rustCommands`)
  */
 type RustCommands = {
@@ -70,13 +73,13 @@ type RustCommands = {
   readonly fmt: readonly string[];
   /** @purpose `cargo fmt …` — the formatting repair. */
   readonly fmtFix: readonly string[];
-  /** @purpose `cargo check … --all-targets`. */
+  /** @purpose `cargo check … --all-targets --locked`. */
   readonly check: readonly string[];
-  /** @purpose `cargo clippy … --all-targets -- -D warnings` — read-only lint verdict. */
+  /** @purpose `cargo clippy … --all-targets --locked -- -D warnings` — read-only lint verdict. */
   readonly clippy: readonly string[];
   /** @purpose `cargo clippy --fix …` — the lint repair; runs BEFORE `fmtFix`. */
   readonly clippyFix: readonly string[];
-  /** @purpose `cargo nextest run …` when nextest is configured, else `cargo test …`. */
+  /** @purpose `cargo nextest run …` when nextest is configured, else `cargo test …`, both `--locked`. */
   readonly test: readonly string[];
   /** @purpose `cargo deny check` — always workspace-wide. */
   readonly deny: readonly string[];
@@ -97,8 +100,8 @@ export function rustCommands(project: RustProject, scope: RustScope): RustComman
   return {
     fmt: [cargo, 'fmt', ...format, '--', '--check'],
     fmtFix: [cargo, 'fmt', ...format],
-    check: [cargo, 'check', ...build, '--all-targets'],
-    clippy: [cargo, 'clippy', ...build, '--all-targets', '--', '-D', 'warnings'],
+    check: [cargo, 'check', ...build, '--all-targets', '--locked'],
+    clippy: [cargo, 'clippy', ...build, '--all-targets', '--locked', '--', '-D', 'warnings'],
     clippyFix: [
       cargo,
       'clippy',
@@ -109,7 +112,9 @@ export function rustCommands(project: RustProject, scope: RustScope): RustComman
       ...build,
       '--all-targets',
     ],
-    test: project.nextestConfig ? [cargo, 'nextest', 'run', ...build] : [cargo, 'test', ...build],
+    test: project.nextestConfig
+      ? [cargo, 'nextest', 'run', ...build, '--locked']
+      : [cargo, 'test', ...build, '--locked'],
     deny: [cargo, 'deny', 'check'],
   };
 }
@@ -145,9 +150,9 @@ function gate(
 
 /**
  * @purpose Plan the rust gate list for a project and scope.
- * @invariant Gates never mutate: `fmt` is `--check`, clippy has no `--fix`; the only repair is the
- *   `fmt` gate's declared fixer. Emitted gates follow RUST_GATE_ORDER; an unrunnable gate carries a
- *   skip reason instead of disappearing, and `deny` runs only when a root `deny.toml` exists.
+ * @invariant Gates never mutate: `fmt` is `--check`, clippy has no `--fix`, lockable verdicts pass
+ *   `--locked` so a stale lockfile fails, not rewritten. Only the `fmt` fixer repairs; unrunnable
+ *   gates keep skip reasons; `deny` needs `deny.toml`.
  * @param project Detected Rust project.
  * @param scope Resolved scope deciding `--workspace` versus `-p <crate>`.
  * @param _options Config is applied by the shared stack-config engine after planning.

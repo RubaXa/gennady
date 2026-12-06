@@ -15,7 +15,7 @@ import {
   type Scope,
 } from '../../../shared/sdd/portal.ts';
 import { probeRepo } from '../../../shared/sdd/probe.ts';
-import { detectRepoStack, primaryStackOf } from '../../../shared/verify/stack-detection.ts';
+import { detectRepoStack, selectPrimaryStack } from '../../../shared/verify/stack-detection.ts';
 import { loadStackConfig } from '../../../shared/verify/stack-config.ts';
 import { BUILTIN_GATE_IDS } from '../../../shared/verify/stack-registry.ts';
 import { detectFlowVersion } from '../../../shared/sdd/flow.ts';
@@ -40,6 +40,7 @@ import {
   formatSnapshot,
   KEY_DIRECTIVE_FILES,
   SDD_V2_SUBDIR,
+  stackUndetected,
   type DirectivesLocationStatus,
   type FlowVersion,
   type StateOutcome,
@@ -161,8 +162,10 @@ export async function run(rawArgs: string[]): Promise<StateOutcome> {
   // #region START_READINESS — engine + adapter (V-06); node path is gatherReadinessInput/checkReadiness
   // verbatim (byte-identical, И-1/И-2) — an unimplemented stack (golang: V-09) falls back to the
   // node adapter too, so today's behavior for every repo this wave doesn't cover is unchanged.
-  // `primaryStackOf` (V-06b) is the one shared selection rule sdd-task/sdd-verify now use too.
-  const readinessAdapter = resolveReadinessAdapter(primaryStackOf(stack)) ?? nodeReadinessAdapter;
+  // `selectPrimaryStack` (V-06b) fails as a typed outcome, never an uncaught throw from the CLI entry.
+  const selectedStack = selectPrimaryStack(stack, stackConfig);
+  if (!selectedStack.ok) return stackUndetected(root, selectedStack.detail);
+  const readinessAdapter = resolveReadinessAdapter(selectedStack.stack) ?? nodeReadinessAdapter;
   const readinessInput = readinessAdapter.gather(root);
   const { packageJsonPresent } = readinessInput;
   const readiness = readinessAdapter.evaluate(readinessInput);

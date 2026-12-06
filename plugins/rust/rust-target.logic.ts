@@ -143,9 +143,8 @@ function step(
 /**
  * @purpose Build one Rust DAG; phase names select tags and dependency closure only.
  * @invariant Repair order is lint before format: `clippy-fix` → `format-fix`, because a clippy
- *   autofix can leave unformatted code behind. Every later step is a read-only observation in the
- *   full-profile order `fmt → check → clippy → test → deny`. `integration` and `coverage` are
- *   commandless until the project declares them, and stay outside `full`.
+ *   autofix can leave unformatted code behind. Those two alone write; later steps observe
+ *   read-only. `full` repairs first, like Node. `integration`/`coverage` stay outside `full`.
  * @param detection Rust plugin detection with immutable project facts.
  * @param [scope] Package scope; defaults to the whole workspace.
  * @returns Complete immutable Rust target preset.
@@ -205,8 +204,9 @@ export function createRustVerifyPreset(
       unit: { include: ['code', 'unit'] },
       integration: { include: ['code', 'unit', 'integration'] },
       coverage: { include: ['code', 'unit', 'coverage'] },
-      // Cargo has no universal integration/coverage command, so `full` is exactly the five
-      // zero-config gates; a project that declares those steps selects them by their own phase.
+      // `full` is exactly the seven zero-config steps: the two repairs followed by the five
+      // observations. Cargo has no universal integration/coverage command, so those two stay out
+      // of `full`; a project that declares them selects them by their own phase.
       full: { include: ['code', 'unit', 'supply-chain'] },
       ci: REMOTE_CI_SELECTOR,
     },

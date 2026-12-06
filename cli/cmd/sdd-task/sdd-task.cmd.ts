@@ -28,7 +28,11 @@ import {
   resolveReadinessAdapter,
   type ReadinessResult,
 } from '../../../shared/sdd/readiness.ts';
-import { detectRepoStack, primaryStackOf } from '../../../shared/verify/stack-detection.ts';
+import {
+  detectRepoStack,
+  primaryStackOf,
+  undetectedStackDetail,
+} from '../../../shared/verify/stack-detection.ts';
 import { resolveProjectSddVerifySelector } from '../../../shared/verify/planning/resolve-multistack.ts';
 import { loadStackConfig } from '../../../shared/verify/stack-config.ts';
 import { BUILTIN_GATE_IDS } from '../../../shared/verify/stack-registry.ts';
@@ -82,6 +86,7 @@ import {
   scopeEvidenceError,
   phaseEvidenceError,
   ticketCorpusError,
+  stackUndetectedError,
   badInvocation,
   formatAuditGroup,
   formatGroupScope,
@@ -186,7 +191,7 @@ function resolveProjectStack(root: string): {
   const stackConfigLoad = loadStackConfig(root, BUILTIN_GATE_IDS);
   const stackConfig = stackConfigLoad.errors.length === 0 ? stackConfigLoad.config : null;
   return {
-    stack: primaryStackOf(detectRepoStack(root, stackConfig)),
+    stack: primaryStackOf(detectRepoStack(root, stackConfig), stackConfig),
     config: stackConfig,
   };
 }
@@ -891,13 +896,22 @@ async function runCommand(rawArgs: string[], projectRoot: string): Promise<TaskO
 
 /**
  * @purpose Execute sdd-task and append the mandatory workspace boundary to every successful state surface.
+ * @invariant A `stack.use` declaration with no matching marker file becomes a typed exit-4 teaching
+ *   failure at this one boundary, not an uncaught throw from the module-level CLI entry.
  * @param rawArgs Raw command-line arguments (process.argv).
  * @param [projectRoot] Canonical ticket-resolution and worker root; defaults to cwd.
  * @returns Planning state ending with WORKING_DIR/TMP_DIR, or the original actionable failure.
  */
 export async function run(rawArgs: string[], projectRoot = resolve('.')): Promise<TaskOutcome> {
   const root = resolve(projectRoot);
-  const outcome = await runCommand(rawArgs, root);
+  let outcome: TaskOutcome;
+  try {
+    outcome = await runCommand(rawArgs, root);
+  } catch (cause) {
+    const undetected = undetectedStackDetail(cause);
+    if (undetected === null) throw cause;
+    outcome = stackUndetectedError(root, undetected);
+  }
   if (outcome.ok) return { ok: true, text: appendSddSessionBoundary(outcome.text, root) };
   return {
     ...outcome,

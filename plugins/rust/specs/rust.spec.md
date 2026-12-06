@@ -56,17 +56,25 @@ npm-script brick is required.
 config) is in scope. Any doubt widens to the whole workspace; a crate is never silently dropped.
 Narrowing checks the owning crates only — dependents are covered by the whole-workspace `full` run.
 
-## Full-profile gates
+## Full-profile gate plan (compatibility facet)
 
-In order, all read-only:
+`rustPluginGates` and `resolveRustPreset(...).gateNames('full')` expose exactly these five literal
+gates, in order. Every gate argv below is a read-only observation. The only writer they declare is
+the `fmt` gate's separate `fixer`, which runs only when the `fix` phase-ladder command is asked for.
 
-| gate     | command                                                 | notes                                        |
-| -------- | ------------------------------------------------------- | -------------------------------------------- |
-| `fmt`    | `cargo fmt --all -- --check`                            | fixer: `cargo fmt --all`                     |
-| `check`  | `cargo check --workspace --all-targets`                 |                                              |
-| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |                                              |
-| `test`   | `cargo test --workspace`                                | `cargo nextest run --workspace` with nextest |
-| `deny`   | `cargo deny check`                                      | planned only when a root `deny.toml` exists  |
+| gate     | command                                                          | notes                                                 |
+| -------- | ---------------------------------------------------------------- | ----------------------------------------------------- |
+| `fmt`    | `cargo fmt --all -- --check`                                     | fixer: `cargo fmt --all`                              |
+| `check`  | `cargo check --workspace --all-targets --locked`                 |                                                       |
+| `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |                                                       |
+| `test`   | `cargo test --workspace --locked`                                | `cargo nextest run --workspace --locked` with nextest |
+| `deny`   | `cargo deny check`                                               | planned only when a root `deny.toml` exists           |
+
+The read-only cargo gates pass `--locked` (via `-p <crate>` when narrowed): a stale or missing
+`Cargo.lock` fails the gate instead of being silently created or rewritten. `fmt` cannot take it —
+`cargo fmt` forwards unknown options to rustfmt and rejects `--locked`. The repair commands stay
+unlocked (`clippy --fix` may legitimately refresh the lock, which is inside its write boundary; see
+the target preset below).
 
 An unrunnable gate stays visible with a skip reason. `stack.rust.skipGates` / `overrideGates` /
 `extraGates` receive the standard `applyStackConfig` transform in the compatibility facet; the
@@ -87,8 +95,15 @@ clippy-fix → format-fix → fmt → check → clippy → test ─┬→ deny
   `format-fix` (`cargo fmt …`) are the only repair nodes. Rust repairs **lint first, then format**
   — the opposite of Node — because a clippy autofix can leave code that rustfmt still has to
   settle. Their write boundary is `**/*.rs` (plus `Cargo.lock` for clippy), never `target/`.
-- `code` = `clippy-fix … clippy`; `unit` adds `test`; `full` adds `deny`. `full` is exactly the
-  five zero-config gates and is READY without YAML when the tools are present.
+- Phase selection is dependency-closed, so the step lists are exact. `code` = `clippy-fix` →
+  `format-fix` → `fmt` → `check` → `clippy` (5 steps); `unit` adds `test` (6); `full` adds
+  `supply-chain`, i.e. `clippy-fix` → `format-fix` → `fmt` → `check` → `clippy` → `test` → `deny`
+  (7 steps). Exactly the first two steps may write; the five that follow are read-only
+  observations.
+- `full` therefore is **not read-only**: it repairs before it observes, the same shape as Node's
+  `full`, whose `code` tag also starts with `lint-fix`/`format-fix`. It stays zero-config and
+  READY without YAML when the tools are present; the five read-only gate argv above are exactly
+  its observation part.
 - `deny` is `not-applicable` (skipped, not blocked) without a root `deny.toml`.
 - `integration` and `coverage` have no universal cargo identity: they are commandless and
   `BLOCKED` until the project sets `verify.presets.rust.steps.<id>.command`, and they stay outside
@@ -104,7 +119,8 @@ Readiness derives from the selected dependency-closed slice and `PATH` facts onl
 every step, `rustfmt` for the fmt steps, `cargo-clippy` for the clippy steps, `cargo-nextest` only
 when nextest is configured, `cargo-deny` only when `deny.toml` exists. A missing tool is `BLOCKED`
 with its `rustup`/`cargo install` hint. `sdd-state` readiness is the narrower phase-ladder duty:
-ready when `cargo` and `rustfmt` are on `PATH`.
+ready when `cargo`, `rustfmt` **and** `cargo-clippy` are on `PATH` — the ladder's `fix` command
+runs `cargo clippy --fix`, so cargo+rustfmt alone would claim a repair that cannot work.
 
 A missing cargo subcommand or rustup component, a pinned toolchain that is not installed, and an
 unreachable crates registry are `ENV_FAIL` signatures with a concrete repair; an ordinary compile,
@@ -151,4 +167,6 @@ walked.
 - `Cargo.toml` + script-less `package.json` + `stack.use: [rust]` resolves readiness, the phase
   ladder and full verify to Rust alone.
 - Exact `.rs` Target Files narrow to `-p <crate>`; a manifest in scope widens to the workspace.
+- A stale `Cargo.lock` fails `check`/`clippy`/`test` via `--locked` instead of being rewritten; only
+  `clippy-fix` and `format-fix` may write.
 - Missing tools block the selected slice with `rustup` guidance instead of a fabricated PASS.

@@ -96,9 +96,9 @@ describe('planRustGates', () => {
       assert.deepEqual(rustPlugin.gateIds, RUST_GATE_ORDER);
       assert.deepEqual(commands(gates), {
         fmt: 'cargo fmt --all -- --check',
-        check: 'cargo check --workspace --all-targets',
-        clippy: 'cargo clippy --workspace --all-targets -- -D warnings',
-        test: 'cargo test --workspace',
+        check: 'cargo check --workspace --all-targets --locked',
+        clippy: 'cargo clippy --workspace --all-targets --locked -- -D warnings',
+        test: 'cargo test --workspace --locked',
         deny: 'cargo deny check',
       });
       assert.ok(gates.every((gate) => gate.stack === 'rust' && gate.cwd === root));
@@ -109,14 +109,14 @@ describe('planRustGates', () => {
     withRustRepo(WORKSPACE_FILES, ALL_TOOLS, (root) => {
       const gates = plan(root);
       assert.match(gates.find((gate) => gate.id === 'deny')?.skipped ?? '', /no deny\.toml/);
-      assert.equal(commands(gates)['test'], 'cargo test --workspace');
+      assert.equal(commands(gates)['test'], 'cargo test --workspace --locked');
     });
     withRustRepo(
       { ...WORKSPACE_FILES, '.config/nextest.toml': '[profile.default]\n' },
       ALL_TOOLS,
       (root) => {
         const test = plan(root).find((gate) => gate.id === 'test');
-        assert.equal(commandLine(test?.argv ?? []), 'cargo nextest run --workspace');
+        assert.equal(commandLine(test?.argv ?? []), 'cargo nextest run --workspace --locked');
         assert.equal(test?.label, 'cargo nextest run');
       }
     );
@@ -129,9 +129,9 @@ describe('planRustGates', () => {
       (root) => {
         assert.deepEqual(commands(plan(root, ['crates/core/src/lib.rs'])), {
           fmt: 'cargo fmt -p app-core -- --check',
-          check: 'cargo check -p app-core --all-targets',
-          clippy: 'cargo clippy -p app-core --all-targets -- -D warnings',
-          test: 'cargo nextest run -p app-core',
+          check: 'cargo check -p app-core --all-targets --locked',
+          clippy: 'cargo clippy -p app-core --all-targets --locked -- -D warnings',
+          test: 'cargo nextest run -p app-core --locked',
           deny: 'cargo deny check',
         });
       }
@@ -147,6 +147,30 @@ describe('planRustGates', () => {
         if (gate.id !== 'fmt') assert.equal(gate.fixer, undefined, gate.id);
       }
     });
+  });
+
+  it('locks the lockfile on every read-only cargo verdict and never on a repair', () => {
+    withRustRepo(WORKSPACE_FILES, ALL_TOOLS, (root) => {
+      const gates = plan(root);
+      for (const id of ['check', 'clippy', 'test'] as const) {
+        const gate = gates.find((candidate) => candidate.id === id);
+        assert.ok(gate?.argv.includes('--locked'), `${id} must pass --locked`);
+      }
+      // `cargo fmt` rejects --locked (it forwards unknown options to rustfmt), and `deny` is a
+      // separate tool outside this finding's scope; neither gate may pretend to take it.
+      assert.ok(!(gates.find((gate) => gate.id === 'fmt')?.argv ?? []).includes('--locked'));
+      assert.ok(!(gates.find((gate) => gate.id === 'deny')?.argv ?? []).includes('--locked'));
+      // The fmt fixer is a repair with no --locked option at all.
+      assert.ok(!(gates[0]?.fixer?.argv ?? []).includes('--locked'));
+    });
+    withRustRepo(
+      { ...WORKSPACE_FILES, '.config/nextest.toml': '' },
+      [...ALL_TOOLS, 'cargo-nextest'],
+      (root) => {
+        const test = plan(root).find((gate) => gate.id === 'test');
+        assert.ok(test?.argv.includes('--locked'), 'cargo nextest run must pass --locked');
+      }
+    );
   });
 
   it('keeps every gate visible but skipped, naming rustup, when cargo or rustfmt is missing', () => {

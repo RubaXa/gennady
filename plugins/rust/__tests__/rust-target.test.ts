@@ -67,12 +67,30 @@ describe('Rust target StackPlugin', () => {
             'cargo clippy --fix --allow-dirty --allow-staged --allow-no-vcs --workspace --all-targets',
           'rust:format-fix': 'cargo fmt --all',
           'rust:fmt': 'cargo fmt --all -- --check',
-          'rust:check': 'cargo check --workspace --all-targets',
-          'rust:clippy': 'cargo clippy --workspace --all-targets -- -D warnings',
-          'rust:test': 'cargo test --workspace',
+          'rust:check': 'cargo check --workspace --all-targets --locked',
+          'rust:clippy': 'cargo clippy --workspace --all-targets --locked -- -D warnings',
+          'rust:test': 'cargo test --workspace --locked',
           'rust:deny': 'cargo deny check',
         });
         assert.equal(result.readiness.status, 'READY');
+        assert.deepEqual(
+          result.plan.steps.map((step) => step.id),
+          [
+            'rust:clippy-fix',
+            'rust:format-fix',
+            'rust:fmt',
+            'rust:check',
+            'rust:clippy',
+            'rust:test',
+            'rust:deny',
+          ],
+          'full repairs first, then observes in fmt → check → clippy → test → deny order'
+        );
+        assert.deepEqual(
+          result.plan.steps.filter((step) => step.writes !== undefined).map((step) => step.id),
+          ['rust:clippy-fix', 'rust:format-fix'],
+          'only the two repair steps may write during full'
+        );
         const effects = Object.fromEntries(result.plan.steps.map((step) => [step.id, step.effect]));
         assert.equal(effects['rust:clippy-fix'], 'repair');
         assert.equal(effects['rust:format-fix'], 'repair');
@@ -108,7 +126,7 @@ describe('Rust target StackPlugin', () => {
   it('uses nextest only with .config/nextest.toml and then requires cargo-nextest', () => {
     withRustRepo({ ...WORKSPACE_FILES, '.config/nextest.toml': '' }, TOOLS, (root) => {
       const result = resolve(root, 'unit');
-      assert.equal(planned(result)['rust:test'], 'cargo nextest run --workspace');
+      assert.equal(planned(result)['rust:test'], 'cargo nextest run --workspace --locked');
       const blocked = result.readiness.entries.filter((entry) => entry.status === 'BLOCKED');
       assert.deepEqual(
         blocked.map((entry) => entry.requirementId),
@@ -121,13 +139,24 @@ describe('Rust target StackPlugin', () => {
   it('narrows exact .rs phase files to -p <crate> and widens when a manifest is in scope', () => {
     withRustRepo(WORKSPACE_FILES, TOOLS, (root) => {
       const narrowed = planned(resolve(root, 'unit', ['crates/core/src/lib.rs']));
-      assert.equal(narrowed['rust:check'], 'cargo check -p app-core --all-targets');
-      assert.equal(narrowed['rust:test'], 'cargo test -p app-core');
+      assert.equal(narrowed['rust:check'], 'cargo check -p app-core --all-targets --locked');
+      assert.equal(narrowed['rust:test'], 'cargo test -p app-core --locked');
       assert.equal(narrowed['rust:format-fix'], 'cargo fmt -p app-core');
       const widened = planned(
         resolve(root, 'unit', ['crates/core/src/lib.rs', 'crates/core/Cargo.toml'])
       );
-      assert.equal(widened['rust:test'], 'cargo test --workspace');
+      assert.equal(widened['rust:test'], 'cargo test --workspace --locked');
+    });
+  });
+
+  it('readiness requires cargo-clippy because the fix ladder runs clippy --fix', () => {
+    withRustRepo(WORKSPACE_FILES, ['cargo', 'rustfmt'], (root) => {
+      const detected = detectRepoStack(root, null);
+      const adapter = resolveReadinessAdapter(primaryStackOf(detected));
+      assert.equal(adapter?.stack, 'rust');
+      const readiness = adapter!.evaluate(adapter!.gather(root));
+      assert.equal(readiness.ready, false);
+      assert.match(readiness.missing.join('; '), /clippy \(rustup component add clippy\)/);
     });
   });
 
@@ -210,9 +239,9 @@ describe('mixed repository: Cargo.toml + package.json without gate scripts', () 
       );
       assert.equal(
         strip(preset.commandForGate('type-check', {}, [])),
-        'cargo check --workspace --all-targets'
+        'cargo check --workspace --all-targets --locked'
       );
-      assert.equal(strip(preset.commandForGate('test', {}, [])), 'cargo test --workspace');
+      assert.equal(strip(preset.commandForGate('test', {}, [])), 'cargo test --workspace --locked');
     });
   });
 

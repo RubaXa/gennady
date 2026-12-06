@@ -41,11 +41,11 @@ describe('rust preset', () => {
       );
       assert.equal(
         strip(preset.commandForGate('type-check', {}, ['crates/cli/src/main.rs'])),
-        'cargo check -p app-cli --all-targets'
+        'cargo check -p app-cli --all-targets --locked'
       );
       assert.equal(
         strip(preset.commandForGate('test', {}, ['README.md'])),
-        'cargo test --workspace'
+        'cargo test --workspace --locked'
       );
     });
   });
@@ -81,6 +81,22 @@ describe('rust preset', () => {
       const preset = resolveRustPreset(root, config);
       assert.equal(preset.commandForGate('test', {}, []), 'cargo test --workspace --locked');
       assert.equal(preset.commandForGate('clippy', {}, []), null);
+    });
+  });
+
+  it('skips each half of `fix` independently instead of disabling both repairs', () => {
+    withRustRepo(WORKSPACE_FILES, TOOLS, (root) => {
+      const withoutClippy = resolveRustPreset(root, { rust: { skipGates: ['clippy'] } });
+      assert.equal(strip(withoutClippy.commandForGate('fix', {}, [])), 'cargo fmt --all');
+      const withoutFmt = resolveRustPreset(root, { rust: { skipGates: ['fmt'] } });
+      assert.equal(
+        strip(withoutFmt.commandForGate('fix', {}, [])),
+        'cargo clippy --fix --allow-dirty --allow-staged --allow-no-vcs --workspace --all-targets'
+      );
+      const withoutBoth = resolveRustPreset(root, {
+        rust: { skipGates: ['clippy', 'fmt'] },
+      });
+      assert.equal(withoutBoth.commandForGate('fix', {}, []), null);
     });
   });
 

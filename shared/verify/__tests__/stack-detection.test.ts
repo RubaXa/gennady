@@ -14,6 +14,8 @@ import {
   detectTargetStacks,
   orderDetectedStacks,
   primaryStackOf,
+  selectPrimaryStack,
+  undetectedStackDetail,
 } from '../stack-detection.ts';
 
 /** @purpose Create a temp repo dir with the given root-level marker files, run fn, clean up. */
@@ -116,6 +118,31 @@ describe('detectRepoStack', () => {
       assert.deepEqual(result.stacks, []);
       assert.equal(result.source, 'config:stack.use');
       assert.throws(() => primaryStackOf(result), /SDD_VERIFY_NO_STACK_DETECTED/);
+    });
+  });
+
+  it('names the declared stack and its expected marker file when stack.use matches nothing', () => {
+    withRepo({}, (dir) => {
+      const config = { use: ['rust'] };
+      const result = detectRepoStack(dir, config);
+      const selection = selectPrimaryStack(result, config);
+      assert.equal(selection.ok, false);
+      if (selection.ok) return;
+      assert.match(selection.detail, /stack\.use: \[rust\] matched no detected repository stack/);
+      assert.match(selection.detail, /'rust' \(expected marker file: 'Cargo\.toml'\)/);
+
+      // The throwing form carries the same actionable detail, and the boundary helper recovers it.
+      try {
+        primaryStackOf(result, config);
+        assert.fail('primaryStackOf must fail closed when the declared stack did not detect');
+      } catch (error) {
+        assert.match(
+          error instanceof Error ? error.message : '',
+          /SDD_VERIFY_NO_STACK_DETECTED: stack\.use: \[rust\].*Cargo\.toml/
+        );
+        assert.match(undetectedStackDetail(error) ?? '', /Cargo\.toml/);
+      }
+      assert.equal(undetectedStackDetail(new Error('unrelated')), null);
     });
   });
 
