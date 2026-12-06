@@ -81,6 +81,19 @@ export function renderVerifyText(report: VerifyRunReport, root: string, planOnly
       `  ${evidence.kind} ${safeVerifyText(evidence.identity, root, {}, false)}: ${safeVerifyText(evidence.summary, root)}`
     );
   }
+  if (report.problem !== undefined) {
+    lines.push('problem:');
+    lines.push(
+      `  ${safeVerifyText(report.problem.code, root, {}, false)}${
+        report.problem.stepId === undefined
+          ? ''
+          : ` @ ${safeVerifyText(report.problem.stepId, root, {}, false)}`
+      }`
+    );
+    for (const messageLine of report.problem.message.split('\n')) {
+      lines.push(`  ${safeVerifyText(messageLine, root)}`);
+    }
+  }
   if (planOnly) {
     lines.push(`PLAN ${report.readiness.status}`);
   } else {

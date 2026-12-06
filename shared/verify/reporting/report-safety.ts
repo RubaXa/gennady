@@ -281,6 +281,17 @@ export function projectVerifyReport(
         : { previousPath: safeVerifyText(mutation.previousPath, root) }),
     })),
     rules: rulesProjection(report.rules, root),
+    ...(report.problem === undefined
+      ? {}
+      : {
+          problem: {
+            code: safeVerifyText(report.problem.code, root, {}, false),
+            message: safeVerifyText(report.problem.message, root),
+            ...(report.problem.stepId === undefined
+              ? {}
+              : { stepId: safeVerifyText(report.problem.stepId, root, {}, false) }),
+          },
+        }),
     verdict: report.verdict,
   };
 }
