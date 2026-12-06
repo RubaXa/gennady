@@ -14,8 +14,15 @@ import { detectRepoStack, primaryStackOf } from '../../../shared/verify/stack-de
 import { BUILTIN_GATE_IDS } from '../../../shared/verify/stack-registry.ts';
 import { resolveMultistackVerifyPlan } from '../../../shared/verify/planning/resolve-multistack.ts';
 import { resolvePreset } from '../../../shared/verify/presets/node.ts';
+import { runLocalVerifyPlan } from '../../../shared/verify/execution/repair-loop.ts';
 import { rustPlugin } from '../rust-plugin.ts';
-import { WORKSPACE_FILES, commandLine, withRustRepo, type FakeRustTool } from './rust-fixture.ts';
+import {
+  WORKSPACE_FILES,
+  commandLine,
+  withGitRustRepo,
+  withRustRepo,
+  type FakeRustTool,
+} from './rust-fixture.ts';
 
 const TOOLS: readonly FakeRustTool[] = ['cargo', 'rustfmt', 'cargo-clippy'];
 
@@ -337,6 +344,51 @@ describe('mixed repository: Cargo.toml + package.json without gate scripts', () 
         const network = resolve(root, 'network');
         assert.ok(Object.keys(planned(network)).every((id) => id.startsWith('rust:')));
         assert.equal(planned(network)['rust:advisories'], 'cargo deny check advisories');
+      }
+    );
+  });
+  it('network slice without deny.toml is not-applicable and executes to pass, not a missing command', async () => {
+    await withGitRustRepo(WORKSPACE_FILES, [...TOOLS, 'cargo-deny'], async (root) => {
+      const network = resolve(root, 'network');
+      const disposition = network.readiness.entries.find(
+        (entry) => entry.requirementId === 'rust:advisories:not-applicable'
+      );
+      assert.ok(disposition, 'readiness must declare advisories not-applicable without deny.toml');
+      assert.equal(disposition.disposition, 'not-applicable');
+      assert.equal(network.readiness.status, 'READY');
+
+      const execution = await runLocalVerifyPlan(root, network.plan, network.readiness, {
+        signalHandlers: false,
+      });
+      assert.equal(execution.problem, undefined);
+      assert.equal(execution.verdict, 'pass');
+      assert.deepEqual(
+        execution.results.find((result) => result.stepId === 'rust:advisories')?.status,
+        'skipped'
+      );
+    });
+  });
+
+  it('a node-only changed scope still reaches the rust-declared network selector', () => {
+    withRustRepo(
+      { ...MIXED_FILES, 'deny.toml': '[advisories]\n' },
+      [...TOOLS, 'cargo-deny'],
+      (root) => {
+        const network = resolve(root, 'network', ['package.json']);
+        assert.equal(
+          planned(network)['rust:advisories'],
+          'cargo deny check advisories',
+          'the declaring rust preset must seed the network phase even when node owns the scope'
+        );
+        assert.ok(
+          network.plan.steps.every((step) => step.plugin === 'rust'),
+          'only the declaring preset contributes network steps'
+        );
+        assert.ok(
+          network.stacks.some(
+            (stack) => stack.plugin === 'rust' && stack.participation === 'dependency'
+          )
+        );
       }
     );
   });

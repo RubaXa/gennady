@@ -318,18 +318,18 @@ test(
         ),
         /<!--SECTION:SPEC_ID-->\s*ENG\s*<!--\/SECTION:SPEC_ID-->/
       );
-      await assert.rejects(
-        execFileAsync('npx', ['--no-install', 'gennady', 'sdd-check', '--all', '.'], {
+      // D-CK041: a pre-scaffold project with zero tickets is an informational warn with exit 0,
+      // not a red check. The finding must stay visible so it cannot be mistaken for a clean pass.
+      const scaffoldCheck = await execFileAsync(
+        'npx',
+        ['--no-install', 'gennady', 'sdd-check', '--all', '.'],
+        {
           cwd: scaffoldDirectory,
           env: { ...process.env, NO_COLOR: '1' },
-        }),
-        (cause: unknown) => {
-          const error = cause as Error & { code?: number; stdout?: string };
-          assert.equal(error.code, 2);
-          assert.match(error.stdout ?? '', /SDD_NO_TICKETS_FOUND/);
-          return true;
         }
       );
+      assert.match(scaffoldCheck.stdout, /SDD_NO_TICKETS_FOUND/);
+      assert.match(scaffoldCheck.stdout, /0 error\(s\)/);
 
       const executeDirectory = scenarios[2]?.directory;
       const executionEnv = { ...process.env, NO_COLOR: '1' };

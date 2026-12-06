@@ -4,8 +4,8 @@ SC2 adds a separate read-only `--coverage` query shared with `orient --coverage`
 project declarations, `--spec <ID|path>`, or `--task <ID|path> --phase <ID>`; ownership stage is
 `--stage authoring|preflight|phase-exit|audit` (default audit). `--format json` returns the same
 `sdd-coverage/1` document as orient. Exit 0 permits only the selected ownership boundary; pending
-is explicitly incomplete and never Verify PASS. Inconsistency exits 1, bad/mixed options exit 2
-before reads. No test execution, receipt creation, source-tree census or lifecycle mutation occurs.
+is explicitly incomplete and never Verify PASS. Inconsistency exits 1; an unresolved or ambiguous
+`--task` id and bad/mixed options exit 2 before reads. No test execution, receipt creation, source-tree census or lifecycle mutation occurs.
 SC3 applies declarations/current or prior headers to ordinary `--all`/`--changed`: unclaimed sources
 are not adopted. `--all --authoring` checks scaffold integrity while fresh source headers may remain
 pending; removed or foreign ownership still errors. Strict selected phase/group boundaries, not
@@ -55,7 +55,7 @@ append-only `@tasks`: сохранение и удаление старых head
 **Invariants:**
 
 - exit `1` ⇔ есть хотя бы одна error-находка; warning-и одни → exit 0
-- exit `2` ⇐ только `--task <неизвестный Task-ID>` (`ERR_CLI_SDD_CHECK_UNKNOWN_ID`); `--all` с нулём резолвленных тикетов (v2 и легаси вместе, `ticketRefs.length === 0`) — нормальное пре-скаффолдное состояние: `SDD_NO_TICKETS_FOUND` печатается как `warn` и не меняет exit-код (см. D-CK041). Не биимпликация: `--task <неизвестный Task-ID>` тоже даёт exit `2` (`ERR_CLI_SDD_CHECK_UNKNOWN_ID`, см. `sdd-check.types.ts#unknownIdError`) — код 2 больше не означает «нечего проверять» (D-CK041), остаётся только «не нашли, что просили»; `--spec`/`--changed` этот код не производят
+- exit `2` ⇐ только `--task`, который не разрешился в ровно один тикет: неизвестный Task-ID (`ERR_CLI_SDD_CHECK_UNKNOWN_ID`, см. `sdd-check.types.ts#unknownIdError`) или неоднозначный Task-ID с несколькими совпадениями (`ERR_CLI_SDD_CHECK_AMBIGUOUS_ID`, см. `ambiguousIdError`). `--all` с нулём резолвленных тикетов (v2 и легаси вместе, `ticketRefs.length === 0`) — нормальное пре-скаффолдное состояние: `SDD_NO_TICKETS_FOUND` печатается как `warn` и не меняет exit-код (см. D-CK041). Код 2 больше не означает «нечего проверять», остаётся только «не нашли ровно один запрошенный тикет»; `--spec`/`--changed` этот код не производят
 - Verification rows are strict three-cell Markdown rows; malformed/raw-pipeline rows produce `SDD_VERIFICATION_TABLE_INVALID`, while a command wrapped by a longer-than-inner backtick delimiter round-trips to exact runtime bytes
 - `--all` распознаёт Tracker Index по содержимому (таблица Task-ID/Status), не по имени файла — покрывает и `*.3-tasks.md`, и легаси `tasks/<scope>/README.md`; сверяет со статусом тикета (см. постусловия, tracker↔ticket); тикет (v2) = файл с META + EXECUTION_LOG маркерами; легаси-тикет (v1) = те же заголовки как голый markdown (`## N. Meta`/`## N. Execution Log`), Task-ID/Status читаются, но полная структурная проверка недоступна без якорей (см. D-CK012)
 - `--task` на легаси-тикете классифицирует его как `--all` (`isTicket`/`isLegacyTicket`) прежде, чем гонять marker-зависимые v2-проверки: тот же файл даёт тот же набор находок и exit-код в `--task` и в `--all` (см. D-CK037)
@@ -482,6 +482,13 @@ shared/sdd/anchor-inject.ts  # injectAnchors + legacyHeaderBody (shared header/s
 - **Status:** active · **Implements:** D-4, B2-16b, B2-20, A13
 - **Why:** каноническое v2-имя тикета внутри v2-scope само включает receipt-aware contract, даже если literal marker потерян. Поэтому fully-DONE группа v2-тикетов без текущих audit/review receipts или со stale/invalid receipts получает `SDD_GROUP_AUDIT_MISSING` и `SDD_GROUP_REVIEW_MISSING` уровня `error`. Legacy-scope без marker остаётся вне нового гейта; частично мигрированная группа остаётся явным `SDD_GROUP_RECEIPT_PARTIALLY_MARKED` warning, а не ложным clean.
 
+### D-CK041 — `SDD_NO_TICKETS_FOUND` — информационный результат, не error
+
+- **Status:** active
+- **Decision:** `--all` с нулём резолвленных тикетов печатает `SDD_NO_TICKETS_FOUND` как `warn` и завершается с exit 0; код и текст остаются в выводе (и в JSON), чтобы пустой набор нельзя было спутать с чистым прогоном. Exit 2 остаётся только за `--task <неизвестный Task-ID>`.
+- **Why:** пре-скаффолдный проект (спека есть, тикеты ещё не нарезаны) — штатная точка маршрута `sdd → scaffold`, а не мис-конфигурация. Прежняя семантика (D-CK037) делала её красной и заставляла агентов обходить проверку вместо того, чтобы идти дальше по флоу. Сигнал «нечего проверять» сохранён в тексте находки, поэтому различие с «0 ошибок» не потеряно.
+- **Rejected alternatives:** убрать находку совсем — теряется различие «пустой корень/пре-скаффолд» и «всё чисто»; новая severity `info` — потребовала бы нового формата/схемы отчёта ради одного случая, `warn` уже нефатален.
+
 </details>
 <!--/SECTION:MODULE_DECISION_LOG-->
 
@@ -492,13 +499,6 @@ shared/sdd/anchor-inject.ts  # injectAnchors + legacyHeaderBody (shared header/s
 - **Depends on:** `shared/common/parse-args.ts`, `shared/common/changed-files.ts`, `shared/sdd/check.ts` (→ `section.ts`, `ticket.ts`), `shared/sdd/file-relations.ts`, `shared/sdd/source-extensions.ts`, `shared/sdd/portal.ts` (parseScopes + parseGraphEdges), `#logger`
 - **Provides to:** `gennady.ts`; вызывается из скилов `audit` / `reconcile` / `check`
 <!--/SECTION:INTER_MODULE_DEPENDENCIES-->
-
-### D-CK041 — `SDD_NO_TICKETS_FOUND` — информационный результат, не error
-
-- **Status:** active
-- **Decision:** `--all` с нулём резолвленных тикетов печатает `SDD_NO_TICKETS_FOUND` как `warn` и завершается с exit 0; код и текст остаются в выводе (и в JSON), чтобы пустой набор нельзя было спутать с чистым прогоном. Exit 2 остаётся только за `--task <неизвестный Task-ID>`.
-- **Why:** пре-скаффолдный проект (спека есть, тикеты ещё не нарезаны) — штатная точка маршрута `sdd → scaffold`, а не мис-конфигурация. Прежняя семантика (D-CK037) делала её красной и заставляла агентов обходить проверку вместо того, чтобы идти дальше по флоу. Сигнал «нечего проверять» сохранён в тексте находки, поэтому различие с «0 ошибок» не потеряно.
-- **Rejected alternatives:** убрать находку совсем — теряется различие «пустой корень/пре-скаффолд» и «всё чисто»; новая severity `info` — потребовала бы нового формата/схемы отчёта ради одного случая, `warn` уже нефатален.
 
 ### Global coherence and selected adoption
 

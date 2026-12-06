@@ -622,16 +622,18 @@ export function resolveMultistackVerifyPlan(
   });
   // A selector that only some detected stacks declare (e.g. rust's opt-in `network` slice) must
   // still be selectable in a mixed repo: seed only the declaring presets, keep the full composed
-  // DAG for dependency closure. When no preset declares the phase, keep every affected plugin so
-  // the planner fails closed with its usual "unknown phase" diagnostic.
-  const declaredSeedPlugins = [...affected].filter(
-    (plugin) =>
-      composed.presets.find((preset) => preset.plugin === plugin)?.phases[phase] !== undefined
-  );
+  // DAG for dependency closure. An affected plugin may declare nothing (node-only changed scope)
+  // while a selected dependency does; then the declaring preset is the seed, otherwise the phase
+  // would fail as unknown even though the repo legitimately declares it.
+  const declaringPlugins = composed.presets
+    .filter((preset) => preset.phases[phase] !== undefined && selectedIds.has(preset.plugin))
+    .map((preset) => preset.plugin);
+  const declaredSeedPlugins = [...affected].filter((plugin) => declaringPlugins.includes(plugin));
+  const seedPlugins = declaredSeedPlugins.length > 0 ? declaredSeedPlugins : declaringPlugins;
   const plan = selectPhase(
     composed.presets,
     phase,
-    declaredSeedPlugins.length > 0 ? declaredSeedPlugins : [...affected]
+    seedPlugins.length > 0 ? seedPlugins : [...affected]
   );
   const planPlugins = new Set(plan.steps.map((step) => step.plugin));
   const policyByPlugin = new Map(composed.policies.map((policy) => [policy.plugin, policy]));

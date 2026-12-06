@@ -58,9 +58,11 @@ Narrowing checks the owning crates only — dependents are covered by the whole-
 
 ## Full-profile gate plan (compatibility facet)
 
-`rustPluginGates` and `resolveRustPreset(...).gateNames('full')` expose exactly these five literal
-gates, in order. Every gate argv below is a read-only observation. The only writer they declare is
-the `fmt` gate's separate `fixer`, which runs only when the `fix` phase-ladder command is asked for.
+`rustPluginGates` and `resolveRustPreset(...).gateNames('full')` expose exactly the five
+compatibility gates (`fmt`, `check`, `clippy`, `test`, `deny`) in order. The table also records the
+opt-in `advisories` observation: it is not a compatibility gate and never appears in `full`. Every
+gate argv below is a read-only observation; the only writer they declare is the `fmt` gate's
+separate `fixer`, which runs only when the `fix` phase-ladder command is asked for.
 
 | gate         | command                                                          | notes                                                                                     |
 | ------------ | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -106,12 +108,16 @@ clippy-fix → format-fix → fmt → check → clippy → test ─┬→ deny
   `full`, whose `code` tag also starts with `lint-fix`/`format-fix`. It stays zero-config and
   READY without YAML when the tools are present; the five read-only gate argv above are exactly
   its observation part.
-- `deny` is `not-applicable` (skipped, not blocked) without a root `deny.toml`.
+- `deny` and `advisories` are `not-applicable` (declared disposition, skipped, not blocked)
+  without a root `deny.toml`; neither may reach the executor as a missing command.
 - `advisories` is the single rust observation that needs the network (the advisory database).
   It is deliberately **outside every default selector** — `code`, `unit`, `supply-chain` and
   `full` never select it — so the blocking SDD gate stays offline-safe. It runs only through the
   explicit opt-in `network` slice (`gennady verify --phase network`, or a project overlay that
-  selects the `network` tag); it is `not-applicable` without a root `deny.toml`.
+  selects the `network` tag), and it is `not-applicable` without a root `deny.toml`. Phase
+  selection is dependency-closed, so the planned `network` slice also carries `advisories`'
+  already-declared prerequisites (`fmt`/`check`/`clippy`/`test`/`deny`); only the `advisories`
+  step itself talks to the network.
 - `integration` and `coverage` have no universal cargo identity: they are commandless and
   `BLOCKED` until the project sets `verify.presets.rust.steps.<id>.command`, and they stay outside
   `full`.
@@ -135,10 +141,12 @@ lint or test failure is `FAIL`.
 
 ## Offline contract
 
-The default zero-YAML gate — including the SDD phase ladder and `full` — performs no network I/O:
-`cargo fmt/check/clippy/test|nextest` run `--locked` against the existing lockfile, and `deny`
-checks only `bans`, `licenses` and `sources`, which read local manifests and the local
-`deny.toml`/registry cache.
+The default zero-YAML gate — including the SDD phase ladder and `full` — runs no gate-owned
+network check: `cargo fmt/check/clippy/test|nextest` run `--locked` against the existing lockfile,
+and `deny` checks only `bans`, `licenses` and `sources`, which read local manifests and the local
+`deny.toml`. Two honest caveats: `--locked` pins the lockfile, not the network — a cold local
+cargo cache can still make cargo fetch crates from the registry (project-owned hardening:
+`cargo --offline`/vendoring); and these commands never query the vulnerability database.
 
 The vulnerability database is the one check that cannot be honest offline. It is therefore a
 separate, explicit step (`advisories`, `network` slice), never selected silently:
