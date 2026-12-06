@@ -94,25 +94,41 @@ function wrapAsExecutionLogDocument(logBody: string): string {
   return `<!--SECTION:EXECUTION_LOG-->\n${logBody}\n<!--/SECTION:EXECUTION_LOG-->`;
 }
 
+/** @purpose What one Execution Log proves about the Phases Overview rows. */
+export type ExecutionLogPhaseCoverage = {
+  /** @purpose Phase IDs with at least one `#### P<N>` block in ANY Round. */
+  readonly present: ReadonlySet<string>;
+  /** @purpose Phase IDs duplicated inside ONE Round; a `— re-run:` in a later Round is legal. */
+  readonly duplicated: ReadonlySet<string>;
+  /** @purpose Every phase ID mentioned by any Round (union) — orphan detection reads this. */
+  readonly mentioned: ReadonlySet<string>;
+};
+
 /**
- * @purpose Count exact phase blocks opened in the FIRST (earliest) Execution Log Round, strictly
- *   before that Round's own `#### Round close` heading (B2-16, finding C; B2-01: derived from
- *   `parseExecutionLog` — one traversal, not a second copy of the Round/phase-block boundary logic).
- * @invariant Only level-4 `P<N>` headings inside the FIRST level-3 `### Round <n>` heading count —
- *   whichever occurs first, regardless of its literal number; later rounds, anything at/after
- *   `#### Round close`, and fenced-code headings are excluded.
+ * @purpose Phase-block coverage across every Execution Log Round.
+ * @invariant Presence unions across rounds; duplicates are counted per Round, so a re-run in a
+ *   later Round is not flagged.
  * @param logBody Extracted EXECUTION_LOG section body.
- * @returns Phase id → block count, or null when no `### Round <n>` heading exists at all.
+ * @returns Coverage sets, or null when the log has no `### Round <n>` at all.
  */
-export function firstRoundPhaseBlockCounts(logBody: string): Map<string, number> | null {
+export function executionLogPhaseCoverage(logBody: string): ExecutionLogPhaseCoverage | null {
   const parsed = parseExecutionLog(wrapAsExecutionLogDocument(logBody));
-  const round = parsed?.rounds[0];
-  if (!round) return null;
-  const counts = new Map<string, number>();
-  for (const phase of round.phases) {
-    counts.set(phase.id, (counts.get(phase.id) ?? 0) + 1);
+  if (!parsed || parsed.rounds.length === 0) return null;
+  const present = new Set<string>();
+  const duplicated = new Set<string>();
+  const mentioned = new Set<string>();
+  for (const round of parsed.rounds) {
+    const perRound = new Map<string, number>();
+    for (const phase of round.phases) {
+      perRound.set(phase.id, (perRound.get(phase.id) ?? 0) + 1);
+      present.add(phase.id);
+      mentioned.add(phase.id);
+    }
+    for (const [id, count] of perRound) {
+      if (count > 1) duplicated.add(id);
+    }
   }
-  return counts;
+  return { present, duplicated, mentioned };
 }
 
 /** @purpose One checked event line that fails the token-vocabulary grammar, plus which of the two distinct shapes it is (V-BATCH-15 F-4). */

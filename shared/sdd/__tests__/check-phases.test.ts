@@ -192,7 +192,7 @@ describe('checkTicket — phase graph + exec-log completeness', () => {
   // text "Round 1" — a receipt-aware ticket whose only Round happens to be numbered 2 (as on the
   // real corpus's directive-assembly.task.DA-lazy-asm.md) must NOT false-positive. (V-BATCH-14
   // nonblocking #6: this comment previously said "CURRENT (latest)", contradicting both the code
-  // — `execution-log.ts`'s `firstRoundPhaseBlockCounts` reads `parsed?.rounds[0]` — and the test
+  // — `execution-log.ts`'s coverage reader treats phase presence as a union over Rounds — and the test
   // right below, "picks the FIRST round … ignoring later narrower fix rounds". "First" is the
   // deliberate choice, not "current": Phases Overview completeness is checked against the Round
   // that first ran every phase; a later Round created by `sdd-log round "fix: …"` (B2-04) is
@@ -222,6 +222,73 @@ describe('checkTicket — phase graph + exec-log completeness', () => {
       })
     );
     assert.ok(c.includes('SDD_EXECUTION_LOG_ROUND_MISSING'));
+  });
+
+  it('accepts a reopened ticket whose later Round introduces the new PhaseIDs (N11)', () => {
+    const c = codes(
+      't.md',
+      ticket({
+        rows: [
+          { id: 'P1' },
+          { id: 'P2', deps: 'P1' },
+          { id: 'P3', deps: 'P2' },
+          { id: 'P4', deps: 'P3' },
+          { id: 'P5', deps: 'P4' },
+        ],
+        sections: ['P1', 'P2', 'P3', 'P4', 'P5'],
+        receiptAware: true,
+        executionLog: [
+          '### Round 1 — 2026-12-01, initial',
+          '#### P1',
+          '#### P2',
+          '#### P3',
+          '#### Round close',
+          '### Round 2 — 2026-12-02, reopen: fix audit findings',
+          '#### P4',
+          '#### P5',
+        ].join('\n'),
+      })
+    );
+    assert.ok(!c.some((x) => x.startsWith('SDD_EXECUTION_LOG_')), c.join(','));
+  });
+
+  it('still flags a duplicate phase inside one Round when later Rounds re-run the phase (N11)', () => {
+    const c = codes(
+      't.md',
+      ticket({
+        rows: [{ id: 'P1' }, { id: 'P2', deps: 'P1' }],
+        sections: ['P1', 'P2'],
+        receiptAware: true,
+        executionLog: [
+          '### Round 1 — 2026-09-02, initial',
+          '#### P1',
+          '#### P1 — re-run: retry',
+          '#### P2',
+          '### Round 2 — 2026-09-03, fix',
+          '#### P1 — re-run: fix',
+        ].join('\n'),
+      })
+    );
+    assert.ok(c.includes('SDD_EXECUTION_LOG_PHASE_DUPLICATE'));
+    assert.ok(!c.includes('SDD_EXECUTION_LOG_PHASE_MISSING'));
+  });
+
+  it('flags a PhaseID introduced by a later Round but absent from the overview (N11)', () => {
+    const c = codes(
+      't.md',
+      ticket({
+        rows: [{ id: 'P1' }],
+        sections: ['P1'],
+        receiptAware: true,
+        executionLog: [
+          '### Round 1 — 2026-09-02, initial',
+          '#### P1',
+          '### Round 2 — 2026-09-03, fix',
+          '#### P9',
+        ].join('\n'),
+      })
+    );
+    assert.ok(c.includes('SDD_EXECUTION_LOG_PHASE_ORPHAN'));
   });
 
   it('picks the FIRST round when several exist, ignoring later narrower fix rounds', () => {

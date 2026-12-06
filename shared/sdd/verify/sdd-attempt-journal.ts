@@ -565,6 +565,9 @@ export function currentSddPhaseWorktreeDigest(
     .split('\0')
     .filter(Boolean);
   const files = [...new Set([...tracked, ...untracked])]
+    // Sanctioned one-shot CLI payloads live under `.claude/tmp/` (see shared/common/scratch-payload-file.ts):
+    // they are inputs to sdd-log, never verified scope, so writing one after a PASS must not stale it.
+    .filter((file) => file !== '.claude/tmp' && !file.startsWith('.claude/tmp/'))
     .filter((file) => file === ticketRelative || !downstream.has(file))
     .sort((left, right) => left.localeCompare(right));
   const digestPaths = new Set(files);
@@ -844,7 +847,13 @@ export function validateCurrentSddPhaseAttempt(
     if (
       latest.identity.worktreeDigest !== currentSddPhaseWorktreeDigest(root, ticketPath, sddPhase)
     ) {
-      return { ok: false, issue: `phase ${sddPhase} PASS is stale after worktree changed` };
+      return {
+        ok: false,
+        issue:
+          `phase ${sddPhase} PASS is stale after worktree changed — re-run ` +
+          `\`npx gennady sdd-verify --task <ticket> --phase ${sddPhase}\` after the last ` +
+          `spec/decision edit; one-shot payloads under \`.claude/tmp/\` are excluded from freshness`,
+      };
     }
     return { ok: true };
   } catch (cause) {

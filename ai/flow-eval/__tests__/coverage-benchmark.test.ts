@@ -80,9 +80,29 @@ test('unsafe metadata paths cannot enter the generated mapping', () => {
     assert.throws(() => coverageBenchmarkFiles('large', [path]), /Unsafe/);
 });
 
+/**
+ * @purpose Prove the private-repository sandbox test can actually run here.
+ * @returns A skip reason when nested `sandbox-exec` is unavailable (an agent sandbox denies the
+ *   nested sandbox_apply syscall with EPERM), otherwise false.
+ * @invariant A real assertion failure never becomes a skip: only the impossibility of spawning the
+ *   nested sandbox at all is detected, and the reason is reported by the test runner.
+ */
+function nestedSandboxSkipReason(): string | false {
+  if (process.platform !== 'darwin') return 'requires macOS sandbox-exec';
+  const probe = spawnSync(
+    '/usr/bin/sandbox-exec',
+    ['-p', '(version 1)(allow default)', '/usr/bin/true'],
+    {
+      encoding: 'utf8',
+    }
+  );
+  if (probe.status === 0) return false;
+  return `nested sandbox-exec is unavailable in this environment: ${probe.error?.message ?? probe.stderr?.trim() ?? `exit ${probe.status}`}`;
+}
+
 test(
   'private-repository shell permits its checkout but denies unrelated temporary contents',
-  { skip: process.platform !== 'darwin' },
+  { skip: nestedSandboxSkipReason() },
   async () => {
     const own = realpathSync(mkdtempSync(join(tmpdir(), 'sc4-private-control-')));
     try {

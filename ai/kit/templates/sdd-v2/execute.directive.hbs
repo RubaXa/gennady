@@ -182,6 +182,11 @@
         `H_REQUIREMENT_UNCOVERED`. If a declared real gate remains red after one evidence-based
         correction, stop with `H_REAL_GATE_RED`.
 
+        Freshness is order-sensitive: a spec/decision edit made AFTER a phase's `sdd-verify` stales
+        that phase's receipt, so finish every remaining spec edit (Decision Log, Handoff, portal
+        markers) before the final phase gate. One-shot CLI payloads under `.claude/tmp/` are excluded
+        from the freshness digest and never stale a PASS.
+
         Once `taskGate` is green, close the current Round and synchronize the resulting ticket status
         into its owning task indexes before any audit reads the group:
         <ToolCall owner="this-step" result="roundClose">npx gennady sdd-log &lt;ticket&gt; close</ToolCall>
@@ -206,7 +211,9 @@
 
         Findings route to the owning artifact: code bug reopens the ticket; spec contradiction returns
         to spec authoring and approval #1; decomposition/test-plan change returns to scaffold and
-        approval #2. Rerun affected real gates after correction. Per `AX_RE_DISPATCH`, a correction
+        approval #2. Mechanical findings with no product semantics (per `AX_FINDING_ROUTING`: file
+        mapping, formatting, message wording, dependency hygiene) reopen the owning ticket and
+        re-execute without asking the operator — operator input is reserved for product/spec semantics. Rerun affected real gates after correction. Per `AX_RE_DISPATCH`, a correction
         earns another fresh isolated audit/code-review dispatch — never the prior verdict reused. If
         that fresh dispatch returns the same blocking finding set as the immediately preceding one,
         with no new evidence between the two attempts, halt `H_NO_PROGRESS` rather than re-dispatching
