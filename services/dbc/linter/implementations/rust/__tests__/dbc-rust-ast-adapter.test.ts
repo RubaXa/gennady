@@ -61,3 +61,80 @@ describe('Rust export adapter', () => {
     assert.deepEqual(names.local.sort(), ['c_api', 'fetch', 'raw']);
   });
 });
+
+describe('Rust export adapter — multiline and cfg(test) boundaries', () => {
+  it('collects a rustfmt-wrapped multiline pub use statement', () => {
+    const names = parseRustExportNames(`
+      pub use crate::core::{
+        WrappedFirst,
+        WrappedSecond as Renamed,
+      };
+      pub fn after() {}
+    `);
+    assert.deepEqual(names.reexported.sort(), ['Renamed', 'WrappedFirst']);
+    assert.deepEqual(names.local, ['after']);
+  });
+
+  it('drops brace-less #[cfg(test)] items without dropping production after them', () => {
+    const names = parseRustExportNames(`
+      pub fn before() {}
+      #[cfg(test)]
+      mod tests;
+      #[cfg(test)]
+      use super::*;
+      pub fn after() {}
+    `);
+    assert.deepEqual(names.local.sort(), ['after', 'before']);
+  });
+
+  it('keeps production lines after a one-line #[cfg(test)] item', () => {
+    const names = parseRustExportNames(`
+      #[cfg(test)]
+      fn helper() { let _ = 1; }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local, ['production']);
+  });
+});
+
+describe('Rust export adapter — comma items, cfg variants and nested use', () => {
+  it('strips a same-line #[cfg(test)] module, keeping production after it', () => {
+    const names = parseRustExportNames(`
+      #[cfg(test)] mod tests { pub fn helper() {} }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local, ['production']);
+  });
+
+  it('strips cfg(all(test, ...)) modules', () => {
+    const names = parseRustExportNames(`
+      #[cfg(all(test, feature = "probe"))]
+      mod tests {
+        pub fn helper() {}
+      }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local, ['production']);
+  });
+
+  it('drops a #[cfg(test)] struct field without eating production after it', () => {
+    const names = parseRustExportNames(`
+      pub struct Config {
+        #[cfg(test)]
+        test_only: u8,
+        live: u8,
+      }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local.sort(), ['Config', 'production']);
+  });
+
+  it('collects names from nested pub use brace groups', () => {
+    const names = parseRustExportNames(`
+      pub use crate::core::{outer::{Inner, Other as Renamed}, sibling};
+      pub fn after() {}
+    `);
+    assert.deepEqual(names.reexported.sort(), ['Inner', 'Renamed', 'sibling']);
+    assert.deepEqual(names.local, ['after']);
+  });
+});

@@ -157,6 +157,21 @@ describe('resolveTargets', () => {
     ]);
   });
 
+  // ── UT-06b: cargo target artifacts are never lint sources ──
+  it('skips target/ build artifacts when traversing a Cargo package', () => {
+    mkdir('crate');
+    mkdir('crate/src');
+    mkdir('crate/target');
+    mkdir('crate/target/debug');
+    writeFile('crate/src/lib.rs');
+    writeFile('crate/target/debug/generated.rs');
+    writeFile('crate/target/debug/build.ts');
+    const result = mod.resolveTargets([abs('crate')], { languages: ['ts', 'rust'] });
+    assert.strictEqual(result.errors.length, 0);
+    assert.deepStrictEqual(result.files, []);
+    assert.deepStrictEqual(result.rustFiles, [abs('crate/src/lib.rs')]);
+  });
+
   // ── UT-07: case-insensitive extensions ──
   it('should handle uppercase extensions', () => {
     writeFile('UPPER.TS');

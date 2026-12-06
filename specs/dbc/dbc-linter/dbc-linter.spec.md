@@ -21,6 +21,7 @@ _Это полный список сущностей модуля. Любое в
 | `DbcAstAdapter`             | Port         | Абстракция парсинга исходного файла: извлечение экспортируемых сущностей, их членов, сигнатур и ассоциированных JSDoc-контрактов                                                                                       |
 | `DbcLinter`                 | Port         | Абстракция линтинга: проверка покрытия контрактами + валидация + сверка сигнатур + autofix                                                                                                                             |
 | `DbcTsAstAdapter`           | Adapter      | Реализация `DbcAstAdapter` для TypeScript через tree-sitter                                                                                                                                                            |
+| `DbcRustAstAdapter`         | Adapter      | AST-lite реализация перечисления `pub`-экспортов Rust (в т.ч. многострочный `pub use`) для двусторонней сверки Entity Inventory; границы `#[cfg(test)]` снимаются по attr-item |
 | `DbcTsLinter`               | Adapter      | Реализация `DbcLinter` для TypeScript: pass 1–4                                                                                                                                                                        |
 | `DbcParseResult`            | Value Object | Результат `DbcAstAdapter.parseFile()`: discriminated union                                                                                                                                                             |
 | `DbcExportNames`            | Value Object | Имена ES-экспорта файла: `local`, `reexported`, `hasDefault`, `starReexport` — результат `DbcTsAstAdapter.parseExportNames()` (D-021)                                                                                  |
@@ -83,6 +84,20 @@ _Это полный список сущностей модуля. Любое в
 - **Errors & Degradation:** Синтаксически битый файл → `{ ok: false, error }`. Файл не найден → `{ ok: false, error }`.
 - **Consumers:**
   - Internal: `DbcTsLinter`
+  - External: N/A
+
+### `DbcRustAstAdapter`
+
+- **Type:** Adapter
+- **Purpose:** AST-lite реализация перечисления `pub`-экспортов Rust для двусторонней сверки Entity Inventory: `pub fn`/`pub struct`/`enum`/`trait`/`union`/`type`/`const`/`static`/`mod`, `pub use` (включая многострочные и вложенные brace-группы, aliases и `*`), с корректным снятием `#[cfg(test)]`/`cfg(all(test, …))`-элементов.
+- **Public Properties:** N/A
+- **Public Operations:**
+  - `parseExportNames(filePath: string, content?: string) → Promise<RustExportNamesResult>` — вернуть `{ ok: true; names: DbcExportNames }` или `{ ok: false; error }`; не бросает на нечитаемом файле
+- **Lifecycle:** stateless
+- **Events Emitted:** N/A
+- **Errors & Degradation:** нечитаемый файл → `{ ok: false, error }`. Предел AST-lite: `pub(crate)`/`r#`/макрогенерация и многострочные comma-item поля не видны; это не создаёт ложных имён, но может пропустить экспорт — forward-сверка остаётся честной (D-025).
+- **Consumers:**
+  - Internal: `InventorySyncCheck` (`lint --spec`/`--inventory-reverse`)
   - External: N/A
 
 ### `DbcTsLinter`
@@ -452,6 +467,13 @@ services/dbc/linter/
 - **Why:** Rust-проект (wisehub-app) не мог пройти SDD-аудит: `gennady lint` видел `.rs` только через `cargo fmt/clippy`, а `///`-контракты не проверялись. Добавлен `DbcRustDocLinter` — структурный парсер с маскированием литералов/комментариев, балансом скобок (многострочные сигнатуры, generics, raw idents), token-осознанным `cfg(test)` и явным `ERR_DBC_LINT_PARSE_FAILED`.
 - **Risk accepted:** Inherent `impl`-методы не считаются контрактными сущностями в первом раунде; trait-методы и `pub`-поля struct проверяются.
 - **Rejected alternatives:** Регулярки по первой строке (audit показал ложные находки и fail-open); tree-sitter Rust-грамматика (тяжёлая зависимость, структурного парсера достаточно для контрактного уровня).
+### D-025 — Rust AST-lite: только точный `pub` и честные границы
+
+- **Status:** active, 2026-12-06. Расширяет D-021 на Rust-семейство.
+- **Why:** Rust-инвентарь аудита/`sdd-task` требует перечислять экспорты `.rs`. Полный tree-sitter Rust не подключён, поэтому адаптер лексический; наивная версия ломалась на rustfmt-переносах `pub use`, на `#[cfg(test)] mod tests;` (срезала остаток файла), на comma-items и `cfg(all(test, …))`.
+- **Decision:** `DbcRustAstAdapter` перечисляет только точный `pub` (не `pub(crate)`/`pub(super)`), склеивает многострочные `pub use`, рекурсивно разбирает вложенные brace-группы и снимает ровно атрибутированный `#[cfg(test)]`-item без потери production-строк после него. Пределы (макрогенерация, `r#`, многострочные comma-item) задокументированы как fail-closed по смыслу: непроверенное не считается объявленным/реализованным молча.
+- **Rejected alternatives:** подключить тяжёлый Rust-парсер только ради имён — не окупается против reverse/forward-сверки; считать любой текст после `pub` экспортом — фабрикует сущности и валит легальные модули.
+- **Evidence:** `services/dbc/linter/implementations/rust/__tests__/dbc-rust-ast-adapter.test.ts` — multiline/nested `pub use`, `cfg(test)`, `cfg(all(test, …))`, same-line `mod tests`, comma-item поля, production после снятия.
 
 ## 8. Inter-Module Dependencies
 

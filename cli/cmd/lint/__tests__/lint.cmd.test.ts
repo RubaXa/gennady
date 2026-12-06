@@ -1020,6 +1020,14 @@ describe('LintCommand', () => {
       ].join('\n')
     );
     chmodSync(fakeCargo, 0o755);
+    const fakeRustfmt = join(bin, 'rustfmt');
+    writeFileSync(
+      fakeRustfmt,
+      ['#!/bin/sh', 'printf "Diff in %s:1:\\n-a\\n+b\\n" "$FAKE_RUST_FILE" >&2', 'exit 1', ''].join(
+        '\n'
+      )
+    );
+    chmodSync(fakeRustfmt, 0o755);
     const previousPath = process.env.PATH;
     const previousFile = process.env.FAKE_RUST_FILE;
     process.env.PATH = `${bin}:${previousPath ?? ''}`;

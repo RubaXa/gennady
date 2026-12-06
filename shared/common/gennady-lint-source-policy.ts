@@ -12,13 +12,14 @@ export type GennadyLintLanguage = 'ts' | 'rust';
 
 /** @purpose Rust source extensions observed by language-specific tooling (rustfmt, clippy). */
 const RUST_EXTENSIONS = new Set(['.rs']);
-const SYSTEM_DIRECTORIES = new Set(['node_modules', 'dist', 'coverage', 'build', 'out']);
+const SYSTEM_DIRECTORIES = new Set(['node_modules', 'dist', 'coverage', 'build', 'out', 'target']);
 const SYSTEM_EXCLUDES = [
   '**/node_modules/**',
   '**/dist/**',
   '**/coverage/**',
   '**/build/**',
   '**/out/**',
+  '**/target/**',
 ] as const;
 const TEST_EXCLUDES = ['**/__tests__/**'] as const;
 const NON_CONTRACT_EXCLUDES = [

@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { TEST_PROCESS_TIMEOUT_MS } from '../../../utils/test/process-budget.ts';
@@ -79,6 +79,42 @@ describe('audit reverse inventory over a shared directory', () => {
       assert.match(directory.output, /ERR_CLI_LINT_INVENTORY_UNDECLARED[^\n]*promoBanner/);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
+    }
+  });
+
+  it('reconciles Rust exports through the lint forward inventory sweep', () => {
+    const fx = buildFixture();
+    const previousPath = process.env.PATH;
+    const bin = join(fx.root, '.fake-bin');
+    try {
+      mkdirSync(bin, { recursive: true });
+      for (const tool of ['rustfmt', 'cargo']) {
+        const executable = join(bin, tool);
+        writeFileSync(executable, '#!/bin/sh\nexit 0\n');
+        chmodSync(executable, 0o755);
+      }
+      process.env.PATH = `${bin}:${previousPath ?? ''}`;
+      writeFileSync(join(fx.root, 'src', 'engine.rs'), 'pub fn rogue_rust_export() -> u8 { 1 }\n');
+      appendFileSync(
+        join(fx.root, fx.specPath),
+        [
+          '<!--SECTION:FILE_STRUCTURE-->',
+          '',
+          '## 6. File Structure',
+          '',
+          '**File Mapping:**',
+          '',
+          '- `src/engine.rs`: engine implementation',
+          '',
+          '<!--/SECTION:FILE_STRUCTURE-->',
+          '',
+        ].join('\n')
+      );
+      const result = runCli(['lint', `--spec=${fx.specPath}`, 'src/engine.rs'], fx.root);
+      assert.equal(result.exitCode, 1, result.output);
+      assert.match(result.output, /ERR_CLI_LINT_INVENTORY_UNDECLARED[^\n]*rogue_rust_export/);
+    } finally {
+      process.env.PATH = previousPath;
     }
   });
 

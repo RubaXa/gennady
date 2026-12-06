@@ -467,3 +467,18 @@ shared/sdd/ticket.ts     # parseMetaInfo / parsePhasesOverview / parsePhaseDetai
 `sdd-task --phase` выводит первые восемь таких действий и число остальных. Полный audit остаётся
 строгим; смысловая правка mapping по-прежнему влияет на freshness. Невалидный или отсутствующий
 элемент полного inventory набора не должен превращаться в directory fallback.
+
+### D-TK025 — inventory capability follows the language adapters; forward sweep stays lint-owned
+
+- **Status:** accepted
+- **Context:** `inventory-files:` must never claim coverage it cannot prove. After Rust support landed
+  the capability gate accepted `.rs`, but `lintFiles`/`codeRoots` still describe TS-only sources, and
+  the forward (code→spec) sweep lives in `lint`, not in `sdd-task`.
+- **Decision:** `isInventoryCapableSource` accepts exactly the families with a symbol adapter — the
+  JS/TS family and Rust; other SDD source extensions stay INVALID instead of silently degrading.
+  `sdd-task` owns the reverse sweep only (declared entity → implemented source); the forward sweep
+  (exported entity → declared inventory) is owned by `gennady lint`, which now covers Rust too.
+- **Rejected alternatives:** widen `lintFiles` to arbitrary SDD languages without an adapter — that is
+  the silent-degradation failure this gate exists to prevent.
+- **Evidence:** `cli/cmd/sdd-task/__tests__/inventory-source.test.ts`; `sdd-task --group-scope` on a
+  Rust module prints a valid `inventory-files:` list (was `INVALID … requires a language adapter`).
