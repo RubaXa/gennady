@@ -270,10 +270,6 @@ _(Plan-as-checklist; token vocabulary + protocol in [tasks/README.md#execution-l
 
 - [ ] migration reopened: prior phase evidence is incomplete
 
-#### P2
-
-- [ ] migration reopened: prior phase evidence is incomplete
-
 #### Round close
 
 - [ ] migration round remains open until every phase has a CLI-owned receipt

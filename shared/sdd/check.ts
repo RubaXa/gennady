@@ -25,7 +25,7 @@ import {
 import { parsePhaseReceipts } from './phase-receipt.ts';
 import {
   PHASE_RECEIPTS_SCHEMA_MARKER,
-  firstRoundPhaseBlockCounts,
+  executionLogPhaseCoverage,
   hasActiveBlocker,
   analyzeRoundClosures,
   phaseIdsWithMarkedDone,
@@ -591,31 +591,31 @@ export function checkTicket(
       (content.includes(PHASE_RECEIPTS_SCHEMA_MARKER) ||
         (flowVersion === 'v2' && isV2TicketFileName(file)))
     ) {
-      const logPhaseCounts = firstRoundPhaseBlockCounts(logSec.content);
-      if (logPhaseCounts === null) {
+      const logCoverage = executionLogPhaseCoverage(logSec.content);
+      if (logCoverage === null) {
         err(
           'SDD_EXECUTION_LOG_ROUND_MISSING',
-          'Current receipt-aware ticket has no `### Round <n>` in Execution Log. Add the canonical current round with exactly one `#### P<N>` block per Phases Overview row.'
+          'Current receipt-aware ticket has no `### Round <n>` in Execution Log. Add a Round with one `#### P<N>` block per Phases Overview row; a reopened ticket adds its new PhaseIDs in the new Round.'
         );
       } else {
         for (const phase of phases) {
-          const count = logPhaseCounts.get(phase.id) ?? 0;
-          if (count === 0)
+          if (!logCoverage.present.has(phase.id))
             err(
               'SDD_EXECUTION_LOG_PHASE_MISSING',
-              `Execution Log current round has no \`#### ${phase.id}\` block for the matching Phases Overview row.`
+              `Execution Log has no \`#### ${phase.id}\` block in ANY Round for the matching Phases Overview row. ` +
+                `If ${phase.id} was added when the ticket was reopened (AX_REOPEN_FORMAT), add its block to the current Round.`
             );
-          else if (count > 1)
+          else if (logCoverage.duplicated.has(phase.id))
             err(
               'SDD_EXECUTION_LOG_PHASE_DUPLICATE',
-              `Execution Log current round has ${count} \`#### ${phase.id}\` blocks; keep exactly one.`
+              `The current (last) Execution Log Round has more than one \`#### ${phase.id}\` block; keep exactly one per Round (a later Round may re-run the same phase).`
             );
         }
-        for (const phase of logPhaseCounts.keys()) {
+        for (const phase of logCoverage.mentioned) {
           if (!ids.has(phase))
             err(
               'SDD_EXECUTION_LOG_PHASE_ORPHAN',
-              `Execution Log current round has \`#### ${phase}\`, but Phases Overview has no ${phase} row.`
+              `The current (last) Execution Log Round has \`#### ${phase}\`, but Phases Overview has no ${phase} row.`
             );
         }
       }

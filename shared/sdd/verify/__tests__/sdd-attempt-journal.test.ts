@@ -208,6 +208,59 @@ function fixture(canonicalOwner = false): {
   return { root, ticket, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
+it('does not stale a PASS when a sanctioned .claude/tmp payload appears afterwards (N12)', async () => {
+  const f = fixture();
+  try {
+    const verify = () =>
+      runWithSddAttemptJournal({
+        root: f.root,
+        ticketPath: f.ticket,
+        sddPhase: 'P1',
+        run: async () => ({
+          exitCode: 0,
+          stdout: '',
+          stderr: '',
+          report: report(f.root, [result('pass', true)]),
+        }),
+      });
+    await verify();
+    assert.equal(validateCurrentSddPhaseAttempt(f.root, f.ticket, 'P1').ok, true);
+    mkdirSync(join(f.root, '.claude/tmp'), { recursive: true });
+    writeFileSync(join(f.root, '.claude/tmp/p1-handoff.txt'), 'handoff payload');
+    assert.equal(
+      validateCurrentSddPhaseAttempt(f.root, f.ticket, 'P1').ok,
+      true,
+      'a one-shot CLI payload is not verified scope'
+    );
+    writeFileSync(join(f.root, 'source.ts'), 'export const value = 2;\n');
+    const stale = validateCurrentSddPhaseAttempt(f.root, f.ticket, 'P1');
+    assert.equal(stale.ok, false, 'a real code edit still stales the receipt');
+    if (!stale.ok) {
+      assert.match(stale.issue, /stale after worktree changed/);
+      assert.match(stale.issue, /\.claude\/tmp\//, 'the diagnostic names the exclusion (N13/P8)');
+      assert.match(stale.issue, /sdd-verify/, 'the diagnostic names the recovery command');
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('still hashes a TRACKED .claude/tmp file — only untracked scratch payloads are excluded (N12)', () => {
+  const f = fixture();
+  try {
+    mkdirSync(join(f.root, '.claude/tmp'), { recursive: true });
+    writeFileSync(join(f.root, '.claude/tmp/tracked.txt'), 'v1');
+    git(f.root, 'add', '.claude/tmp/tracked.txt');
+    git(f.root, 'commit', '-qm', 'tracked scratch');
+    const before = currentSddPhaseWorktreeDigest(f.root, f.ticket, 'P1');
+    writeFileSync(join(f.root, '.claude/tmp/tracked.txt'), 'v2');
+    const after = currentSddPhaseWorktreeDigest(f.root, f.ticket, 'P1');
+    assert.notEqual(before, after, 'tracked bytes under .claude/tmp stay verified scope');
+  } finally {
+    f.cleanup();
+  }
+});
+
 it('keeps an earlier phase identity stable across a declared later literal-bracket deletion', () => {
   const f = fixture();
   try {
