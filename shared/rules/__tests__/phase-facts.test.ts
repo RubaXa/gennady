@@ -82,6 +82,22 @@ describe('PhaseFacts classifier', () => {
     assert.deepEqual(facts.providers, ['golang', 'node', 'swift']);
   });
 
+  it('classifies .rs files as rust and assigns the rust provider', () => {
+    const facts = classifyPhaseFacts({
+      targetFiles: ['crates/core/src/doctor.rs', 'crates/core/tests/doctor.rs'],
+      plannedFiles: [],
+    });
+
+    assert.deepEqual(
+      facts.artifacts.map(({ path, languages, roles }) => [path, languages, roles]),
+      [
+        ['crates/core/src/doctor.rs', ['rust'], ['production']],
+        ['crates/core/tests/doctor.rs', ['rust'], ['test']],
+      ]
+    );
+    assert.deepEqual(facts.providers, ['rust']);
+  });
+
   it('is independent of input insertion order', () => {
     const left = classifyPhaseFacts({
       targetFiles: ['b.go', 'a.ts'],

@@ -15,7 +15,7 @@ import {
 } from '../../../shared/sdd/gate-queue.ts';
 import { parseScopes } from '../../../shared/sdd/portal.ts';
 import { nodeReadinessAdapter, resolveReadinessAdapter } from '../../../shared/sdd/readiness.ts';
-import { detectRepoStack, primaryStackOf } from '../../../shared/verify/stack-detection.ts';
+import { detectRepoStack, selectPrimaryStack } from '../../../shared/verify/stack-detection.ts';
 import { loadStackConfig } from '../../../shared/verify/stack-config.ts';
 import { BUILTIN_GATE_IDS } from '../../../shared/verify/stack-registry.ts';
 import type { StackId } from '../../../shared/verify/verify.types.ts';
@@ -62,8 +62,10 @@ export type PhaseVerifyContext = {
   producesCoverage: boolean;
   /** @purpose Canonical gate states shared byte-for-byte with sdd-task and feasibility. */
   gatePlan?: PhaseVerificationPlan;
-  /** @purpose Detected primary stack (V-08b) the gate plan/environmentState resolved for. Optional
-   *   so a hand-built test context still type-checks; absence defaults to `'node'` everywhere. */
+  /**
+   * @purpose Detected primary stack (V-08b) the gate plan/environmentState resolved for. Optional
+   * so a hand-built test context still type-checks; absence defaults to `'node'` everywhere.
+   */
   stack?: StackId;
 };
 
@@ -292,7 +294,10 @@ export function resolvePhaseContext(
   // local "stack.use or node" policy.
   const stackConfigLoad = loadStackConfig(projectRoot, BUILTIN_GATE_IDS);
   const stackConfig = stackConfigLoad.errors.length === 0 ? stackConfigLoad.config : null;
-  const stack = primaryStackOf(detectRepoStack(projectRoot, stackConfig));
+  const selectedStack = selectPrimaryStack(detectRepoStack(projectRoot, stackConfig), stackConfig);
+  if (!selectedStack.ok)
+    return failure(`project stack cannot be resolved: ${selectedStack.detail}`);
+  const stack = selectedStack.stack;
   // A queued infra builder cannot require the gates it creates. Every non-ready code/test phase
   // must prove that exact exception; unreadable ownership context never falls back to normal work.
   let readiness;

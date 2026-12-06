@@ -14,6 +14,7 @@ import type {
 import { resolvePreset } from '../verify/presets/node.ts';
 import type { StackId } from '../verify/verify.types.ts';
 import { golangVerificationEnvironmentState } from '../verify/presets/golang.ts';
+import { rustVerificationEnvironmentState } from '../verify/presets/rust.ts';
 import { swiftVerificationEnvironmentState } from '../verify/presets/swift.ts';
 
 /** @purpose One command proven by the phase verifier. */
@@ -1222,6 +1223,7 @@ export function phaseVerificationEnvironmentState(
     };
   }
   if (stack === 'golang') return golangVerificationEnvironmentState(root);
+  if (stack === 'rust') return rustVerificationEnvironmentState(root);
   if (stack === 'swift') return swiftVerificationEnvironmentState(root);
   let scripts: Record<string, string> = {};
   try {
@@ -1270,6 +1272,7 @@ export function phaseVerificationPlanEnvironmentState(
     };
   }
   if (stack === 'golang') return golangVerificationEnvironmentState(root);
+  if (stack === 'rust') return rustVerificationEnvironmentState(root);
   if (stack === 'swift') return swiftVerificationEnvironmentState(root);
   if (stack !== 'node') {
     // V-08b: a non-node preset (anystack today) has no npm lifecycle to expand into a fingerprint

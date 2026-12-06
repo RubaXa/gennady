@@ -31,6 +31,7 @@ export function isYagniTestTerritory(path: string): boolean {
     isUnderTestDirectory(normalized) ||
     /(^|\/)(tests?|spec)(\/|$)/i.test(normalized) ||
     /_test\.go$/i.test(name) ||
+    /(?:^|_)tests?\.rs$/.test(name) ||
     /^(test_.*|.*_test)\.py$/i.test(name) ||
     /_(spec|test)\.rb$/i.test(name) ||
     /Tests?\.java$/.test(name) ||

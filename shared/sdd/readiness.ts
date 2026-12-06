@@ -10,6 +10,7 @@ import { loadStackConfig, pluginConfigOf } from '../verify/stack-config.ts';
 import { BUILTIN_GATE_IDS } from '../verify/stack-registry.ts';
 import { golangPlugin } from '../../plugins/golang/golang-plugin.ts';
 import type { GoProject } from '../../plugins/golang/golang-detect.logic.ts';
+import { detectRustProject } from '../../plugins/rust/rust-detect.logic.ts';
 import { swiftPluginGates } from '../verify/presets/swift.ts';
 import { swiftPlugin } from '../../plugins/swift/swift-plugin.ts';
 import { probeSwiftToolchain, type SwiftProject } from '../../plugins/swift/swift-detect.logic.ts';
@@ -39,7 +40,12 @@ const SCRIPT_ALIASES: Partial<Record<(typeof REQUIRED_SCRIPTS)[number], readonly
   'type-check': ['type-check', 'typecheck'],
 };
 
-/** @purpose Resolve the exact declared project script a canonical verification gate executes. | @param scripts Project scripts map. | @param canonical Canonical gate/script name. | @returns Declared executable name, preferring the canonical spelling, or undefined. */
+/**
+ * @purpose Resolve the exact declared project script a canonical verification gate executes.
+ * @param scripts Project scripts map.
+ * @param canonical Canonical gate/script name.
+ * @returns Declared executable name, preferring the canonical spelling, or undefined.
+ */
 export function resolveProjectScriptName(
   scripts: Record<string, string>,
   canonical: string
@@ -75,6 +81,8 @@ export type ReadinessInput = {
   configuredExtraGates?: readonly string[];
   /** @purpose Go preset tool availability gathered by the literal plugin detector. */
   golangTools?: { readonly go: boolean; readonly gofmt: boolean };
+  /** @purpose Rust preset tool availability gathered by the literal plugin detector (PATH scan only). */
+  rustTools?: { readonly cargo: boolean; readonly rustfmt: boolean; readonly clippy: boolean };
   /** @purpose Swift phase duties after applying the project's config-owned gate overrides. */
   swiftReadiness?: {
     readonly fix: boolean;
@@ -465,12 +473,12 @@ export function isStubScript(scripts: Record<string, string>, entry: string): bo
 }
 
 /**
-// Scope is DELIBERATELY narrow — the echo-stubs the readiness directive prescribes at bootstrap, NOT
-// adversarially-crafted exit-code masks (`tsc || true`, `tsc | cat`). We are not in a hostile
-// environment; a deliberately silenced exit code is the author's own choice, and the real net for
-// genuine fictitiousness is the audit + real-toolchain e2e (observed behaviour), never a shell
-// heuristic. Best-effort: a green here means "not an obvious stub", not "the gate is proven real".
-/**
+ * // Scope is DELIBERATELY narrow — the echo-stubs the readiness directive prescribes at bootstrap, NOT
+ * // adversarially-crafted exit-code masks (`tsc || true`, `tsc | cat`). We are not in a hostile
+ * // environment; a deliberately silenced exit code is the author's own choice, and the real net for
+ * // genuine fictitiousness is the audit + real-toolchain e2e (observed behaviour), never a shell
+ * // heuristic. Best-effort: a green here means "not an obvious stub", not "the gate is proven real".
+ * /**
  * @purpose Whether a green result from `entry` proves nothing — a classic bootstrap placeholder
  *   (echo/`:`/`true`/empty) standing in for a real tool.
  * @invariant Narrow by design — bootstrap echo-stubs only, not crafted exit-code masks (see above).
@@ -810,6 +818,68 @@ const golangReadinessAdapter: ReadinessAdapter = {
   evaluate: evaluateGolangReadiness,
 };
 
+function gatherRustReadinessInput(root: string): ReadinessInput {
+  const project = detectRustProject(root);
+  return {
+    packageJsonPresent: false,
+    scripts: {},
+    gennadyAvailable: true,
+    rustTools: {
+      cargo: (project?.tools.cargo.bin ?? null) !== null,
+      rustfmt: (project?.tools.rustfmt.bin ?? null) !== null,
+      clippy: (project?.tools['cargo-clippy'].bin ?? null) !== null,
+    },
+  };
+}
+
+function evaluateRustReadiness(input: ReadinessInput): ReadinessResult {
+  const tools = input.rustTools ?? { cargo: false, rustfmt: false, clippy: false };
+  const missing = [
+    ...(tools.cargo ? [] : ['cargo (install the Rust toolchain with rustup: https://rustup.rs)']),
+    ...(tools.rustfmt ? [] : ['rustfmt (rustup component add rustfmt)']),
+    ...(tools.clippy ? [] : ['clippy (rustup component add clippy)']),
+  ];
+  const fix = tools.cargo && tools.rustfmt && tools.clippy;
+  const required = [
+    { name: 'fix', present: fix },
+    { name: 'type-check', present: tools.cargo },
+    { name: 'test', present: tools.cargo },
+  ];
+  const ready = missing.length === 0;
+  return {
+    packageJsonPresent: false,
+    required,
+    lintHasGennady: true,
+    formatReadOnly: true,
+    lintReadOnly: true,
+    checkUsesUniversalVerify: true,
+    formatFixMutates: fix,
+    lintFixMutates: true,
+    formatFixDeclaredTargetPrefix: true,
+    lintFixDeclaredTargetPrefix: true,
+    fixHasCanonicalRepairs: fix,
+    gennadyAvailable: true,
+    ready,
+    missing,
+    stubbed: [],
+    missingGates: required.filter((gate) => !gate.present).map((gate) => gate.name),
+    level: ready ? 'ready' : 'not-ready',
+    executionReady: ready,
+  };
+}
+
+/**
+ * @purpose Rust readiness adapter: `cargo`, `rustfmt` and `cargo-clippy` on PATH mapped onto the
+ *   phase ladder duties — the ladder's `fix` command runs `cargo clippy --fix`, so the clippy
+ *   component is as required as rustfmt.
+ * @invariant No npm scripts are required, even when a `package.json` sits next to `Cargo.toml`.
+ */
+const rustReadinessAdapter: ReadinessAdapter = {
+  stack: 'rust',
+  gather: gatherRustReadinessInput,
+  evaluate: evaluateRustReadiness,
+};
+
 function gatherSwiftReadinessInput(root: string): ReadinessInput {
   const detection = swiftPlugin.detect(root);
   const project = detection?.details as SwiftProject | undefined;
@@ -902,6 +972,7 @@ const swiftReadinessAdapter: ReadinessAdapter = {
 export function resolveReadinessAdapter(stack: StackId): ReadinessAdapter | null {
   if (stack === 'node') return nodeReadinessAdapter;
   if (stack === 'golang') return golangReadinessAdapter;
+  if (stack === 'rust') return rustReadinessAdapter;
   if (stack === 'swift') return swiftReadinessAdapter;
   if (stack === 'anystack') return anystackReadinessAdapter;
   return null;

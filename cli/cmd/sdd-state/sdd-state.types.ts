@@ -21,6 +21,8 @@ export const ERR_CLI_SDD_STATE_BAD_ROOT = 'ERR_CLI_SDD_STATE_BAD_ROOT' as const;
 export const ERR_CLI_SDD_STATE_DIRECTIVES_MISSING = 'ERR_CLI_SDD_STATE_DIRECTIVES_MISSING' as const;
 /** @purpose A complete ticket corpus could not be observed, so GATE_QUEUE cannot be trusted. */
 export const ERR_CLI_SDD_STATE_TICKET_CORPUS = 'ERR_CLI_SDD_STATE_TICKET_CORPUS' as const;
+/** @purpose `stack.use` declared stacks whose root marker file is absent, so no stack was detected. */
+export const ERR_CLI_SDD_STATE_STACK_UNDETECTED = 'ERR_CLI_SDD_STATE_STACK_UNDETECTED' as const;
 
 /** @purpose The sdd-v2 directives subdirectory, checked at the project root and under node_modules/gennady/. */
 export const SDD_V2_SUBDIR = 'ai/directives/sdd-v2';
@@ -80,7 +82,8 @@ export type StateSnapshot = {
 
 /**
  * @purpose Result of one sdd-state run — formatted snapshot (exit 0) or an actionable failure.
- * @invariant On failure `message` is never empty; `exitCode` is 2 (bad root), 3 (directives missing), or 4 (bad invocation).
+ * @invariant On failure `message` is never empty; `exitCode` is 1 (ticket corpus or stack unresolved),
+ *   2 (bad root), 3 (directives missing), or 4 (bad invocation).
  */
 export type StateOutcome =
   | { ok: true; text: string }
@@ -274,6 +277,26 @@ export function ticketCorpusError(root: string, detail: string): StateOutcome {
       `  root: ${root}`,
       `  problem: ${detail}`,
       '  fix the named ticket file/directory (or remove the unsafe symlink), then rerun sdd-state; no partial snapshot or GATE_QUEUE was emitted.',
+    ].join('\n'),
+  };
+}
+
+/**
+ * @purpose Refuse to snapshot a project whose declared `stack.use` matched no detected stack.
+ * @param root Selected project root carrying the unresolved `stack.use`.
+ * @param detail Exact declared stacks plus the root marker file each one expects.
+ * @returns Exit-4 teaching outcome with no stack trace and no partial snapshot.
+ */
+export function stackUndetected(root: string, detail: string): StateOutcome {
+  return {
+    ok: false,
+    code: ERR_CLI_SDD_STATE_STACK_UNDETECTED,
+    exitCode: 4,
+    message: [
+      `[sdd-state] ${ERR_CLI_SDD_STATE_STACK_UNDETECTED}`,
+      `  root: ${root}`,
+      `  problem: ${detail}`,
+      '  fix: add the expected marker file at the repository root, or change stack.use in gennady.yaml to a stack this repository actually matches; then rerun sdd-state. No snapshot or GATE_QUEUE was emitted.',
     ].join('\n'),
   };
 }

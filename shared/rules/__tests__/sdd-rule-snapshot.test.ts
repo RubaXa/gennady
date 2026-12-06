@@ -105,6 +105,32 @@ describe('resolveSddRuleSnapshot', () => {
     }
   });
 
+  it('resolves a .rs-only phase without a Rust rule file: rust facts, no foreign-language rule', () => {
+    const { root, cleanup } = fixture();
+    try {
+      mkdirSync(join(root, 'crates', 'core', 'src'), { recursive: true });
+      writeFileSync(join(root, 'crates', 'core', 'src', 'doctor.rs'), 'pub fn doctor() {}\n');
+      const dispatch = resolveSddRuleSnapshot({
+        root,
+        targetFiles: ['crates/core/src/doctor.rs'],
+        plannedFiles: ['crates/core/src/doctor.rs'],
+        intents: ['implementation'],
+      });
+
+      assert.deepEqual(dispatch.facts.providers, ['rust']);
+      assert.deepEqual(
+        dispatch.facts.artifacts.map(({ path, languages }) => [path, languages]),
+        [['crates/core/src/doctor.rs', ['rust']]]
+      );
+      // No Rust rule file exists yet and the frozen MAIN coding baseline does not list `rust`,
+      // so selection is empty — never an error, and never a foreign-language rule.
+      assert.deepEqual(dispatch.snapshot.required, []);
+      assert.deepEqual(dispatch.snapshot.suggested, []);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('fails before dispatch for missing/malformed built-ins and undeclared sources', () => {
     const { root, cleanup } = fixture();
     try {

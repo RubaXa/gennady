@@ -72,6 +72,8 @@ export const ERR_CLI_SDD_TASK_SCOPE_EVIDENCE = 'ERR_CLI_SDD_TASK_SCOPE_EVIDENCE'
 export const ERR_CLI_SDD_TASK_PHASE_EVIDENCE = 'ERR_CLI_SDD_TASK_PHASE_EVIDENCE' as const;
 /** @purpose The complete ticket corpus could not be observed, so map/queue evidence is unavailable. */
 export const ERR_CLI_SDD_TASK_TICKET_CORPUS = 'ERR_CLI_SDD_TASK_TICKET_CORPUS' as const;
+/** @purpose `stack.use` declared stacks whose root marker file is absent, so no stack was detected. */
+export const ERR_CLI_SDD_TASK_STACK_UNDETECTED = 'ERR_CLI_SDD_TASK_STACK_UNDETECTED' as const;
 
 /**
  * @purpose Result of one sdd-task run.
@@ -434,7 +436,12 @@ export function infraExemptionLine(level: string, detail: string[]): string {
   ].join('\n');
 }
 
-/** @purpose Refuse worker dispatch until every declared dependency has current CLI evidence. | @param phaseId Requested phase id. | @param issue Structural dependency issue. | @returns Actionable failure before any worker starts. */
+/**
+ * @purpose Refuse worker dispatch until every declared dependency has current CLI evidence.
+ * @param phaseId Requested phase id.
+ * @param issue Structural dependency issue.
+ * @returns Actionable failure before any worker starts.
+ */
 export function dependencyNotReadyError(phaseId: string, issue: string): TaskOutcome {
   return {
     ok: false,
@@ -674,6 +681,26 @@ export function ticketCorpusError(root: string, detail: string): TaskOutcome {
       `  root: ${root}`,
       `  problem: ${detail}`,
       '  fix the named ticket file/directory (or remove the unsafe symlink), then rerun the same command; no partial execution map or GATE_QUEUE was emitted.',
+    ].join('\n'),
+  };
+}
+
+/**
+ * @purpose Build the `stack.use` failure — declared stacks whose root marker file is absent.
+ * @param root Selected project root carrying the unresolved `stack.use`.
+ * @param detail Exact declared stacks plus the root marker file each one expects.
+ * @returns Exit-4 teaching outcome with no stack trace and no partial execution map.
+ */
+export function stackUndetectedError(root: string, detail: string): TaskOutcome {
+  return {
+    ok: false,
+    code: ERR_CLI_SDD_TASK_STACK_UNDETECTED,
+    exitCode: 4,
+    message: [
+      `[sdd-task] ${ERR_CLI_SDD_TASK_STACK_UNDETECTED}`,
+      `  root: ${root}`,
+      `  problem: ${detail}`,
+      '  fix: add the expected marker file at the repository root, or change stack.use in gennady.yaml to a stack this repository actually matches; then rerun the same command. No execution map or phase context was emitted.',
     ].join('\n'),
   };
 }

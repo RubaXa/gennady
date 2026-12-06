@@ -648,6 +648,24 @@ describe('SddTaskCommand', () => {
     assert.match(r.text, /execution map/);
   });
 
+  it('declared stack.use with no marker file fails the map with a typed teaching error', async () => {
+    const mapDir = mkdtempSync(join(tmpdir(), 'sdd-task-no-stack-'));
+    try {
+      writeFileSync(join(mapDir, 'gennady.yaml'), 'stack:\n  use: [rust]\n', 'utf-8');
+      const r = await mod.run(argv(mapDir));
+      assert.strictEqual(r.ok, false);
+      if (r.ok) return;
+      assert.strictEqual(r.exitCode, 4);
+      assert.match(r.message, /ERR_CLI_SDD_TASK_STACK_UNDETECTED/);
+      assert.match(r.message, /stack\.use: \[rust\] matched no detected repository stack/);
+      assert.match(r.message, /expected marker file: 'Cargo\.toml'/);
+      assert.doesNotMatch(r.message, /^\s+at /m);
+      assert.doesNotMatch(r.message, /SDD_VERIFY_NO_STACK_DETECTED/);
+    } finally {
+      rmSync(mapDir, { recursive: true, force: true });
+    }
+  });
+
   it('execution map with a pickable ticket → next: hint points at sdd-task <id>', async () => {
     const mapDir = mkdtempSync(join(tmpdir(), 'sdd-task-v2-pickable-'));
     writeCrossSpecMapFixture(mapDir, 'v2', true);

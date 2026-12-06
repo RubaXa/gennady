@@ -28,6 +28,7 @@ const PLUGIN_GATE_IDS = Object.fromEntries(
 export const BUILTIN_GATE_IDS: Readonly<Partial<Record<PluginId, readonly string[]>>> = {
   swift: PLUGIN_GATE_IDS.swift ?? [],
   golang: PLUGIN_GATE_IDS.golang ?? [],
+  rust: PLUGIN_GATE_IDS.rust ?? [],
   node: PLUGIN_GATE_IDS.node ?? [],
   anystack: PLUGIN_GATE_IDS.anystack ?? [],
 };

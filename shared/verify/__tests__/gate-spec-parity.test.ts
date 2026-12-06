@@ -32,6 +32,7 @@ function planEveryBuiltinGate(): Gate[] {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parity-'));
   fs.writeFileSync(path.join(dir, 'go.mod'), 'module example.com/p\n\ngo 1.21\n');
   fs.writeFileSync(path.join(dir, 'Package.swift'), '// swift-tools-version: 6.0\n');
+  fs.writeFileSync(path.join(dir, 'Cargo.toml'), '[package]\nname = "p"\nversion = "0.1.0"\n');
   fs.writeFileSync(
     path.join(dir, 'main.go'),
     'package main\n\n//go:generate true\n\nfunc main() {}\n'

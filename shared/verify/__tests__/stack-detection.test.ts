@@ -14,6 +14,8 @@ import {
   detectTargetStacks,
   orderDetectedStacks,
   primaryStackOf,
+  selectPrimaryStack,
+  undetectedStackDetail,
 } from '../stack-detection.ts';
 
 /** @purpose Create a temp repo dir with the given root-level marker files, run fn, clean up. */
@@ -43,6 +45,21 @@ describe('detectRepoStack', () => {
       const result = detectRepoStack(dir, null);
       assert.deepEqual(result.stacks, ['golang']);
       assert.equal(result.source, 'marker:go.mod');
+    });
+  });
+
+  it('detects rust from a root Cargo.toml and ranks it above a co-located package.json', () => {
+    withRepo({ 'Cargo.toml': '[workspace]\nmembers = []\n' }, (dir) => {
+      const result = detectRepoStack(dir, null);
+      assert.deepEqual(result.stacks, ['rust']);
+      assert.equal(result.source, 'marker:Cargo.toml');
+    });
+    withRepo({ 'Cargo.toml': '[workspace]\nmembers = []\n', 'package.json': '{}' }, (dir) => {
+      assert.deepEqual(detectRepoStack(dir, null).stacks, ['rust', 'node']);
+      const narrowed = detectRepoStack(dir, { use: ['rust'] });
+      assert.deepEqual(narrowed.stacks, ['rust']);
+      assert.equal(primaryStackOf(narrowed), 'rust');
+      assert.equal(narrowed.source, 'config:stack.use');
     });
   });
 
@@ -104,6 +121,31 @@ describe('detectRepoStack', () => {
     });
   });
 
+  it('names the declared stack and its expected marker file when stack.use matches nothing', () => {
+    withRepo({}, (dir) => {
+      const config = { use: ['rust'] };
+      const result = detectRepoStack(dir, config);
+      const selection = selectPrimaryStack(result, config);
+      assert.equal(selection.ok, false);
+      if (selection.ok) return;
+      assert.match(selection.detail, /stack\.use: \[rust\] matched no detected repository stack/);
+      assert.match(selection.detail, /'rust' \(expected marker file: 'Cargo\.toml'\)/);
+
+      // The throwing form carries the same actionable detail, and the boundary helper recovers it.
+      try {
+        primaryStackOf(result, config);
+        assert.fail('primaryStackOf must fail closed when the declared stack did not detect');
+      } catch (error) {
+        assert.match(
+          error instanceof Error ? error.message : '',
+          /SDD_VERIFY_NO_STACK_DETECTED: stack\.use: \[rust\].*Cargo\.toml/
+        );
+        assert.match(undetectedStackDetail(error) ?? '', /Cargo\.toml/);
+      }
+      assert.equal(undetectedStackDetail(new Error('unrelated')), null);
+    });
+  });
+
   it('stack.use narrows node out even though package.json is present', () => {
     withRepo({ 'package.json': '{}', 'go.mod': 'module example.com/x\n\ngo 1.22\n' }, (dir) => {
       const result = detectRepoStack(dir, { use: ['golang'] });
@@ -123,11 +165,12 @@ describe('detectRepoStack', () => {
 });
 
 describe('D-64 stack priority', () => {
-  it('declares swift > golang > node > anystack and applies it to a synthetic future set', () => {
-    assert.deepEqual(DEFAULT_STACK_PRIORITY, ['swift', 'golang', 'node', 'anystack']);
-    assert.deepEqual(orderDetectedStacks(['node', 'anystack', 'swift', 'golang']), [
+  it('declares swift > golang > rust > node > anystack and applies it to a synthetic set', () => {
+    assert.deepEqual(DEFAULT_STACK_PRIORITY, ['swift', 'golang', 'rust', 'node', 'anystack']);
+    assert.deepEqual(orderDetectedStacks(['node', 'anystack', 'rust', 'swift', 'golang']), [
       'swift',
       'golang',
+      'rust',
       'node',
       'anystack',
     ]);
