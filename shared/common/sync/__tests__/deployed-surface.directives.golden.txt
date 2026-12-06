@@ -12,6 +12,7 @@ coding/README.md
 coding/baseline-rules.xml
 coding/go-rules.xml
 coding/python-rules.xml
+coding/rust-rules.xml
 coding/svelte5-runes.xml
 coding/sveltekit-rules.xml
 coding/typescript-rules.xml

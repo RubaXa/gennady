@@ -64,7 +64,8 @@ import { normalizeSddToolFailure } from '../../../shared/sdd/tool-guidance.ts';
 import { deviationIsOpen, parseDeviationRecords } from '../../../shared/sdd/deviation.ts';
 import { technicalReplanBase } from '../../../shared/sdd/technical-replan.ts';
 import { phaseReceiptIssue } from '../sdd-verify/phase-receipt-validation.ts';
-import { isGennadyLintTarget } from '../lint/lint-source-policy.ts';
+import { isGennadyLintTarget, isGennadyRustTarget } from '../lint/lint-source-policy.ts';
+import { isInventoryCapableSource } from './inventory-source.ts';
 import { resolveSddRuleSnapshot } from '../../../shared/rules/sdd-rule-snapshot.ts';
 import {
   phaseVerificationArtifactPaths,
@@ -118,8 +119,8 @@ function isMappingPathFailure(finding: { code: string; detail: string }): boolea
 
 /**
  * @purpose The module's own lint-target files from its File Mapping — the exact reverse-inventory set.
- * @invariant Declaration-only read, no directory walk. Only `absent` permits the directory fallback;
- *   an unreadable, unsafe, masked or file-less mapping is `invalid`. JavaScript files count (D-TK024).
+ * @invariant Declaration-only read, no directory walk; `absent` is the only fallback. Unreadable,
+ *   unsafe, masked or file-less mappings are `invalid`. JavaScript/Rust files count (D-TK024).
  * @param root Canonical project root.
  * @param specPath Owning module spec of the audited group.
  * @returns `absent` (no mapping), `valid` sorted repo-relative files, or `invalid` with a reason.
@@ -148,7 +149,7 @@ function moduleInventoryFiles(root: string, specPath: string): InventoryFiles {
   if (missing)
     return { kind: 'invalid', reason: `File Mapping is incomplete: ${missing} does not exist` };
   const unsupportedSource = declared.find(
-    (file) => isSddSourceFile(file) && !isGennadyLintTarget(file)
+    (file) => isSddSourceFile(file) && !isInventoryCapableSource(file)
   );
   if (unsupportedSource)
     return {
@@ -159,7 +160,9 @@ function moduleInventoryFiles(root: string, specPath: string): InventoryFiles {
     .filter(
       (file) =>
         existsSync(resolve(root, file)) &&
-        (isGennadyLintTarget(file) || INVENTORY_ONLY_SOURCE_RE.test(file))
+        (isGennadyLintTarget(file) ||
+          isGennadyRustTarget(file) ||
+          INVENTORY_ONLY_SOURCE_RE.test(file))
     )
     .sort();
   if (files.length === 0)

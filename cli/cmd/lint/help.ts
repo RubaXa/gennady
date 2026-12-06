@@ -5,7 +5,9 @@
  * @purpose Print CLI help for the lint command.
  */
 export function printHelp(): void {
-  console.info('gennady lint — Validate TypeScript files for codebase conventions');
+  console.info(
+    'gennady lint — Validate TypeScript/JavaScript contract lint and Rust sources (rustfmt + clippy)'
+  );
   console.info('');
   console.info('Usage:');
   console.info('  npx gennady lint [paths...] [options]');
@@ -25,7 +27,7 @@ export function printHelp(): void {
     '                      With --spec, test targets get normal code rules but do not participate in production Entity Inventory'
   );
   console.info(
-    '  --staged            Lint existing staged ACMR + untracked JS/TS (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts) files; staged deletions are ignored (mutually exclusive with paths)'
+    '  --staged            Lint existing staged ACMR + untracked JS/TS (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts) and Rust (.rs) files; staged deletions are ignored (mutually exclusive with paths)'
   );
   console.info('  --verbose, -v       Enable debug logging output');
   console.info('  --max-invariants <n>  Max invariants per exported entity (default: 3)');
@@ -58,7 +60,10 @@ export function printHelp(): void {
   console.info('  Numeric domains: max-invariants/word limits >= 1; region comments >= 0.');
   console.info('  Bad/missing/repeated option values stop before linting with exit 4 + usage.');
   console.info(
-    '  Explicit symlink files/directories and symlinked JS/TS (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts) files inside a selected directory fail closed with ERR_CLI_LINT_READ_FAILED.'
+    '  Rust targets (.rs under a Cargo package) are observed with `cargo fmt --all -- --check` and `cargo clippy -D warnings`; --autofix runs `cargo fmt --all` and `cargo clippy --fix`. A missing cargo/rustfmt toolchain is BLOCKED, never clean.'
+  );
+  console.info(
+    '  Explicit symlink files/directories and symlinked JS/TS (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts) or Rust (.rs) files inside a selected directory fail closed with ERR_CLI_LINT_READ_FAILED.'
   );
   console.info(
     '  Nested symlink directories and unsupported-extension symlinks are not traversed because they are outside the implemented lint source set.'

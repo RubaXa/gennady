@@ -105,7 +105,7 @@ describe('resolveSddRuleSnapshot', () => {
     }
   });
 
-  it('resolves a .rs-only phase without a Rust rule file: rust facts, no foreign-language rule', () => {
+  it('resolves a .rs-only phase through the Rust rule and its coding-baseline dependency', () => {
     const { root, cleanup } = fixture();
     try {
       mkdirSync(join(root, 'crates', 'core', 'src'), { recursive: true });
@@ -122,9 +122,12 @@ describe('resolveSddRuleSnapshot', () => {
         dispatch.facts.artifacts.map(({ path, languages }) => [path, languages]),
         [['crates/core/src/doctor.rs', ['rust']]]
       );
-      // No Rust rule file exists yet and the frozen MAIN coding baseline does not list `rust`,
-      // so selection is empty — never an error, and never a foreign-language rule.
-      assert.deepEqual(dispatch.snapshot.required, []);
+      // The registered Rust rule selects language=rust and closes only its coding-baseline
+      // dependency; no foreign-language rule is pulled in.
+      assert.deepEqual(
+        dispatch.snapshot.required.map(({ id }) => id),
+        ['coding-baseline', 'rust-rules']
+      );
       assert.deepEqual(dispatch.snapshot.suggested, []);
     } finally {
       cleanup();

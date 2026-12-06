@@ -88,7 +88,7 @@ describe('MAIN baseline rule carry', () => {
         'ai/directives/testing/baseline-testing.xml',
       ]
     );
-    assert.equal(registry.list().length, 18);
+    assert.equal(registry.list().length, 19);
   });
 
   it('keeps Go production free of test rules and closes only the coding dependency', () => {
@@ -208,7 +208,7 @@ describe('MAIN baseline rule carry', () => {
       // #region START_CLI_ASSERT_REAL_PROJECTIONS
       const list = runRulesCommand(root, ['rules', 'list', '--format', 'json']);
       assert.equal(list.exitCode, 0, list.stderr);
-      assert.equal(JSON.parse(list.stdout).rules.length, 18);
+      assert.equal(JSON.parse(list.stdout).rules.length, 19);
       for (const id of ['coding-baseline', 'go-rules', 'python-rules', 'testing-baseline']) {
         const shown = runRulesCommand(root, ['rules', 'show', id, '--format', 'json']);
         assert.equal(shown.exitCode, 0, shown.stderr);

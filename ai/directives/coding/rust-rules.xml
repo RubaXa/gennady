@@ -1,0 +1,111 @@
+<RustCodingRules rule-id="rust-rules" rule-schema="1" type="required" ver="2.0">
+<Meta>
+  <When language="rust"/>
+  <DependsOn rule="coding-baseline"/>
+</Meta>
+  <Mission>
+    Thin Rust baseline inheriting coding-baseline. testing-baseline is selected independently for test
+    artifacts, never pulled into production by this language rule. Grounding: The Rust Programming
+    Language, the Rust API Guidelines and the Clippy lint catalogue; formatter, error, visibility,
+    ownership and documentation idioms remain unchanged. Rules are agent instructions, not a second
+    command pipeline. Only the configured selector/DAG determines authority gates; examples below are
+    not defaults and must not be run as extra gates.
+  </Mission>
+
+  <BeliefState>
+    <Axiom id="AX_RUST_FMT_CLIPPY_CLEAN">
+      Code is `rustfmt`-clean and `clippy`-clean with warnings denied — non-negotiable, tool-decided
+      layout and lints. Suppress a lint only with an attribute carrying the concrete reason next to the
+      code; never silence a whole crate. Formatting and lint checks are read-only observations; only
+      the declared repair steps may rewrite files.
+    </Axiom>
+
+    <Axiom id="AX_RUST_RESULT_AND_QUESTION">
+      Fallible code returns `Result<T, E>` and propagates with `?`; add context at the boundary where
+      the error becomes actionable. `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!` and `dbg!`
+      are forbidden outside tests and explicit `#[cfg(test)]` code. Choose the error type the project
+      already uses (a crate error enum or `anyhow` at an application edge); do not introduce a second
+      error stack. Error messages are lowercase sentences without trailing punctuation.
+    </Axiom>
+
+    <Axiom id="AX_RUST_OWNERSHIP_OVER_CLONE">
+      Borrow first: take `&str`/`&[T]`/`&T` in signatures unless ownership is required; clone only when
+      a clear lifetime boundary demands it, never to silence the borrow checker. Keep lifetimes minimal
+      and explicit where they clarify the API. Reach for `Rc`/`RefCell`/`Mutex` only with a stated
+      reason: interior mutability and shared ownership are design decisions, not fixes for borrow errors.
+    </Axiom>
+
+    <Axiom id="AX_RUST_VISIBILITY_AND_DOCS">
+      Export the minimum: private by default, `pub(crate)` for internal boundaries, `pub` only for the
+      documented public API. Every public item carries a `///` doc comment stating its purpose; public
+      APIs follow the Rust API Guidelines naming (`as_`, `to_`, `into_`, `try_`, `is_` prefixes).
+      Encode invariants in newtypes instead of repeating validation at call sites.
+    </Axiom>
+
+    <Axiom id="AX_RUST_UNSAFE_HAS_PROOF">
+      `unsafe` is forbidden unless the crate is explicitly allowed to use it by a recorded decision.
+      Where it is allowed, each block carries a `// SAFETY:` comment proving every precondition, and the
+      smallest possible surface stays unsafe.
+    </Axiom>
+  </BeliefState>
+
+  <AntiPatterns>
+    <AntiPattern id="AP_RUST_UNWRAP">
+      <Bad>`let config = read_config(path).unwrap();` in production code.</Bad>
+      <Instead>Propagate with `?`, or handle both variants and report the failure with context.</Instead>
+    </AntiPattern>
+    <AntiPattern id="AP_RUST_CLONE_TO_SILENCE_BORROW">
+      <Bad>Calling `.clone()` on every argument until the borrow checker stops complaining.</Bad>
+      <Instead>Borrow (`&T`, `&str`, slices) or restructure ownership so one owner exists.</Instead>
+    </AntiPattern>
+    <AntiPattern id="AP_RUST_UNSAFE_WITHOUT_SAFETY">
+      <Bad>`unsafe { *ptr }` without any justification comment.</Bad>
+      <Instead>Delete the unsafe block, or add a `// SAFETY:` justification with the exact invariants upheld.</Instead>
+    </AntiPattern>
+    <AntiPattern id="AP_RUST_STRINGLY_TYPED_ERRORS">
+      <Bad>`Result<T, String>` as the error type across module boundaries.</Bad>
+      <Instead>A typed error enum or the project's declared error type; strings only in user-facing text.</Instead>
+    </AntiPattern>
+    <AntiPattern id="AP_RUST_GLOBAL_MUTABLE_STATE">
+      <Bad>`static mut` or a lazily-initialized global used to smuggle state between modules.</Bad>
+      <Instead>Pass state explicitly or own it in one place; the purity rule for rule crates forbids ambient clocks, files, network and environment outside tests.</Instead>
+    </AntiPattern>
+  </AntiPatterns>
+
+  <VerificationHooks>
+    <Hook id="HOOK_RUST_FMT">
+      <Purpose>Code is rustfmt-clean; the check is read-only and uses the configured exact scope.</Purpose>
+      <Example>cargo fmt --all -- --check</Example>
+      <Expected>No formatting diff in the configured required formatter report.</Expected>
+    </Hook>
+    <Hook id="HOOK_RUST_CLIPPY">
+      <Purpose>Clippy catches baseline bug classes when declared by the selected DAG.</Purpose>
+      <Example>cargo clippy --workspace --all-targets --locked -- -D warnings</Example>
+      <Expected>The configured required step passes; a missing component is BLOCKED/ENV_FAIL, not PASS.</Expected>
+    </Hook>
+    <Hook id="HOOK_RUST_TESTS">
+      <Purpose>The behavior's tests pass under the project's configured test step.</Purpose>
+      <Example>cargo nextest run --workspace --locked</Example>
+      <Expected>The declared test step passes; production rule selection does not add a test phase.</Expected>
+    </Hook>
+    <Hook id="HOOK_RUST_DENY">
+      <Purpose>Dependency policy is enforced by the project's declared auditor.</Purpose>
+      <Example>cargo deny check</Example>
+      <Expected>A missing required auditor is BLOCKED/ENV_FAIL, not PASS; this example installs no default gate.</Expected>
+    </Hook>
+  </VerificationHooks>
+
+  <RewardCriteria>
+    ✅ `rustfmt`- and `clippy`-clean with warnings denied; suppressions carry a reason.
+    ✅ Fallible code returns `Result` and propagates with `?`; context added where it is actionable.
+    ✅ No `unwrap`/`expect`/`panic!`/`todo!`/`dbg!` outside tests.
+    ✅ Borrows preferred over clones; lifetimes minimal; interior mutability justified.
+    ✅ Minimal exported surface; public items documented; invariants encoded in newtypes.
+    ✅ `unsafe` only where explicitly allowed, each block with a `// SAFETY:` justification.
+    ❌ Any `unwrap`/`expect` in production paths.
+    ❌ `.clone()` used to quiet the borrow checker.
+    ❌ `Result<T, String>` across module boundaries.
+    ❌ `unsafe` without a recorded allowance and a safety justification.
+    ❌ Speculatively exported types/functions with no caller.
+  </RewardCriteria>
+</RustCodingRules>

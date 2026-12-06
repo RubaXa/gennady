@@ -370,7 +370,10 @@ specs/cli/rules/
 ```
 
 The runtime files are delivered by UV-18A..20S; the complete built-in source manifest and
-entry-by-entry migration/equivalence proof land atomically with UV-21.
+entry-by-entry migration/equivalence proof land atomically with UV-21. Repository-native built-ins added after
+UV-21 are not carried MAIN bodies: `coding/rust-rules.xml` (lexical id `rust-rules`, required, schema 1, selects
+`language=rust`, depends only on coding-baseline) extends the manifest to 19 entries and is frozen by its own
+committed source rather than by a carry fixture.
 
 <!--/SECTION:FILE_STRUCTURE-->
 

@@ -4,6 +4,8 @@
 
 import { relative, resolve, sep } from 'node:path';
 import { DbcTsAstAdapter } from '../../../../services/dbc/linter/implementations/ts/dbc-ts-ast-adapter.ts';
+import { DbcRustAstAdapter } from '../../../../services/dbc/linter/implementations/rust/dbc-rust-ast-adapter.ts';
+import { isGennadyRustTarget } from '../../../../shared/common/gennady-lint-source-policy.ts';
 import { extractSection } from '../../../../shared/sdd/section.ts';
 import {
   ERR_CLI_LINT_INVENTORY_UNDECLARED,
@@ -52,7 +54,9 @@ export async function check(
   fileDisableAuthorized = false
 ): Promise<LintError[]> {
   if (fileDisableAuthorized && findFileLintDisable(content) !== null) return [];
-  const result = await new DbcTsAstAdapter().parseExportNames(filePath, content);
+  const result = isGennadyRustTarget(filePath)
+    ? await new DbcRustAstAdapter().parseExportNames(filePath, content)
+    : await new DbcTsAstAdapter().parseExportNames(filePath, content);
   if (!result.ok) return [];
   const declaredSet = new Set(declared);
   // Re-exports are declared by the module that defines them; only this file's own exports count.
@@ -80,7 +84,9 @@ export async function collectExports(content: string, filePath: string): Promise
   // An exempt file skips only the forward undeclared check; its exports still implement declared
   // entities, so the reverse sweep keeps seeing them.
   const file = exportMarkerPath(filePath);
-  const result = await new DbcTsAstAdapter().parseExportNames(filePath, content);
+  const result = isGennadyRustTarget(filePath)
+    ? await new DbcRustAstAdapter().parseExportNames(filePath, content)
+    : await new DbcTsAstAdapter().parseExportNames(filePath, content);
   if (!result.ok) return [`${UNVERIFIABLE_MARK}${file}`];
   const { local, reexported, hasDefault, starReexport } = result.names;
   return [
