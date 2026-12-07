@@ -3,7 +3,9 @@
 // @consumers: LintCommand
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   ERR_CLI_LINT_RUSTFMT,
@@ -536,6 +538,81 @@ function rustfmtRepair(
   return null;
 }
 
+/** @purpose Hash one file's bytes for the post-repair scope check; null when it disappeared. */
+function hashFile(path: string): string | null {
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function walkRustSources(directory: string, out: string[] = []): string[] {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name === 'target' || entry.name === '.git') continue;
+    const absolute = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      walkRustSources(absolute, out);
+    } else if (entry.isFile() && entry.name.endsWith('.rs')) {
+      out.push(absolute);
+    }
+  }
+  return out;
+}
+
+/** @purpose Snapshot every Rust source under the repaired package roots. */
+function snapshotPackageSources(packageRoots: readonly string[]): Map<string, string | null> {
+  const snapshot = new Map<string, string | null>();
+  for (const root of [...new Set(packageRoots)].sort()) {
+    for (const file of walkRustSources(root)) {
+      snapshot.set(normalizePath(file), hashFile(file));
+    }
+  }
+  return snapshot;
+}
+
+/**
+ * @purpose Report clippy --fix writes outside the selected file set (no silent scope leak).
+ * @param before Hashes captured before the repair passes.
+ * @param packageRoots Packages the repair commands may touch.
+ * @param selected Absolute selected files.
+ * @param cwd Project root for display paths.
+ * @returns Typed errors for out-of-scope writes and removals that hide the selection.
+ */
+function outOfScopeRepairs(
+  before: ReadonlyMap<string, string | null>,
+  packageRoots: readonly string[],
+  selected: ReadonlySet<string>,
+  cwd: string
+): LintError[] {
+  const after = snapshotPackageSources(packageRoots);
+  const leaked = new Set<string>();
+  for (const [path, hash] of after) {
+    if (!selected.has(path) && before.get(path) !== hash) leaked.add(path);
+  }
+  for (const [path, hash] of before) {
+    if (!selected.has(path) && after.get(path) !== hash) leaked.add(path);
+  }
+  const paths = [...leaked].sort().map((path) => displayPath(path, cwd));
+  if (paths.length === 0) return [];
+  return [
+    {
+      file: displayPath([...selected][0] ?? cwd, cwd),
+      line: 0,
+      col: 0,
+      severity: 'error',
+      code: ERR_CLI_LINT_RUST_CLIPPY,
+      message: `cargo clippy --fix wrote files outside the lint selection: ${paths.join(', ')}. The selected files were repaired, but the package-scoped fixer changed peers — pass the whole package explicitly or revert these files; a scope leak is never silently accepted.`,
+    },
+  ];
+}
+
 function clippyErrors(
   output: string,
   workspaceRoot: string,
@@ -591,6 +668,7 @@ function clippyArgs(
         '--fix',
         '--allow-dirty',
         '--allow-staged',
+        '--allow-no-vcs',
         '--package',
         context.packageName,
         '--all-targets',
@@ -633,6 +711,10 @@ export function lintRustFiles(files: readonly string[], options: RustLintOptions
   }
   const orderedGroups = [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
   if (options.autofix) {
+    const repairSnapshot = new Map<string, Map<string, string | null>>();
+    for (const [packageRoot] of orderedGroups) {
+      repairSnapshot.set(packageRoot, snapshotPackageSources([packageRoot]));
+    }
     for (const [, group] of orderedGroups) {
       for (const file of [...group.selected].sort()) {
         const repair = rustfmtRepair(file, group.context, cwd, executor);
@@ -671,6 +753,16 @@ export function lintRustFiles(files: readonly string[], options: RustLintOptions
           rustfmtRepair(file, group.context, cwd, executor);
         }
       }
+    }
+    for (const [packageRoot, group] of orderedGroups) {
+      errors.push(
+        ...outOfScopeRepairs(
+          repairSnapshot.get(packageRoot) ?? new Map(),
+          [packageRoot],
+          group.selected,
+          cwd
+        )
+      );
     }
   }
   for (const [, group] of orderedGroups) {

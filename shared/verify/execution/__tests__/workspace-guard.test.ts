@@ -779,6 +779,8 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
         assert.equal(outcome.restored, false);
         assert.match(outcome.error.message, /operator recovery/);
       }
+      // A commit inside the step window changes both HEAD and its local ref, so both are attributed
+      // to the step; the checkpoint is retained and refs are never rolled back automatically.
       assert.deepEqual(
         outcome.mutations.map((mutation) => mutation.path),
         ['.git/HEAD', '.git/refs/heads/main']
@@ -791,6 +793,100 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
       assert.deepEqual(fs.readFileSync(path.join(root, '.git', 'index')), currentIndex);
       assert.equal(fs.existsSync(lockPath(root)), true);
       assert.equal(fs.existsSync(checkpoint.directory), true);
+    });
+  });
+
+  it('does not attribute a branch created between steps to the next guarded step', () => {
+    withRepo((root) => {
+      const guard = acquire(root);
+      // The branch exists before the next step window starts (another agent created it while the
+      // previous step was not running): it is the baseline, never step drift.
+      git(root, 'branch', 'external-agent-branch');
+      guard.beginStep(step(root, 'observe'));
+      const outcome = guard.finishStep('node:format-fix', { succeeded: true });
+      assert.equal(outcome.kind, 'accepted');
+      assert.deepEqual(outcome.mutations, []);
+      assert.deepEqual(guard.release(), { kind: 'released' });
+    });
+  });
+
+  it('blocks a step-mutated local ref, retains the checkpoint and never rolls the ref back', () => {
+    withRepo((root) => {
+      const guard = acquire(root);
+      const checkpoint = checkpointOf(root);
+      guard.beginStep(step(root, 'observe'));
+      // A verified tool/shim creating a local branch is a step mutation: fail closed, keep the ref.
+      git(root, 'branch', 'leaked-by-step');
+      const outcome = guard.finishStep('node:format-fix', { succeeded: true });
+      assert.equal(outcome.kind, 'error');
+      if (outcome.kind === 'error') {
+        assert.equal(outcome.error.code, 'VERIFY_WORKSPACE_REPOSITORY_MUTATION');
+        assert.equal(outcome.restored, false);
+        assert.match(outcome.error.message, /lock\/checkpoint retained/);
+      }
+      assert.deepEqual(
+        outcome.mutations.map((mutation) => mutation.path),
+        ['.git/refs/heads/leaked-by-step']
+      );
+      assert.equal(git(root, 'rev-parse', 'refs/heads/leaked-by-step').length > 0, true);
+      assert.equal(fs.existsSync(lockPath(root)), true);
+      assert.equal(fs.existsSync(checkpoint.directory), true);
+
+      // Operator recovery removes the leaked ref; only then may the guard release.
+      git(root, 'branch', '-D', 'leaked-by-step');
+      assert.deepEqual(guard.release(), { kind: 'released' });
+    });
+  });
+
+  it('ignores a remote-tracking ref update during a step as parallel fetch activity', () => {
+    withRepo((root) => {
+      const guard = acquire(root);
+      guard.beginStep(step(root, 'observe'));
+      const head = git(root, 'rev-parse', 'HEAD').trim();
+      // Only fetch/push writes refs/remotes/**; a parallel agent fetching must not fail this step.
+      git(root, 'update-ref', 'refs/remotes/origin/side', head);
+      const outcome = guard.finishStep('node:format-fix', { succeeded: true });
+      assert.equal(outcome.kind, 'accepted');
+      assert.deepEqual(outcome.mutations, []);
+      assert.deepEqual(guard.release(), { kind: 'released' });
+    });
+  });
+
+  it('does not attribute a branch created in a linked parallel worktree to the active step', () => {
+    withRepo((root) => {
+      const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-guard-parallel-'));
+      fs.rmSync(linked, { recursive: true, force: true });
+      git(root, 'worktree', 'add', '-q', '-b', 'parallel', linked);
+      try {
+        const guard = acquire(root);
+        // A linked worktree creating a branch between steps is the next step's baseline.
+        git(linked, 'branch', 'created-by-parallel-agent');
+        guard.beginStep(step(root, 'observe'));
+        const outcome = guard.finishStep('node:format-fix', { succeeded: true });
+        assert.equal(outcome.kind, 'accepted');
+        assert.deepEqual(outcome.mutations, []);
+        assert.deepEqual(guard.release(), { kind: 'released' });
+      } finally {
+        fs.rmSync(linked, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('does not refuse restore when an unrelated ref changed concurrently', () => {
+    withRepo((root) => {
+      const guard = acquire(root);
+      guard.beginStep(step(root, 'observe'));
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'unexpected\n');
+      const head = git(root, 'rev-parse', 'HEAD').trim();
+      git(root, 'update-ref', 'refs/remotes/origin/concurrent', head);
+      const outcome = guard.finishStep('node:format-fix', { succeeded: true });
+      assert.equal(outcome.kind, 'violation');
+      if (outcome.kind === 'violation') {
+        assert.equal(outcome.error.code, 'VERIFY_WORKSPACE_WRITE_VIOLATION');
+        assert.equal(outcome.restored, true);
+      }
+      assert.equal(fs.readFileSync(path.join(root, 'tracked.txt'), 'utf-8'), 'committed\n');
+      assert.deepEqual(guard.release(), { kind: 'released' });
     });
   });
 
@@ -1094,6 +1190,33 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
       }
       assert.equal(git(root, 'rev-parse', 'HEAD'), movedHead);
       assert.equal(fs.existsSync(lockPath(root)), true);
+    });
+  });
+
+  it('recovers a killed staged-candidate run even when another agent created a branch meanwhile', () => {
+    withRepo((root) => {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      const opened = acquireWorkspaceGuard(root, { signalHandlers: false, stagedCandidate: true });
+      assert.equal(opened.kind, 'guard');
+      const payload = JSON.parse(fs.readFileSync(lockPath(root), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      fs.writeFileSync(lockPath(root), JSON.stringify({ ...payload, pid: 999_999_999 }));
+      // The incident: a parallel agent creates a branch in the same repository while the lock is dead.
+      git(root, 'branch', 'parallel-agent-branch');
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(
+        recovered.kind,
+        'guard',
+        recovered.kind === 'error' ? recovered.error.message : undefined
+      );
+      if (recovered.kind === 'guard')
+        assert.deepEqual(recovered.guard.release(), { kind: 'released' });
     });
   });
 

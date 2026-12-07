@@ -401,6 +401,34 @@ function indexPath(root: string): string {
   return path.isAbsolute(raw) ? raw : path.resolve(root, raw);
 }
 
+/**
+ * @purpose List local refs the active guarded step may have written; remote-tracking refs stay external.
+ * @invariant Local refs mutated inside a step window belong to that step; only fetch/push writes
+ *   `refs/remotes/**`, which stays external parallel activity.
+ * @param before Refs captured immediately before the step process started.
+ * @param after Refs observed when the step finished.
+ * @returns Ref names whose local value changed during the step, sorted.
+ */
+function attributableStepRefDrift(
+  before: Readonly<Record<string, string>>,
+  after: Readonly<Record<string, string>>
+): readonly string[] {
+  const changed: string[] = [];
+  for (const ref of [...new Set([...Object.keys(before), ...Object.keys(after)])]) {
+    if (before[ref] === after[ref]) continue;
+    if (ref.startsWith('refs/remotes/')) continue;
+    changed.push(ref);
+  }
+  return changed.sort(compareText);
+}
+
+/** @purpose Render ignored parallel ref activity as diagnostic context for a fatal HEAD drift. */
+function describeExternalRefs(externalRefs: readonly string[]): string {
+  return externalRefs.length === 0
+    ? ''
+    : ` (external ref changes ignored: ${externalRefs.join(', ')})`;
+}
+
 function repositoryIdentity(root: string): RepositoryIdentity {
   const rawHeadPath = git(root, ['rev-parse', '--git-path', 'HEAD']).trim();
   const headPath = path.isAbsolute(rawHeadPath) ? rawHeadPath : path.resolve(root, rawHeadPath);
@@ -659,18 +687,27 @@ function verifyCheckpointIntegrity(checkpoint: Checkpoint): void {
   }
 }
 
-function repositoryMutationPaths(
+/**
+ * @purpose Classify repository identity drift into fatal checkout identity and external ref activity.
+ * @invariant Only `.git/HEAD` is guarded workspace identity; `refs/**` changes are external parallel
+ *   activity, never step drift. HEAD drift stays fatal: the checkout defines the process tree.
+ * @param expected Captured repository identity.
+ * @param current Observed repository identity.
+ * @returns Fatal paths (HEAD only) and the external refs that changed (diagnostic evidence).
+ */
+function classifyRepositoryDrift(
   expected: RepositoryIdentity,
   current: RepositoryIdentity
-): readonly string[] {
-  const changed = new Set<string>();
+): { readonly fatal: readonly string[]; readonly externalRefs: readonly string[] } {
+  const fatal: string[] = [];
   if (expected.headHash !== current.headHash || expected.resolvedHead !== current.resolvedHead) {
-    changed.add('.git/HEAD');
+    fatal.push('.git/HEAD');
   }
+  const externalRefs: string[] = [];
   for (const ref of [...new Set([...Object.keys(expected.refs), ...Object.keys(current.refs)])]) {
-    if (expected.refs[ref] !== current.refs[ref]) changed.add(`.git/${ref}`);
+    if (expected.refs[ref] !== current.refs[ref]) externalRefs.push(ref);
   }
-  return [...changed].sort(compareText);
+  return { fatal, externalRefs: externalRefs.sort(compareText) };
 }
 
 function entryIdentity(entry: SnapshotEntry): string {
@@ -785,19 +822,8 @@ function mutationsBetween(
       allowed: false,
     });
   }
-  for (const ref of [
-    ...new Set([...Object.keys(before.repository.refs), ...Object.keys(after.repository.refs)]),
-  ].sort(compareText)) {
-    const previous = before.repository.refs[ref];
-    const current = after.repository.refs[ref];
-    if (previous === current) continue;
-    mutations.push({
-      path: `.git/${ref}`,
-      stepId: step.id,
-      kind: previous === undefined ? 'created' : current === undefined ? 'deleted' : 'modified',
-      allowed: false,
-    });
-  }
+  // `refs/**` is external bookkeeping: a verify step cannot write refs, so a concurrent branch
+  // creation by another worktree must not be attributed to this step (HEAD is checked above).
   return mutations.sort((left, right) => compareText(left.path, right.path));
 }
 
@@ -838,12 +864,11 @@ function atomicWrite(destination: string, contents: Buffer, mode: number): void 
 function restoreCheckpoint(checkpoint: Checkpoint): void {
   verifyCheckpointIntegrity(checkpoint);
   const { root, entries, indexPath: destinationIndex } = checkpoint.manifest;
-  const repositoryChanges = repositoryMutationPaths(
-    checkpoint.manifest.repository,
-    repositoryIdentity(root)
-  );
-  if (repositoryChanges.length > 0) {
-    throw new Error(`repository identity changed: ${repositoryChanges.join(', ')}`);
+  const drift = classifyRepositoryDrift(checkpoint.manifest.repository, repositoryIdentity(root));
+  if (drift.fatal.length > 0) {
+    throw new Error(
+      `repository HEAD changed: ${drift.fatal.join(', ')}${describeExternalRefs(drift.externalRefs)}`
+    );
   }
   // Restore the index first: a cancelled command may have made it unreadable, while the workspace
   // enumeration below deliberately uses the checkpoint's exact tracked-path identity.
@@ -962,7 +987,9 @@ function workspaceMatchesCheckpoint(
     if (sha256(fs.readFileSync(indexPath(currentRoot))) !== manifest.indexHash) {
       changed.push('(.git/index)');
     }
-    changed.push(...repositoryMutationPaths(manifest.repository, repositoryIdentity(currentRoot)));
+    changed.push(
+      ...classifyRepositoryDrift(manifest.repository, repositoryIdentity(currentRoot)).fatal
+    );
   } catch {
     changed.push('(<drift probe failed>)');
   }
@@ -1438,6 +1465,10 @@ export function acquireWorkspaceGuard(
   let checkpoint: Checkpoint;
   let active: ActiveStep | null = null;
   let closed = false;
+  // Refs captured right before the active step's process tree starts; only that window is step-owned.
+  let stepStartRefs: Readonly<Record<string, string>> | null = null;
+  // Local refs the active step mutated and that still differ from the window baseline.
+  let activeStepRefDrift: readonly string[] = [];
   const temporaryCheckpointDirectories = new Set<string>();
   const signalHandlers = new Map<'SIGINT' | 'SIGTERM', () => void>();
   const removeSignalHandlers = () => {
@@ -1468,15 +1499,30 @@ export function acquireWorkspaceGuard(
       );
     }
     try {
-      const repositoryChanges = repositoryMutationPaths(
+      if (stepStartRefs !== null && activeStepRefDrift.length > 0) {
+        const unresolved = attributableStepRefDrift(stepStartRefs, repositoryIdentity(root).refs);
+        if (unresolved.length > 0) {
+          return problem(
+            'VERIFY_WORKSPACE_REPOSITORY_MUTATION',
+            `step mutated repository refs (${unresolved
+              .map((ref) => `.git/${ref}`)
+              .join(
+                ', '
+              )}); ref rollback is forbidden — workspace and index were not touched, lock/checkpoint retained for operator recovery`,
+            unresolved.map((ref) => `.git/${ref}`)
+          );
+        }
+        activeStepRefDrift = [];
+      }
+      const drift = classifyRepositoryDrift(
         checkpoint.manifest.repository,
         repositoryIdentity(root)
       );
-      if (repositoryChanges.length > 0) {
+      if (drift.fatal.length > 0) {
         return problem(
           'VERIFY_WORKSPACE_REPOSITORY_MUTATION',
-          `repository refs/HEAD changed (${repositoryChanges.join(', ')}); automatic ref rollback is forbidden — workspace and index were not touched, lock/checkpoint retained for operator recovery`,
-          repositoryChanges
+          `repository HEAD changed (${drift.fatal.join(', ')})${describeExternalRefs(drift.externalRefs)}; automatic ref rollback is forbidden — workspace and index were not touched, lock/checkpoint retained for operator recovery`,
+          drift.fatal
         );
       }
     } catch (error) {
@@ -1560,6 +1606,20 @@ export function acquireWorkspaceGuard(
     beginStep(step) {
       const validated = validateStep(step);
       if (validated.kind === 'error') return validated;
+      let startRefs: Readonly<Record<string, string>>;
+      try {
+        startRefs = repositoryIdentity(root).refs;
+      } catch (error) {
+        return {
+          kind: 'error',
+          error: problem(
+            'VERIFY_WORKSPACE_REPOSITORY_MUTATION',
+            `cannot capture repository refs before step ${step.id}: ${String(error)}`
+          ),
+        };
+      }
+      stepStartRefs = startRefs;
+      activeStepRefDrift = [];
       active = { step, boundary: validated.boundary };
       return { kind: 'ready' };
     },
@@ -1575,6 +1635,7 @@ export function acquireWorkspaceGuard(
           restored: false,
         };
       }
+      const armed = active;
       const candidateId = randomUUID();
       const candidateDirectory = path.join(checkpointsRoot, candidateId);
       temporaryCheckpointDirectories.add(candidateDirectory);
@@ -1596,12 +1657,25 @@ export function acquireWorkspaceGuard(
           restored: true,
         };
       }
-      const mutations = mutationsBetween(
-        checkpoint.manifest,
-        candidate.manifest,
-        active.step,
-        active.boundary
-      );
+      const stepRefDrift =
+        stepStartRefs === null
+          ? []
+          : attributableStepRefDrift(stepStartRefs, candidate.manifest.repository.refs);
+      activeStepRefDrift = stepRefDrift;
+      const refMutations: VerifyMutation[] = stepRefDrift.map((ref) => {
+        const previous = stepStartRefs?.[ref];
+        const current = candidate.manifest.repository.refs[ref];
+        return {
+          path: `.git/${ref}`,
+          stepId: armed.step.id,
+          kind: previous === undefined ? 'created' : current === undefined ? 'deleted' : 'modified',
+          allowed: false,
+        };
+      });
+      const mutations = [
+        ...mutationsBetween(checkpoint.manifest, candidate.manifest, armed.step, armed.boundary),
+        ...refMutations,
+      ];
       const unexpected = mutations.filter(
         (mutation) => !mutation.allowed || options.stagedCandidate === true
       );
@@ -1637,6 +1711,8 @@ export function acquireWorkspaceGuard(
       checkpoint = candidate;
       temporaryCheckpointDirectories.delete(candidate.directory);
       active = null;
+      stepStartRefs = null;
+      activeStepRefDrift = [];
       updateLock('ready', checkpoint);
       removeCheckpoint(previous);
       return { kind: 'accepted', mutations };

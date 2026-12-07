@@ -927,8 +927,9 @@ plugins/
 
 ## 9. Module Decision Log
 
-Двенадцать принятых записей: четыре исторических переходных решения, target-контракт D-65..D-70,
-amendment open-vocabulary mapping и ACKed Evidence/Receipt checkpoint.
+Шестнадцать принятых записей: четыре исторических переходных решения, target-контракт D-65..D-70,
+amendment open-vocabulary mapping, ACKed Evidence/Receipt checkpoint, работа scope-fidelity
+(VERIFY-DL-15/16) и stale-lock repair VERIFY-DL-14.
 
 <details>
 <summary>Полные записи Decision Log</summary>
@@ -1113,6 +1114,59 @@ amendment open-vocabulary mapping и ACKed Evidence/Receipt checkpoint.
 - **Rejected alternatives:** automatic restore of a drifted staged candidate (clobbers user work),
   silent lock deletion (hides the crash), and dropping the problem field from the report (the
   incident's root cause).
+
+### VERIFY-DL-15 — Guarded identity is HEAD plus step-window local refs; remote refs are external
+
+- **Status:** accepted as the repair of two real incidents: (a) a parallel agent's branch creation /
+  fetch aborted a valid staged-candidate run with `VERIFY_WORKSPACE_STALE_LOCK`; (b) a ref-mutating
+  tool shim must not be able to rewrite repository identity while its step runs.
+- **Decision:** attribution is window-based. HEAD bytes + resolved HEAD are always guarded identity:
+  any HEAD drift is fatal, automatic ref rollback is forbidden and the lock/checkpoint is retained
+  for operator recovery. Inside a guarded step window (`beginStep` captures `refs/**`; `finishStep`
+  compares), a changed **local** ref (`refs/heads/**`, `refs/tags/**`, etc.) is attributed to that
+  step because its process tree ran in that window and no other author can be proven: the run fails
+  closed with `VERIFY_WORKSPACE_REPOSITORY_MUTATION`, files/index are not touched, and the checkpoint
+  plus the leaked ref are retained. `refs/remotes/**` is external: only fetch/push writes it, so a
+  parallel worktree's fetch/push never fails a step. Changes outside a step window (between steps,
+  during stale-lock recovery, while releasing) are never attributed by construction — the next step
+  re-baselines its window — so recovery compares only HEAD and proceeds despite other ref activity;
+  every non-guarded ref change is reported as context, never rolled back.
+- **Consequence:** `mutationsBetween` keeps files/index/HEAD; attributed step refs are added as
+  non-allowed mutations. `workspaceMatchesCheckpoint` (staged recovery) and `restoreCheckpoint`
+  compare HEAD only. The external-ref list is emitted in fatal messages as diagnostic context.
+- **Risk accepted:** a concurrent local branch/tag creation that happens to land inside a step
+  window is indistinguishable from a step mutation and fails that step closed (operator clears the
+  lock). Remote-tracking refs remain fully external; a step that deliberately runs `git fetch`/
+  `git push` as a custom command is not supported by this attribution model.
+- **Rejected alternatives:** treating all refs as fatal (incident (a)); treating all refs as external
+  (incident (b), a tool could rewrite a branch unnoticed); argv-based attribution (a tool can spawn
+  git indirectly); resetting refs automatically (would clobber a concurrent agent).
+
+### VERIFY-DL-16 — Repair write boundaries are derived from the resolved scope
+
+- **Status:** accepted with the scope-fidelity audit (task `task-9`).
+- **Decision:** a repair step's `writes` boundary must equal the scope its command actually operates
+  on, and a write outside that declared boundary is a typed violation (the guard's existing
+  fail-closed check). **Changed in this branch: Rust only.** Rust `cargo fmt -p`/`clippy --fix`
+  boundaries now derive from the resolved package scope (`pkg/**/*.rs`; a root package is narrowed to
+  its own source trees with member directories excluded); `**/*.rs` remains only for the explicit
+  workspace scope. The other stacks are unchanged by this decision and are recorded here honestly
+  rather than as a claim: Swift repair is already exact Target Files; Go `gofmt -w` writes exact
+  targets while `golangci-lint --fix` is package-scoped; Node repair argv receives explicit Target
+  Files, but its declared boundary is still project-wide (`sourceWrites`/`formatWrites`), so the
+  declared boundary cannot prove a script stayed inside the selection — a pre-existing gap left for
+  a follow-up that can verify the script-forwarding contract. The guard already fails closed on a
+  write outside a declared boundary; this decision removes the _silent_ allow of over-broad
+  boundaries where the declaration was made truthful. An unknown Rust member widens conservatively
+  rather than rejecting a legitimate repair, and tools that cannot be file-constrained (clippy
+  `--fix`) are allowed only at package level.
+- **Why:** the Rust preset declared `**/*.rs` while its commands were package-scoped, so a tool that
+  leaked into a sibling package would have been silently accepted. Scope fidelity must be a property
+  of the declaration, not of reviewer attention; where the declaration cannot yet be truthful, that
+  gap is recorded instead of asserted closed.
+- **Rejected alternatives:** leaving broad globs as "defense is unnecessary because cargo doesn't
+  leak"; narrowing the command to files when cargo has no file-scoped interface; and restoring
+  out-of-scope writes silently instead of reporting paths.
 
 ### VERIFY-CP-1 — Evidence/Receipt operator checkpoint
 
