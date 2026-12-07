@@ -11,11 +11,63 @@ export type RustExportNamesResult =
   | { readonly ok: false; readonly error: string };
 
 const PUB_ITEM =
-  /^\s*pub\s+(?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)/;
+  /^\s*pub\s+(?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*fn\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 const PUB_DATA_ITEM =
-  /^\s*pub\s+(?:struct|enum|trait|union|type|const|static|mod)\s+([A-Za-z_][A-Za-z0-9_]*)/;
+  /^\s*pub\s+(?:struct|enum|trait|union|type|const|static|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 const PUB_USE = /^\s*pub\s+use\s+([^;]+);/;
-const CFG_TEST = /^\s*#\[cfg\(test\)\]/;
+
+/**
+ * @purpose Split one `#[cfg(...)]` attribute line into predicate body and trailing item text.
+ * @invariant Returns null unless the line starts with a cfg attribute whose parentheses and `]` close
+ *   on that same line; other attributes (derive, allow, …) are left untouched.
+ * @param line One source line.
+ * @returns Predicate body and the rest after the attribute, or null.
+ */
+function cfgAttribute(line: string): { body: string; rest: string } | null {
+  const trimmed = line.trimStart();
+  if (!trimmed.startsWith('#[')) return null;
+  const afterHash = trimmed.slice(2);
+  const head = /^cfg\s*\(/.exec(afterHash);
+  if (head === null) return null;
+  const open = 2 + head[0].length - 1;
+  let depth = 0;
+  let close = -1;
+  for (let index = open; index < trimmed.length; index += 1) {
+    const ch = trimmed[index]!;
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        close = index;
+        break;
+      }
+    }
+  }
+  if (close < 0) return null;
+  const rest = trimmed.slice(close + 1).trimStart();
+  if (!rest.startsWith(']')) return null;
+  return { body: trimmed.slice(open + 1, close), rest: rest.slice(1) };
+}
+
+/**
+ * @purpose Decide whether a cfg predicate can be true only with `test` enabled.
+ * @invariant `test` and `all(..., test, ...)` are test-only; `not(test)`, `any(test, ...)` and any
+ *   feature/target predicate can apply to production builds, so those items must never be stripped.
+ * @param body Raw text inside `cfg(...)`.
+ * @returns True when the item exists only in test builds.
+ */
+function isTestOnlyCfg(body: string): boolean {
+  const normalized = body.replace(/\s+/g, ' ').trim();
+  if (normalized === 'test') return true;
+  const all = /^all\s*\((.*)\)$/.exec(normalized);
+  if (all !== null) {
+    return all[1]!
+      .split(',')
+      .map((part) => part.trim())
+      .some((part) => part === 'test');
+  }
+  return false;
+}
 
 /** @purpose Strip line and block comments so commented-out declarations never count. */
 function stripComments(content: string): string {
@@ -30,40 +82,102 @@ function stripComments(content: string): string {
 }
 
 /**
- * @purpose Remove every `#[cfg(test)]` item block (including nested braces) from the source.
- * @invariant Brace counting starts at the first `{` after the attribute; a file remainder without a
- *   block is dropped, never partially counted as production code.
+ * @purpose Remove every `#[cfg(test)]` item from the source without touching production lines.
+ * @invariant A test attribute may prefix a brace block, a brace-less `;` item or a single-line item;
+ *   only that attributed item is dropped, so production after it always survives.
  */
 function stripTestBlocks(content: string): string {
   const lines = content.split('\n');
   const kept: string[] = [];
-  let inTest = false;
+  type State = 'code' | 'awaitItem' | 'awaitBrace' | 'awaitComma' | 'block';
+  let state: State = 'code';
   let depth = 0;
-  let pendingTest = false;
+  const braces = (line: string, ch: '{' | '}'): number => line.split(ch).length - 1;
+  const opensItem = (line: string): boolean => {
+    const opens = braces(line, '{');
+    if (opens > 0) {
+      depth = opens - braces(line, '}');
+      state = depth > 0 ? 'block' : 'code';
+      return true;
+    }
+    if (line.endsWith(';') || line.endsWith(',')) {
+      state = 'code';
+      return true;
+    }
+    if (line.includes(':') && !line.includes('{')) {
+      state = 'awaitComma';
+      return true;
+    }
+    return false;
+  };
   for (const line of lines) {
-    if (!inTest && CFG_TEST.test(line)) {
-      pendingTest = true;
+    if (state === 'code') {
+      const attribute = cfgAttribute(line);
+      if (attribute === null) {
+        kept.push(line);
+        continue;
+      }
+      if (!isTestOnlyCfg(attribute.body)) {
+        kept.push(attribute.rest.trim() === '' ? line : attribute.rest);
+        continue;
+      }
+      const rest = attribute.rest.trim();
+      if (rest === '') {
+        state = 'awaitItem';
+        continue;
+      }
+      if (opensItem(rest)) continue;
+      state = 'awaitItem';
       continue;
     }
-    if (pendingTest) {
-      const opens = (line.match(/\{/g) ?? []).length;
-      const closes = (line.match(/\}/g) ?? []).length;
-      if (opens > 0) {
-        inTest = true;
-        depth = opens - closes;
-        pendingTest = false;
+    if (state === 'awaitItem') {
+      const trimmed = line.trim();
+      if (trimmed === '') continue;
+      opensItem(trimmed);
+      continue;
+    }
+    if (state === 'awaitComma') {
+      const trimmed = line.trim();
+      if (trimmed.endsWith(',')) state = 'code';
+      continue;
+    }
+    if (state === 'awaitBrace') {
+      const trimmed = line.trim();
+      if (trimmed === '') continue;
+      if (trimmed.includes('{') || trimmed.endsWith(';') || trimmed.endsWith(',')) {
+        opensItem(trimmed);
         continue;
       }
       continue;
     }
-    if (inTest) {
-      depth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
-      if (depth <= 0) inTest = false;
-      continue;
-    }
-    kept.push(line);
+    depth += braces(line, '{') - braces(line, '}');
+    if (depth <= 0) state = 'code';
   }
   return kept.join('\n');
+}
+
+/** @purpose Join `pub use` statements rustfmt wrapped over several lines into one logical line. */
+function joinMultilineUse(content: string): string {
+  const out: string[] = [];
+  let buffer: string | null = null;
+  for (const line of content.split('\n')) {
+    if (buffer !== null) {
+      buffer += ` ${line.trim()}`;
+      if (line.includes(';')) {
+        out.push(buffer);
+        buffer = null;
+      }
+      continue;
+    }
+    const trimmed = line.trim();
+    if (/^pub\s+use\s/.test(trimmed) && !trimmed.includes(';')) {
+      buffer = trimmed;
+      continue;
+    }
+    out.push(line);
+  }
+  if (buffer !== null) out.push(buffer);
+  return out.join('\n');
 }
 
 function lastPathSegment(path: string): string {
@@ -72,37 +186,70 @@ function lastPathSegment(path: string): string {
   return last;
 }
 
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = [];
+  let buffer = '';
+  let depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index]!;
+    if (ch === '{') depth += 1;
+    else if (ch === '}') depth -= 1;
+    if (ch === ',' && depth === 0) {
+      parts.push(buffer);
+      buffer = '';
+      continue;
+    }
+    buffer += ch;
+  }
+  parts.push(buffer);
+  return parts;
+}
+
 function collectUseNames(body: string, names: Set<string>): boolean {
   let star = false;
-  const trimmed = body.trim();
-  const groupStart = trimmed.indexOf('{');
-  const groupEnd = trimmed.lastIndexOf('}');
-  if (groupStart >= 0 && groupEnd > groupStart) {
-    const inner = trimmed.slice(groupStart + 1, groupEnd);
-    for (const item of inner.split(',')) {
-      const entry = item.trim();
-      if (entry === '') continue;
-      const alias = /^(.+?)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(entry);
-      if (alias) {
-        if (alias[2] !== '_') names.add(alias[2]!);
-      } else {
-        const name = lastPathSegment(entry);
-        if (name === '*') star = true;
-        else if (name !== '' && name !== 'self') names.add(name);
+  const addSegment = (segment: string): void => {
+    const trimmed = segment.trim();
+    if (trimmed === '' || trimmed === 'self' || trimmed === '_') return;
+    const alias = /^(.+?)\s+as\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)$/.exec(trimmed);
+    if (alias !== null) {
+      if (alias[2] !== '_') names.add(alias[2]!);
+      return;
+    }
+    const last = lastPathSegment(trimmed).replace(/^r#/, '');
+    if (last === '*' || trimmed.endsWith('::*')) {
+      star = true;
+      return;
+    }
+    if (last !== '' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(last)) names.add(last);
+  };
+  const parse = (text: string): void => {
+    const groupStart = text.indexOf('{');
+    if (groupStart < 0) {
+      for (const part of splitTopLevel(text)) addSegment(part);
+      return;
+    }
+    let depth = 0;
+    let groupEnd = -1;
+    for (let index = groupStart; index < text.length; index += 1) {
+      const ch = text[index]!;
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          groupEnd = index;
+          break;
+        }
       }
     }
-    return star;
-  }
-  const alias = /^(.+?)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(trimmed);
-  if (alias) {
-    if (alias[2] !== '_') names.add(alias[2]!);
-    return false;
-  }
-  if (trimmed === '*') return true;
-  const name = lastPathSegment(trimmed);
-  if (name === '*' || trimmed.endsWith('::*')) return true;
-  if (name !== '' && name !== 'self') names.add(name);
-  return false;
+    if (groupEnd < 0) return;
+    const inner = text.slice(groupStart + 1, groupEnd);
+    for (const part of splitTopLevel(inner)) {
+      if (part.includes('{')) parse(part);
+      else addSegment(part);
+    }
+  };
+  parse(body);
+  return star;
 }
 
 /**
@@ -113,7 +260,7 @@ function collectUseNames(body: string, names: Set<string>): boolean {
  * @returns Declared `pub` items, re-exported names and unverifiable-surface facts.
  */
 export function parseRustExportNames(content: string): DbcExportNames {
-  const source = stripTestBlocks(stripComments(content));
+  const source = joinMultilineUse(stripTestBlocks(stripComments(content)));
   const local = new Set<string>();
   const reexported = new Set<string>();
   let starReexport = false;

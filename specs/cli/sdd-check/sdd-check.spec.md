@@ -488,6 +488,7 @@ shared/sdd/anchor-inject.ts  # injectAnchors + legacyHeaderBody (shared header/s
 - **Decision:** `--all` с нулём резолвленных тикетов печатает `SDD_NO_TICKETS_FOUND` как `warn` и завершается с exit 0; код и текст остаются в выводе (и в JSON), чтобы пустой набор нельзя было спутать с чистым прогоном. Exit 2 остаётся только за `--task` с неизвестным или неоднозначным (ambiguous) Task-ID.
 - **Why:** пре-скаффолдный проект (спека есть, тикеты ещё не нарезаны) — штатная точка маршрута `sdd → scaffold`, а не мис-конфигурация. Прежняя семантика (D-CK037) делала её красной и заставляла агентов обходить проверку вместо того, чтобы идти дальше по флоу. Сигнал «нечего проверять» сохранён в тексте находки, поэтому различие с «0 ошибок» не потеряно.
 - **Rejected alternatives:** убрать находку совсем — теряется различие «пустой корень/пре-скаффолд» и «всё чисто»; новая severity `info` — потребовала бы нового формата/схемы отчёта ради одного случая, `warn` уже нефатален.
+
 ### D-CK042 — Reopen-safe Execution Log coverage: presence unions Rounds, structure reads the current Round
 
 - **Status:** active · **Approval:** operator-approved normative change (task-4 round 2 audit; D-CK040 group-receipt flow)

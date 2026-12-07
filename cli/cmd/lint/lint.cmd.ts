@@ -393,21 +393,26 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
     logger.debug(`[LintCommand#run] [filtering → filtered] ${before} → ${files.length} file(s)`);
   }
   if (rustFiles.length > 0 && excludeRegexes.length > 0) {
-    const rustCwd = resolve('.');
+    const cwd = resolve('.');
+    const before = rustFiles.length;
     rustFiles = rustFiles.filter((file) => {
-      const rel = file.startsWith('/') ? relative(rustCwd, file) : file;
+      const rel = file.startsWith('/') ? relative(cwd, file) : file;
       return !excludeRegexes.some((re) => re.test(rel));
     });
+    logger.debug(
+      `[LintCommand#run] [filtering → filtered] Rust ${before} → ${rustFiles.length} file(s)`
+    );
   }
   // #endregion END_EXCLUDE_FILTER
 
   // `lint.scope: owned` — legacy files no SDD spec or ticket owns are skipped, not reported.
-  if (effectiveScope === 'owned' && files.length > 0) {
+  if (effectiveScope === 'owned' && (files.length > 0 || rustFiles.length > 0)) {
     const owned = selectOwnedLintFiles(
       configRoot,
-      files.map((file) => resolve(file))
+      [...files, ...rustFiles].map((file) => resolve(file))
     );
-    files = owned.files;
+    files = owned.files.filter((file) => isGennadyLintTarget(file));
+    rustFiles = owned.files.filter((file) => isGennadyRustTarget(file));
     if (owned.degraded) {
       effectiveScope = 'all';
       effectiveScopeSource = 'SDD declaration fallback';
@@ -451,9 +456,10 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
   const allErrors: LintError[] = [...resolutionErrors, ...specLoadErrors];
   let totalAutoFixed = 0;
   if (rustFiles.length > 0) {
-    const rustResult = lintRustFiles(rustFiles, { autofix, cwd: configRoot });
+    const rustResult = lintRustFiles(rustFiles, { autofix, cwd: configRoot, staged });
     allErrors.push(...rustResult.errors);
     totalAutoFixed += rustResult.autoFixed;
+    for (const note of rustResult.notes) console.log(`ℹ️  [LintCommand#run] ${note}`);
   }
   const implementedUnion = new Set<string>();
 
@@ -649,9 +655,40 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
   }
   // #endregion END_LINT_LOOP
 
-  // JavaScript File Mapping sources contribute only their exports to the reverse sweep.
+  // Rust sources participate in forward inventory as well: without this sweep a Rust module could
+  // declare an Entity Inventory that no code export is ever reconciled against.
+  if (declaredInventory !== null && !inventoryVacuous) {
+    for (const rustFile of rustFiles) {
+      try {
+        const content = readFileSync(rustFile, 'utf-8');
+        const inventoryApplicable = !isTestFile(rustFile) && !isUnderTestDirectory(rustFile);
+        if (inventoryApplicable) {
+          let authorized = false;
+          if (findFileLintDisable(content) !== null) {
+            const permission = resolveInventoryDisablePermission(
+              projectRoot,
+              resolve(rustFile),
+              content
+            );
+            if (permission.error !== null) allErrors.push(permission.error);
+            else authorized = permission.checks.has('inventory');
+          }
+          allErrors.push(
+            ...(await checkInventorySync(content, rustFile, declaredInventory, authorized))
+          );
+        }
+        if (inventoryReverseDir) {
+          for (const name of await collectExports(content, rustFile)) implementedUnion.add(name);
+        }
+      } catch (cause) {
+        allErrors.push(lintReadError(rustFile, cause));
+      }
+    }
+  }
+
+  // File Mapping sources contribute only their exports to the reverse sweep.
   if (inventoryReverseDir && declaredInventory !== null && !inventoryVacuous) {
-    for (const filePath of [...inventoryOnlyFiles, ...rustFiles]) {
+    for (const filePath of inventoryOnlyFiles) {
       try {
         const content = readFileSync(filePath, 'utf-8');
         for (const name of await collectExports(content, filePath)) implementedUnion.add(name);
@@ -771,6 +808,65 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
 // #region START_RESOLVE_TARGETS — invariant: recursive dir walk, shared lint policy, dedup, sort, exclude system dirs, skip symlinks
 /** @purpose Build one typed, teaching error when selected lint evidence cannot be read. */
+/**
+ * @purpose Resolve whether this file's `gennady-lint-disable` marker authorizes the inventory check.
+ * @invariant Mirrors the per-file permission proof of the TS lint loop: one proven declaration owner
+ *   agreeing with the `@spec` header, and an explicit operator decision that lists `inventory`.
+ * @param projectRoot Canonical project root.
+ * @param absPath Absolute Rust source path.
+ * @param content File content carrying the disable marker.
+ * @returns The authorized checks and, when the proof fails, the unauthorized-disable error to report.
+ */
+function resolveInventoryDisablePermission(
+  projectRoot: string,
+  absPath: string,
+  content: string
+): { readonly checks: ReadonlySet<'dbc' | 'inventory'>; readonly error: LintError | null } {
+  const disable = findFileLintDisable(content);
+  const relativeFile = relative(projectRoot, absPath).split(sep).join('/');
+  const coverage = readSddCoverage(projectRoot, { kind: 'project' }, 'audit', {
+    observeSources: false,
+  });
+  const row = coverage.coverage.rows.find((entry) => entry.path === relativeFile);
+  const headers = parseSourceOwnershipHeader(content).blocks.filter(
+    (block) => block.tag === 'spec'
+  );
+  const uncertain = coverage.coverage.findings.some(
+    (finding) => finding.severity === 'error' && finding.code !== 'OBSERVATION_MISSING'
+  );
+  const owners = row?.owners ?? [];
+  const candidates = coverage.specifications.filter((spec) => spec.id === owners[0]);
+  const valid =
+    !uncertain &&
+    owners.length === 1 &&
+    headers.length === 1 &&
+    headers[0]!.value.trim() === owners[0] &&
+    candidates.length === 1;
+  const proof = valid ? proveRepoFile(projectRoot, candidates[0]!.path, 'literal-brackets') : null;
+  const document = proof?.ok ? readProvenRepoFile(proof.identity) : null;
+  const permission = document?.ok
+    ? authorizeFileLintDisable(content, relativeFile, document.content)
+    : {
+        ok: false as const,
+        detail:
+          'Cannot prove one declaration owner agreeing with the header; repair File Mapping/targets before resolving the module Decision Log',
+      };
+  if (permission.ok) return { checks: permission.checks, error: null };
+  return {
+    checks: new Set<'dbc' | 'inventory'>(),
+    error: {
+      file: relativeFile,
+      line: disable?.line ?? 1,
+      col: 1,
+      severity: 'error',
+      code: ERR_CLI_LINT_UNAUTHORIZED_DISABLE,
+      message:
+        permission.detail +
+        '. Propose a scoped canonical decision for operator approval; do not self-approve or disable other gates.',
+    },
+  };
+}
+
 function lintReadError(path: string, cause: unknown, action = 'read'): LintError {
   const err = cause as NodeJS.ErrnoException;
   const reason = `${err.code ?? 'UNKNOWN'}: ${err.message ?? String(cause)}`;

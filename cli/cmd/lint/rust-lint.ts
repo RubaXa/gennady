@@ -1,9 +1,9 @@
-// @file: Rust observation/repair runner for `gennady lint`: rustfmt --check + clippy, rewrites via fmt/clippy --fix.
+// @file: Rust observation/repair runner for `gennady lint`: single-file rustfmt and package-scoped clippy.
 // @spec: CLI-LINT
 // @consumers: LintCommand
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   ERR_CLI_LINT_RUSTFMT,
@@ -12,10 +12,11 @@ import {
   ERR_CLI_LINT_RUST_TOOLCHAIN,
   type LintError,
 } from './lint.types.ts';
+import { matchesAnyGlob } from '../../../shared/common/glob-match.ts';
 
 /** @purpose One completed process observation produced outside the contract-lint loop. */
 export interface RustLintProcessResult {
-  /** @purpose Exit status; null when the process could not be spawned. */
+  /** @purpose Exit status; null when the process could not be spawned, was killed, or timed out. */
   readonly status: number | null;
   /** @purpose Captured standard output. */
   readonly stdout: string;
@@ -23,6 +24,8 @@ export interface RustLintProcessResult {
   readonly stderr: string;
   /** @purpose Spawn failure detail (`ENOENT` for a missing executable). */
   readonly error?: string;
+  /** @purpose Terminating signal when the process was killed. */
+  readonly signal?: string;
 }
 
 /** @purpose Port for the cargo/rustfmt commands so tests never need a real toolchain. */
@@ -37,10 +40,18 @@ export interface RustLintExecutor {
   run(command: string, args: readonly string[], cwd: string): RustLintProcessResult;
 }
 
+const MAX_PROCESS_BUFFER = 16 * 1024 * 1024;
+const PROCESS_TIMEOUT_MS = 120_000;
+
 /** @purpose Default process-backed executor used by the CLI. */
 export const defaultRustLintExecutor: RustLintExecutor = {
   run(command: string, args: readonly string[], cwd: string): RustLintProcessResult {
-    const result = spawnSync(command, [...args], { cwd, encoding: 'utf8' });
+    const result = spawnSync(command, [...args], {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: MAX_PROCESS_BUFFER,
+      timeout: PROCESS_TIMEOUT_MS,
+    });
     return {
       status: result.status,
       stdout: result.stdout ?? '',
@@ -53,13 +64,14 @@ export const defaultRustLintExecutor: RustLintExecutor = {
                 ? 'ENOENT'
                 : result.error.message,
           }),
+      ...(result.signal === null ? {} : { signal: result.signal }),
     };
   },
 };
 
 /** @purpose Lint invocation options for the Rust source family. */
 export interface RustLintOptions {
-  /** @purpose Apply the declared repairs (cargo fmt, cargo clippy --fix) before the final observation. */
+  /** @purpose Apply the declared repairs (single-file rustfmt, package-scoped clippy --fix) before observation. */
   readonly autofix: boolean;
   /** @purpose Project root used to interpret repo-relative targets. */
   readonly cwd: string;
@@ -67,6 +79,13 @@ export interface RustLintOptions {
   readonly executor?: RustLintExecutor;
   /** @purpose Run clippy observation (default true); formatting alone can be requested by tests. */
   readonly clippy?: boolean;
+  /** @purpose Run rustfmt observation (default true); disabled only by focused tests. */
+  readonly fmt?: boolean;
+  /**
+   * @purpose Staged pre-commit mode: repairs must not leave the selected file set, so the
+   *   package-scoped `clippy --fix` repair is skipped and said out loud instead of mutating peers.
+   */
+  readonly staged?: boolean;
 }
 
 /** @purpose Result of observing the selected Rust sources. */
@@ -75,20 +94,38 @@ export interface RustLintResult {
   readonly errors: readonly LintError[];
   /** @purpose Number of files whose formatting repair was applied. */
   readonly autoFixed: number;
+  /** @purpose Explicit non-fatal statements about skipped repairs. */
+  readonly notes: readonly string[];
 }
 
-type CargoContext = { readonly workspaceRoot: string } | { readonly error: string };
+type CargoContext =
+  | {
+      readonly workspaceRoot: string;
+      readonly packageRoot: string;
+      readonly packageName: string;
+      readonly edition: string;
+    }
+  | { readonly error: string };
 
-type CargoGroup = {
-  readonly workspaceRoot: string;
-  readonly files: readonly string[];
+type CargoMetadataPackage = {
+  readonly name?: string;
+  readonly edition?: string;
+  readonly id?: string;
+  readonly manifest_path?: string;
 };
 
-const FMT_DIFF = /^Diff in (.+?) at line (\d+):?\s*$/;
+type CargoMetadata = {
+  readonly packages?: readonly CargoMetadataPackage[];
+  readonly workspace_members?: readonly string[];
+};
+
+/** @purpose Per-run memo of `cargo metadata` answers keyed by canonical package manifest. */
+type CargoMetadataCache = Map<string, CargoMetadata | null>;
+
+const FMT_DIFF = /^Diff in (.+?)(?: at line (\d+)|:(\d+)):?\s*$/;
 const SHORT_DIAGNOSTIC =
   /^(?<file>[^:]+\.rs):(?<line>\d+):(?<col>\d+):\s*(?<level>error|warning)(?:\[(?<code>[^\]]+)\])?:\s*(?<message>.+)$/;
 
-/** @purpose Normalize one path to the canonical absolute form used for identity comparisons. */
 function normalizePath(path: string): string {
   const absolute = resolve(path);
   try {
@@ -98,12 +135,10 @@ function normalizePath(path: string): string {
   }
 }
 
-/** @purpose Normalize one target to an absolute path; relative targets resolve against the project root. */
 function absoluteTarget(file: string, cwd: string): string {
   return normalizePath(resolve(cwd, file));
 }
 
-/** @purpose Repo/project-relative display path, always forward slashes. */
 function displayPath(absolute: string, cwd: string): string {
   const rel = relative(cwd, absolute);
   return (rel === '' ? absolute : rel).split(sep).join('/');
@@ -117,77 +152,53 @@ function cargoManifestText(path: string): string | null {
   }
 }
 
-/**
- * @purpose Resolve the Cargo workspace root that owns one Rust source file.
- * @invariant Walks up from the file to the nearest `Cargo.toml`, then to the nearest ancestor manifest
- *   declaring `[workspace]`; a file outside any Cargo package is a teaching error, not a silent skip.
- * @param absoluteFile Absolute Rust source path.
- * @returns The workspace root to run cargo in, or an exact reason.
- */
-export function cargoContextFor(absoluteFile: string): CargoContext {
-  let packageRoot: string | null = null;
-  let cursor = dirname(absoluteFile);
-  while (true) {
-    if (existsSync(join(cursor, 'Cargo.toml'))) {
-      packageRoot = cursor;
-      break;
-    }
-    const parent = dirname(cursor);
-    if (parent === cursor) break;
-    cursor = parent;
-  }
-  if (packageRoot === null) {
-    return {
-      error: `no Cargo.toml found above ${absoluteFile}; a .rs file must belong to a Cargo package`,
-    };
-  }
-  let workspaceRoot = packageRoot;
-  cursor = packageRoot;
-  while (true) {
-    const manifestPath = join(cursor, 'Cargo.toml');
-    const manifest = cargoManifestText(manifestPath);
-    if (manifest !== null && /^\s*\[workspace\]/m.test(manifest)) {
-      workspaceRoot = cursor;
-      break;
-    }
-    const parent = dirname(cursor);
-    if (parent === cursor) break;
-    cursor = parent;
-  }
-  return { workspaceRoot };
+function firstLine(text: string): string {
+  const line = text.split('\n').find((entry) => entry.trim() !== '');
+  return line === undefined ? '' : line.trim();
 }
 
-function groupByWorkspace(files: readonly string[], cwd: string): CargoGroup[] {
-  const groups = new Map<string, Set<string>>();
-  for (const file of files) {
-    const absolute = absoluteTarget(file, cwd);
-    const context = cargoContextFor(absolute);
-    if ('error' in context) {
-      groups.clear();
-      return [];
+/** @purpose Body of a top-level TOML section (`package`, `workspace`, `workspace.package`). */
+function sectionBody(manifest: string, name: string): string | null {
+  let inside = false;
+  let found = false;
+  const lines: string[] = [];
+  for (const line of manifest.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      inside = trimmed === `[${name}]`;
+      found = found || inside;
+      continue;
     }
-    const group = groups.get(context.workspaceRoot) ?? new Set<string>();
-    group.add(absolute);
-    groups.set(context.workspaceRoot, group);
+    if (inside) lines.push(line);
   }
-  return [...groups.entries()]
-    .map(([workspaceRoot, selected]) => ({ workspaceRoot, files: [...selected].sort() }))
-    .sort((left, right) => left.workspaceRoot.localeCompare(right.workspaceRoot));
+  return found ? lines.join('\n') : null;
 }
 
-function toolchainMissing(result: RustLintProcessResult): boolean {
-  return result.error === 'ENOENT';
+/** @purpose Read a TOML string field, accepting both double and single quotes. */
+function quotedField(body: string, key: string): string | null {
+  const match = new RegExp(`^\\s*${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'm').exec(body);
+  return match === null ? null : (match[1] ?? match[2] ?? null);
 }
 
-function toolchainError(workspaceRoot: string): LintError {
-  return {
-    file: workspaceRoot,
-    line: 0,
-    col: 0,
-    severity: 'error',
-    code: ERR_CLI_LINT_RUST_TOOLCHAIN,
-    message: `Cannot observe Rust sources in \`${workspaceRoot}\`: cargo is not on PATH. Install the pinned Rust toolchain (rustup) or run the project's declared Rust gates; a missing required toolchain is BLOCKED, never clean.`,
-  };
+/** @purpose Parse a TOML string-array value; `members = []` yields an empty list. */
+function arrayValue(manifest: string, key: string): string[] | null {
+  const start = new RegExp(`^\\s*${key}\\s*=\\s*\\[`, 'm').exec(manifest);
+  if (start === null) return null;
+  let cursor = start.index + start[0].length;
+  let buffer = '';
+  while (cursor < manifest.length) {
+    const ch = manifest[cursor]!;
+    buffer += ch;
+    cursor += 1;
+    if (ch === ']') break;
+  }
+  return [...buffer.matchAll(/(?:"([^"]*)"|'([^']*)')/g)].map(
+    (match) => match[1] ?? match[2] ?? ''
+  );
+}
+
+function normalizeMember(member: string): string {
+  return member.trim().replace(/^\.\//, '').replace(/\/$/, '');
 }
 
 function manifestError(file: string, detail: string): LintError {
@@ -201,40 +212,342 @@ function manifestError(file: string, detail: string): LintError {
   };
 }
 
-function formatErrors(
-  output: string,
-  selected: ReadonlySet<string>,
+function toolchainError(scope: string, tool: string): LintError {
+  return {
+    file: scope,
+    line: 0,
+    col: 0,
+    severity: 'error',
+    code: ERR_CLI_LINT_RUST_TOOLCHAIN,
+    message: `Cannot observe Rust sources in \`${scope}\`: ${tool} is not on PATH. Install the pinned Rust toolchain (rustup + \`rustup component add rustfmt clippy\`) or run the project's declared Rust gates; a missing required toolchain is BLOCKED, never clean.`,
+  };
+}
+
+/** @purpose Convert a spawn/kill/timeout result into a typed blocking error; null when completed. */
+function spawnFailure(
+  result: RustLintProcessResult,
+  scope: string,
+  tool: string
+): LintError | null {
+  if (result.status !== null) return null;
+  if (result.error === 'ENOENT') return toolchainError(scope, tool);
+  const detail =
+    result.error !== undefined
+      ? result.error
+      : result.signal !== undefined
+        ? `killed by signal ${result.signal}`
+        : 'did not complete (killed or timed out)';
+  return {
+    file: scope,
+    line: 0,
+    col: 0,
+    severity: 'error',
+    code: ERR_CLI_LINT_RUST_TOOLCHAIN,
+    message: `Cannot observe Rust sources in \`${scope}\`: ${tool} ${detail}. A spawn failure or timeout is BLOCKED, never clean.`,
+  };
+}
+
+/** @purpose Ask cargo for the authoritative workspace membership and package facts. */
+function readCargoMetadata(
+  executor: RustLintExecutor,
+  packageManifestPath: string,
   cwd: string
-): { errors: LintError[]; files: Set<string> } {
-  const errors: LintError[] = [];
-  const files = new Set<string>();
-  for (const rawLine of output.split('\n')) {
-    const line = rawLine.trim();
-    const match = FMT_DIFF.exec(line);
-    if (!match) continue;
-    const absolute = normalizePath(match[1]!);
-    if (!selected.has(absolute)) continue;
-    const startLine = Number(match[2]!);
-    files.add(absolute);
-    errors.push({
-      file: displayPath(absolute, cwd),
-      line: Number.isInteger(startLine) && startLine > 0 ? startLine : 1,
+): CargoMetadata | null {
+  const result = executor.run(
+    'cargo',
+    ['metadata', '--no-deps', '--format-version', '1', '--manifest-path', packageManifestPath],
+    cwd
+  );
+  if (result.status !== 0) return null;
+  try {
+    return JSON.parse(result.stdout) as CargoMetadata;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @purpose Resolve the Cargo package and workspace that own one Rust source file.
+ * @invariant `cargo metadata --no-deps` proves membership when an executor is available (auto-included
+ *   path dependencies accepted); otherwise the `members`/`exclude` globs decide. A visibly foreign
+ *   package fails closed.
+ * @param absoluteFile Absolute Rust source path.
+ * @param [executor] Optional diagnostic executor; `cargo metadata` makes membership authoritative.
+ * @param [metadataCache] Per-run memo so one package pays for `cargo metadata` at most once.
+ * @returns Cargo roots, package name and edition, or an exact teaching error.
+ */
+export function cargoContextFor(
+  absoluteFile: string,
+  executor?: RustLintExecutor,
+  metadataCache?: CargoMetadataCache
+): CargoContext {
+  let cursor = dirname(absoluteFile);
+  let packageRoot: string | null = null;
+  let packageManifest: string | null = null;
+  while (true) {
+    const manifestPath = join(cursor, 'Cargo.toml');
+    const text = cargoManifestText(manifestPath);
+    if (text !== null) {
+      if (sectionBody(text, 'package') !== null) {
+        packageRoot = cursor;
+        packageManifest = text;
+        break;
+      }
+      return {
+        error: `the nearest Cargo.toml (${manifestPath}) is a virtual workspace manifest, so the file is not inside a Cargo package`,
+      };
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  if (packageRoot === null || packageManifest === null) {
+    return {
+      error: `no Cargo.toml found above ${absoluteFile}; a .rs file must belong to a Cargo package`,
+    };
+  }
+  const packageSection = sectionBody(packageManifest, 'package')!;
+  let packageName = quotedField(packageSection, 'name');
+  if (packageName === null) {
+    return { error: `${join(packageRoot, 'Cargo.toml')} has no [package] name` };
+  }
+  let workspaceRoot = packageRoot;
+  let workspaceManifest = packageManifest;
+  let scan = packageRoot;
+  while (true) {
+    const text =
+      scan === packageRoot ? packageManifest : cargoManifestText(join(scan, 'Cargo.toml'));
+    if (text !== null && /^\s*\[workspace\]/m.test(text)) {
+      workspaceRoot = scan;
+      workspaceManifest = text;
+      break;
+    }
+    const parent = dirname(scan);
+    if (parent === scan) break;
+    scan = parent;
+  }
+  const inherited = sectionBody(workspaceManifest, 'workspace.package');
+  const packageManifestPath = join(packageRoot, 'Cargo.toml');
+  let metadata: CargoMetadata | null = null;
+  if (executor !== undefined && workspaceRoot !== packageRoot) {
+    const cacheKey = normalizePath(packageManifestPath);
+    if (metadataCache?.has(cacheKey) === true) {
+      metadata = metadataCache.get(cacheKey)!;
+    } else {
+      metadata = readCargoMetadata(executor, packageManifestPath, workspaceRoot);
+      metadataCache?.set(cacheKey, metadata);
+    }
+  }
+  let edition: string | null = null;
+  let membership: boolean | null = null;
+  if (metadata !== null && metadata.packages !== undefined) {
+    const canonical = normalizePath(packageManifestPath);
+    const own =
+      metadata.packages.find(
+        (entry) =>
+          entry.manifest_path !== undefined && normalizePath(entry.manifest_path) === canonical
+      ) ?? metadata.packages[0];
+    if (own?.name !== undefined) packageName = own.name;
+    if (own?.edition !== undefined) edition = own.edition;
+    if (own?.id !== undefined && metadata.workspace_members !== undefined) {
+      membership = metadata.workspace_members.includes(own.id);
+    }
+  }
+  edition =
+    edition ??
+    quotedField(packageSection, 'edition') ??
+    (inherited === null ? null : quotedField(inherited, 'edition')) ??
+    '2021';
+  if (workspaceRoot !== packageRoot && membership === null) {
+    const relativePackage = relative(workspaceRoot, packageRoot).split(sep).join('/');
+    const members = arrayValue(workspaceManifest, 'members');
+    const excludes = arrayValue(workspaceManifest, 'exclude');
+    const listed =
+      members === null || matchesAnyGlob(relativePackage, members.map(normalizeMember));
+    const excluded =
+      excludes !== null && matchesAnyGlob(relativePackage, excludes.map(normalizeMember));
+    if (!listed || excluded) {
+      return {
+        error: `the package at \`${relativePackage}\` is not a member of the workspace at \`${workspaceRoot}\` (check [workspace].members / [workspace].exclude); a package outside the workspace is never reported clean`,
+      };
+    }
+  }
+  if (membership === false) {
+    const relativePackage = relative(workspaceRoot, packageRoot).split(sep).join('/');
+    return {
+      error: `the package at \`${relativePackage}\` is not a member of the workspace at \`${workspaceRoot}\` according to \`cargo metadata\`; a package outside the workspace is never reported clean`,
+    };
+  }
+  return { workspaceRoot, packageRoot, packageName, edition };
+}
+
+/**
+ * @purpose Pick the formatted text of one file from `rustfmt --emit stdout` sectioned output.
+ * @invariant Each emitted section starts with an absolute `<path>:` header; only the section whose
+ *   canonical path equals the selected file is written back, never another module's text.
+ * @param stdout Captured `--emit stdout` output.
+ * @param file Selected absolute Rust file.
+ * @returns Formatted text with a trailing newline, or null when the section is absent.
+ */
+function selectFormattedSection(stdout: string, file: string): string | null {
+  const sections: { path: string; lines: string[] }[] = [];
+  let current: { path: string; lines: string[] } | null = null;
+  for (const line of stdout.split('\n')) {
+    const header = /^(\/.*):$/.exec(line.trim());
+    if (header !== null) {
+      current = { path: normalizePath(header[1]!), lines: [] };
+      sections.push(current);
+      continue;
+    }
+    if (current !== null) {
+      if (current.lines.length === 0 && line === '') continue;
+      current.lines.push(line);
+    }
+  }
+  const own = sections.find((section) => section.path === file);
+  if (own === undefined) return null;
+  let text = own.lines.join('\n');
+  if (!text.endsWith('\n')) text += '\n';
+  return text;
+}
+
+/**
+ * @purpose Observe one selected file with `rustfmt --check`, keeping only diffs that belong to it.
+ * @invariant rustfmt recursively reports diffs of out-of-line modules; a diff whose canonical path is
+ *   not this file is ignored, so the error is never attributed to the wrong selected file.
+ * @param file Selected absolute Rust file.
+ * @param context Owning Cargo package facts.
+ * @param cwd Project root for display paths.
+ * @param executor Process port.
+ * @returns A typed error when this exact file is unformatted or the formatter failed.
+ */
+function rustfmtObservation(
+  file: string,
+  context: Extract<CargoContext, { workspaceRoot: string }>,
+  cwd: string,
+  executor: RustLintExecutor
+): LintError | null {
+  const result = executor.run(
+    'rustfmt',
+    ['--edition', context.edition, '--check', '--config', 'skip_children=true', file],
+    context.packageRoot
+  );
+  const spawn = spawnFailure(result, context.packageRoot, 'rustfmt');
+  if (spawn !== null) return spawn;
+  if (result.status === 0) return null;
+  const shown = displayPath(file, cwd);
+  const diffs = `${result.stdout}\n${result.stderr}`
+    .split('\n')
+    .map((line) => FMT_DIFF.exec(line.trim()))
+    .filter((match): match is RegExpExecArray => match !== null);
+  const own = diffs.find(
+    (match) => normalizePath(resolve(context.packageRoot, match[1]!)) === file
+  );
+  if (own !== undefined) {
+    const diffLine = Number(own[2] ?? own[3] ?? 0);
+    return {
+      file: shown,
+      line: diffLine > 0 ? diffLine : 1,
       col: 1,
       severity: 'error',
       code: ERR_CLI_LINT_RUSTFMT,
-      message: `cargo fmt --check reports a formatting diff in ${displayPath(absolute, cwd)}. Run \`cargo fmt --all\` (or re-run with --autofix) and commit the result; formatting is a required gate.`,
-    });
+      message: `rustfmt --check reports a formatting diff in ${shown}. Run the project formatter (or re-run with --autofix) and commit the result; formatting is a required gate.`,
+    };
   }
-  return { errors, files };
+  if (diffs.length > 0) {
+    return {
+      file: shown,
+      line: 0,
+      col: 0,
+      severity: 'error',
+      code: ERR_CLI_LINT_RUSTFMT,
+      message: `rustfmt --check in \`${context.packageRoot}\` reported diffs for files outside the selected set (${diffs
+        .map((match) => displayPath(normalizePath(resolve(context.packageRoot, match[1]!)), cwd))
+        .join(
+          ', '
+        )}); per-file scope cannot be proven (skip_children was refused or ignored), so the observation is BLOCKED instead of clean.`,
+    };
+  }
+  return {
+    file: shown,
+    line: 0,
+    col: 0,
+    severity: 'error',
+    code: ERR_CLI_LINT_RUSTFMT,
+    message: `rustfmt --check failed for ${shown} with exit ${String(result.status)}: ${firstLine(`${result.stderr}\n${result.stdout}`) || 'no diagnostic'}; a failing formatter observation is never clean.`,
+  };
 }
 
-function clippyErrors(output: string, workspaceRoot: string, cwd: string): LintError[] {
+/**
+ * @purpose Rewrite exactly one selected file from `rustfmt --emit stdout` output.
+ * @invariant `--emit stdout` never writes files and never descends into out-of-line child modules,
+ *   so staged repair cannot rewrite an unstaged peer; the output is written by this process only.
+ * @param file Selected absolute Rust file.
+ * @param context Owning Cargo package facts.
+ * @param cwd Project root for display paths.
+ * @param executor Process port.
+ * @returns A typed error when the formatter produced no trustworthy formatted text.
+ */
+function rustfmtRepair(
+  file: string,
+  context: Extract<CargoContext, { workspaceRoot: string }>,
+  cwd: string,
+  executor: RustLintExecutor
+): LintError | null {
+  const result = executor.run(
+    'rustfmt',
+    ['--edition', context.edition, '--emit', 'stdout', '--config', 'skip_children=true', file],
+    context.packageRoot
+  );
+  const spawn = spawnFailure(result, context.packageRoot, 'rustfmt');
+  if (spawn !== null) return spawn;
+  if (result.status !== 0) {
+    return {
+      file: displayPath(file, cwd),
+      line: 0,
+      col: 0,
+      severity: 'error',
+      code: ERR_CLI_LINT_RUSTFMT,
+      message: `rustfmt failed to format ${displayPath(file, cwd)} with exit ${String(result.status)}: ${firstLine(`${result.stderr}\n${result.stdout}`) || 'no diagnostic'}.`,
+    };
+  }
+  if (result.stdout.trim() === '') {
+    return {
+      file: displayPath(file, cwd),
+      line: 0,
+      col: 0,
+      severity: 'error',
+      code: ERR_CLI_LINT_RUSTFMT,
+      message: `rustfmt produced no formatted output for ${displayPath(file, cwd)}; refusing to overwrite the selected file with empty text.`,
+    };
+  }
+  const formatted = selectFormattedSection(result.stdout, file);
+  if (formatted === null) {
+    return {
+      file: displayPath(file, cwd),
+      line: 0,
+      col: 0,
+      severity: 'error',
+      code: ERR_CLI_LINT_RUSTFMT,
+      message: `rustfmt --emit stdout did not print a section for ${displayPath(file, cwd)}; refusing to overwrite the selected file with another module's text.`,
+    };
+  }
+  writeFileSync(file, formatted);
+  return null;
+}
+
+function clippyErrors(
+  output: string,
+  workspaceRoot: string,
+  cwd: string,
+  selected: ReadonlySet<string>
+): LintError[] {
   const errors: LintError[] = [];
   for (const rawLine of output.split('\n')) {
-    const line = rawLine.trimEnd();
-    const match = SHORT_DIAGNOSTIC.exec(line);
+    const match = SHORT_DIAGNOSTIC.exec(rawLine.trimEnd());
     if (!match?.groups) continue;
     const absolute = normalizePath(resolve(workspaceRoot, match.groups.file));
+    if (!selected.has(absolute)) continue;
     const lint = match.groups.code === undefined ? 'clippy' : match.groups.code;
     errors.push({
       file: displayPath(absolute, cwd),
@@ -248,119 +561,187 @@ function clippyErrors(output: string, workspaceRoot: string, cwd: string): LintE
   return errors;
 }
 
-function cargoArgs(base: readonly string[], locked: boolean): string[] {
-  return locked ? [...base, '--locked'] : [...base];
+function sortedDiagnostics(output: string, workspaceRoot: string, cwd: string): LintError[] {
+  const errors: LintError[] = [];
+  for (const rawLine of output.split('\n')) {
+    const match = SHORT_DIAGNOSTIC.exec(rawLine.trimEnd());
+    if (!match?.groups) continue;
+    const absolute = normalizePath(resolve(workspaceRoot, match.groups.file));
+    const lint = match.groups.code === undefined ? 'clippy' : match.groups.code;
+    errors.push({
+      file: displayPath(absolute, cwd),
+      line: Number(match.groups.line),
+      col: Number(match.groups.col),
+      severity: 'error',
+      code: ERR_CLI_LINT_RUST_CLIPPY,
+      message: `cargo clippy reports ${match.groups.level} \`${lint}\`: ${match.groups.message}.`,
+    });
+  }
+  return errors;
+}
+
+function clippyArgs(
+  context: Extract<CargoContext, { workspaceRoot: string }>,
+  locked: boolean,
+  fix: boolean
+): string[] {
+  const base = fix
+    ? [
+        'clippy',
+        '--fix',
+        '--allow-dirty',
+        '--allow-staged',
+        '--package',
+        context.packageName,
+        '--all-targets',
+      ]
+    : ['clippy', '--package', context.packageName, '--all-targets', '--message-format=short'];
+  return [...base, ...(locked ? ['--locked'] : []), ...(fix ? [] : ['--', '-D', 'warnings'])];
 }
 
 /**
- * @purpose Observe the selected Rust sources through rustfmt and clippy, repairing first when asked.
- * @invariant Read-only observation after an optional repair pass; every reported error maps back to the
- *   selected files, so unformatted or unlinted code can never be reported clean.
+ * @purpose Observe (and optionally repair first) the selected Rust sources.
+ * @invariant Repairs precede the only observation pass: rustfmt rewrites exactly the selected
+ *   files from `--emit stdout`, package-scoped clippy --fix stays out of staged mode, and no
+ *   pre-repair verdict is ever reported.
  * @param files Selected `.rs` sources (absolute or cwd-relative).
  * @param options Invocation options including the injected executor.
- * @returns Typed lint errors plus the count of formatting repairs actually applied.
+ * @returns Typed lint errors, the count of formatting repairs applied and explicit repair-scope notes.
  */
 export function lintRustFiles(files: readonly string[], options: RustLintOptions): RustLintResult {
-  if (files.length === 0) return { errors: [], autoFixed: 0 };
+  const errors: LintError[] = [];
+  const notes: string[] = [];
+  let autoFixed = 0;
+  if (files.length === 0) return { errors, autoFixed, notes };
   const executor = options.executor ?? defaultRustLintExecutor;
   const cwd = resolve(options.cwd);
-  const errors: LintError[] = [];
-  let autoFixed = 0;
-
-  const groups = new Map<string, Set<string>>();
+  const metadataCache: CargoMetadataCache = new Map();
+  const groups = new Map<
+    string,
+    { context: Extract<CargoContext, { workspaceRoot: string }>; selected: Set<string> }
+  >();
   for (const file of files) {
     const absolute = absoluteTarget(file, cwd);
-    const context = cargoContextFor(absolute);
+    const context = cargoContextFor(absolute, executor, metadataCache);
     if ('error' in context) {
       errors.push(manifestError(displayPath(absolute, cwd), context.error));
       continue;
     }
-    const group = groups.get(context.workspaceRoot) ?? new Set<string>();
-    group.add(absolute);
-    groups.set(context.workspaceRoot, group);
+    const group = groups.get(context.packageRoot) ?? { context, selected: new Set<string>() };
+    group.selected.add(absolute);
+    groups.set(context.packageRoot, group);
   }
-
-  for (const workspaceRoot of [...groups.keys()].sort()) {
-    const selected = groups.get(workspaceRoot)!;
-    const locked = existsSync(join(workspaceRoot, 'Cargo.lock'));
-
-    const fmtResult = executor.run('cargo', ['fmt', '--all', '--', '--check'], workspaceRoot);
-    if (toolchainMissing(fmtResult)) {
-      errors.push(toolchainError(workspaceRoot));
-      continue;
-    }
-    const observation = formatErrors(`${fmtResult.stdout}\n${fmtResult.stderr}`, selected, cwd);
-    if (options.autofix && observation.files.size > 0) {
-      const repair = executor.run('cargo', ['fmt', '--all'], workspaceRoot);
-      if (repair.status === 0) {
-        autoFixed += observation.files.size;
-        const recheck = executor.run('cargo', ['fmt', '--all', '--', '--check'], workspaceRoot);
-        errors.push(...formatErrors(`${recheck.stdout}\n${recheck.stderr}`, selected, cwd).errors);
-      } else {
-        errors.push(...observation.errors);
-        errors.push({
-          file: displayPath(workspaceRoot, cwd),
-          line: 0,
-          col: 0,
-          severity: 'error',
-          code: ERR_CLI_LINT_RUSTFMT,
-          message:
-            `cargo fmt --all failed in \`${workspaceRoot}\` with exit ${String(repair.status)}: ${(repair.stderr || repair.stdout).trim().split('\n')[0] ?? ''}`.trim(),
-        });
+  const orderedGroups = [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
+  if (options.autofix) {
+    for (const [, group] of orderedGroups) {
+      for (const file of [...group.selected].sort()) {
+        const repair = rustfmtRepair(file, group.context, cwd, executor);
+        if (repair === null) autoFixed += 1;
+        else errors.push(repair);
       }
-    } else {
-      errors.push(...observation.errors);
     }
-
-    if (options.clippy !== false) {
-      if (options.autofix) {
-        executor.run(
-          'cargo',
-          cargoArgs(
-            ['clippy', '--fix', '--allow-dirty', '--allow-staged', '--workspace', '--all-targets'],
-            locked
-          ),
-          workspaceRoot
+    for (const [, group] of orderedGroups) {
+      const locked = existsSync(join(group.context.workspaceRoot, 'Cargo.lock'));
+      if (options.clippy === false) continue;
+      if (options.staged === true) {
+        notes.push(
+          `Rust repair scope: clippy --fix skipped in staged mode because it rewrites the whole package in \`${group.context.packageRoot}\`; formatting was repaired per selected file. Run clippy --fix outside --staged if the package needs clippy repairs; its success is silent, the observation below is the evidence.`
         );
-      }
-      const clippy = executor.run(
-        'cargo',
-        cargoArgs(
-          [
-            'clippy',
-            '--workspace',
-            '--all-targets',
-            '--message-format=short',
-            '--',
-            '-D',
-            'warnings',
-          ],
-          locked
-        ),
-        workspaceRoot
-      );
-      if (toolchainMissing(clippy)) {
-        errors.push(toolchainError(workspaceRoot));
         continue;
       }
-      const parsed = clippyErrors(`${clippy.stdout}\n${clippy.stderr}`, workspaceRoot, cwd);
-      if (parsed.length > 0) {
-        errors.push(...parsed);
-      } else if (clippy.status !== 0) {
-        errors.push({
-          file: displayPath(workspaceRoot, cwd),
-          line: 0,
-          col: 0,
-          severity: 'error',
-          code: ERR_CLI_LINT_RUST_CLIPPY,
-          message: `cargo clippy failed in \`${workspaceRoot}\` with exit ${String(clippy.status)}: ${(clippy.stderr || clippy.stdout).trim().split('\n')[0] ?? 'no diagnostic'}`,
-        });
+      const repair = executor.run(
+        'cargo',
+        clippyArgs(group.context, locked, true),
+        group.context.workspaceRoot
+      );
+      const spawn = spawnFailure(repair, group.context.workspaceRoot, 'cargo');
+      if (spawn !== null) {
+        errors.push(spawn);
+        continue;
+      }
+      if (repair.status !== 0) {
+        notes.push(
+          `Rust repair scope: cargo clippy --fix in \`${group.context.packageRoot}\` exited ${String(repair.status)}; the observation below reports what remains. A successful fix is silent by design.`
+        );
+      }
+    }
+    if (options.fmt !== false) {
+      for (const [, group] of orderedGroups) {
+        for (const file of [...group.selected].sort()) {
+          rustfmtRepair(file, group.context, cwd, executor);
+        }
       }
     }
   }
-
-  return { errors, autoFixed };
+  for (const [, group] of orderedGroups) {
+    if (options.fmt !== false) {
+      for (const file of [...group.selected].sort()) {
+        const observation = rustfmtObservation(file, group.context, cwd, executor);
+        if (observation !== null) errors.push(observation);
+      }
+    }
+    if (options.clippy === false) continue;
+    const locked = existsSync(join(group.context.workspaceRoot, 'Cargo.lock'));
+    const observation = executor.run(
+      'cargo',
+      clippyArgs(group.context, locked, false),
+      group.context.workspaceRoot
+    );
+    const spawn = spawnFailure(observation, group.context.workspaceRoot, 'cargo');
+    if (spawn !== null) {
+      errors.push(spawn);
+      continue;
+    }
+    const output = `${observation.stdout}\n${observation.stderr}`;
+    const all = sortedDiagnostics(output, group.context.workspaceRoot, cwd);
+    const own = clippyErrors(output, group.context.workspaceRoot, cwd, group.selected);
+    if (own.length > 0) {
+      errors.push(...own);
+      continue;
+    }
+    if (observation.status !== 0) {
+      const foreign = all.length;
+      errors.push({
+        file: displayPath(group.context.packageRoot, cwd),
+        line: 0,
+        col: 0,
+        severity: 'error',
+        code: ERR_CLI_LINT_RUST_CLIPPY,
+        message: `cargo clippy failed in \`${group.context.packageRoot}\` with exit ${String(observation.status)}: ${firstLine(output) || 'no diagnostic'}${foreign > 0 ? ` (${String(foreign)} diagnostic(s) target files outside the selected set)` : ''}; a failing clippy observation is never a clean verdict regardless of which file carries the diagnostic.`,
+      });
+    }
+  }
+  return { errors, autoFixed, notes };
 }
 
-/** @purpose Group selected files by owning Cargo workspace — exported for scope diagnostics and tests. */
-export { groupByWorkspace };
+/**
+ * @purpose Group selected files by owning Cargo package for scope diagnostics and tests.
+ * @param files Selected `.rs` sources (absolute or cwd-relative).
+ * @param cwd Project root used to resolve relative targets.
+ * @returns One entry per owning package with its workspace root, package name and sorted files.
+ */
+export function groupByWorkspace(
+  files: readonly string[],
+  cwd: string
+): { workspaceRoot: string; packageRoot: string; packageName: string; files: string[] }[] {
+  const groups = new Map<
+    string,
+    { workspaceRoot: string; packageRoot: string; packageName: string; files: Set<string> }
+  >();
+  for (const file of files) {
+    const absolute = absoluteTarget(file, cwd);
+    const context = cargoContextFor(absolute);
+    if ('error' in context) continue;
+    const group = groups.get(context.packageRoot) ?? {
+      workspaceRoot: context.workspaceRoot,
+      packageRoot: context.packageRoot,
+      packageName: context.packageName,
+      files: new Set<string>(),
+    };
+    group.files.add(absolute);
+    groups.set(context.packageRoot, group);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, files: [...group.files].sort() }))
+    .sort((left, right) => left.packageRoot.localeCompare(right.packageRoot));
+}

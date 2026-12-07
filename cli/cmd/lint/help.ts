@@ -60,7 +60,10 @@ export function printHelp(): void {
   console.info('  Numeric domains: max-invariants/word limits >= 1; region comments >= 0.');
   console.info('  Bad/missing/repeated option values stop before linting with exit 4 + usage.');
   console.info(
-    '  Rust targets (.rs under a Cargo package) are observed with `cargo fmt --all -- --check` and `cargo clippy -D warnings`; --autofix runs `cargo fmt --all` and `cargo clippy --fix`. A missing cargo/rustfmt toolchain is BLOCKED, never clean.'
+    '  Rust targets (.rs inside a Cargo package member) are observed per selected file with `rustfmt --check` (a child-module diff means per-file scope is unprovable and is BLOCKED) and per package with `cargo clippy -D warnings`; a non-zero clippy exit is never clean even when every diagnostic belongs to a file outside the selection. Membership is proven with `cargo metadata --no-deps` (memoized per package), and a package outside the workspace fails closed.'
+  );
+  console.info(
+    '  Rust --autofix rewrites only the selected file from `rustfmt --emit stdout` and then runs `cargo clippy --fix` for the owning package; in --staged mode the package-scoped clippy repair is skipped and said out loud, because it would rewrite staged neighbours. A successful clippy fix is silent — the final observation is the evidence. A missing cargo/rustfmt toolchain, spawn failure, kill or timeout is BLOCKED, never clean.'
   );
   console.info(
     '  Explicit symlink files/directories and symlinked JS/TS (.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts) or Rust (.rs) files inside a selected directory fail closed with ERR_CLI_LINT_READ_FAILED.'

@@ -61,3 +61,128 @@ describe('Rust export adapter', () => {
     assert.deepEqual(names.local.sort(), ['c_api', 'fetch', 'raw']);
   });
 });
+
+describe('Rust export adapter — multiline and cfg(test) boundaries', () => {
+  it('collects a rustfmt-wrapped multiline pub use statement', () => {
+    const names = parseRustExportNames(`
+      pub use crate::core::{
+        WrappedFirst,
+        WrappedSecond as Renamed,
+      };
+      pub fn after() {}
+    `);
+    assert.deepEqual(names.reexported.sort(), ['Renamed', 'WrappedFirst']);
+    assert.deepEqual(names.local, ['after']);
+  });
+
+  it('drops brace-less #[cfg(test)] items without dropping production after them', () => {
+    const names = parseRustExportNames(`
+      pub fn before() {}
+      #[cfg(test)]
+      mod tests;
+      #[cfg(test)]
+      use super::*;
+      pub fn after() {}
+    `);
+    assert.deepEqual(names.local.sort(), ['after', 'before']);
+  });
+
+  it('keeps production lines after a one-line #[cfg(test)] item', () => {
+    const names = parseRustExportNames(`
+      #[cfg(test)]
+      fn helper() { let _ = 1; }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local, ['production']);
+  });
+});
+
+describe('Rust export adapter — comma items, cfg variants and nested use', () => {
+  it('strips a same-line #[cfg(test)] module, keeping production after it', () => {
+    const names = parseRustExportNames(`
+      #[cfg(test)] mod tests { pub fn helper() {} }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local, ['production']);
+  });
+
+  it('strips cfg(all(test, ...)) modules', () => {
+    const names = parseRustExportNames(`
+      #[cfg(all(test, feature = "probe"))]
+      mod tests {
+        pub fn helper() {}
+      }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local, ['production']);
+  });
+
+  it('drops a #[cfg(test)] struct field without eating production after it', () => {
+    const names = parseRustExportNames(`
+      pub struct Config {
+        #[cfg(test)]
+        test_only: u8,
+        live: u8,
+      }
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local.sort(), ['Config', 'production']);
+  });
+
+  it('collects names from nested pub use brace groups', () => {
+    const names = parseRustExportNames(`
+      pub use crate::core::{outer::{Inner, Other as Renamed}, sibling};
+      pub fn after() {}
+    `);
+    assert.deepEqual(names.reexported.sort(), ['Inner', 'Renamed', 'sibling']);
+    assert.deepEqual(names.local, ['after']);
+  });
+});
+
+describe('Rust export adapter — production cfg, raw identifiers', () => {
+  it('keeps production-gated items (feature/unix/not(test)) without stripping them', () => {
+    const names = parseRustExportNames(`
+      #[cfg(feature = "serde")]
+      pub fn from_feature() {}
+      #[cfg(unix)]
+      pub struct UnixOnly;
+      #[cfg(not(test))]
+      pub fn not_test_only() {}
+      #[cfg(any(test, feature = "probe"))]
+      pub fn probe_only() {}
+    `);
+    assert.deepEqual(names.local.sort(), [
+      'UnixOnly',
+      'from_feature',
+      'not_test_only',
+      'probe_only',
+    ]);
+  });
+
+  it('still strips test-only cfg(test) and cfg(all(test, ...)) items', () => {
+    const names = parseRustExportNames(`
+      #[cfg(test)]
+      pub fn test_only() {}
+      #[cfg(all(test, feature = "probe"))]
+      pub fn all_test_only() {}
+      pub fn production() {}
+    `);
+    assert.deepEqual(names.local, ['production']);
+  });
+
+  it('keeps a same-line production cfg item', () => {
+    const names = parseRustExportNames('#[cfg(feature = "serde")] pub fn ser() {}\n');
+    assert.deepEqual(names.local, ['ser']);
+  });
+
+  it('normalizes raw identifiers to their declared names', () => {
+    const names = parseRustExportNames(`
+      pub fn r#match() {}
+      pub struct r#Type;
+      pub mod r#loop;
+      pub use crate::rules::r#yield;
+    `);
+    assert.deepEqual(names.local.sort(), ['Type', 'loop', 'match']);
+    assert.deepEqual(names.reexported, ['yield']);
+  });
+});
