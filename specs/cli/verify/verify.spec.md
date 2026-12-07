@@ -230,6 +230,8 @@ preset!.commandForGate('syntax', {}, []); // extraGate argv, shell-quoted
 
 ## Requirements
 
+**Requirements budget:** 21 · operator-approved: 2026-12-06
+
 ### VER-REQ-1 [должен]
 
 **Когда** core принимает stack plugin или target Verify model, **то он должен** принимать любой
@@ -364,23 +366,16 @@ runtime до U4. Refines D-68.
 
 ### VER-REQ-13 [должен · нештатная]
 
-**Когда** target executor захватывает workspace, **то `WorkspaceGuard` должен** сохранить dirty tracked/staged/unstaged/untracked non-ignored files и index без stash/refs/reset/clean; запрещать writes для non-repair effects; ограничивать repair include минус exclude внутри canonical root без symlink/escape/index mutation, применяя детерминированную glob-семантику `**`, `*`, `?`, braces и exclude-after-include; детерминированно атрибутировать create/modify/delete/rename (`previousPath`); продвигать checkpoint только после успешного repair; восстанавливать последний valid checkpoint при failure/violation/SIGINT/SIGTERM (130/143) только после integrity preflight всех blobs/index/HEAD, сохраняя lock+checkpoint при restore error для retry и восстанавливая stale dead owner до новой выдачи. Private staged-candidate lock восстанавливается
-только после доказательства, что captured tree/index/refs не изменились: тогда stale state снимается
-без restore; при drift guard оставляет lock, ничего не перезаписывает и возвращает typed
-`VERIFY_WORKSPACE_STALE_LOCK` со списком путей. Stale lock захватывается атомарным rename, поэтому
-конкурентные recovery не действуют дважды. Recovery не доверяет голому pid: lock несёт `host` и
-`startedAt`; живой pid, стартовавший позже `startedAt`, доказывает reuse и трактуется как dead; lock
-с другого host — `unknown`: staged-candidate решает state-check, workspace restore отказывает; если
-start-time процесса недоступен, владелец считается live (fail closed). Lock, чей записанный root не
-совпадает с текущим worktree (moved/pruned worktree), для staged-candidate проверяется по
-относительным путям и при совпадении снимается; workspace restore через moved/pruned worktree
-запрещён и отдаётся actionable-ошибкой с командой очистки. Concurrent live owner блокирует. `HEAD`/ref drift никогда не откатывается автоматически: guard возвращает typed `VERIFY_WORKSPACE_REPOSITORY_MUTATION`, не трогает workspace/index и удерживает checkpoint для operator recovery; actual gitdir запрещён как root, effective `.git` writes всегда запрещены, а любой include, способный адресовать `.git`, требует явный `.git/**` exclude. Untracked gitignored output имеет explicit `preserve-and-exclude`, но tracked ignored drift остаётся наблюдаемым. UV-09 исполняет только direct argv без shell, валидирует canonical cwd/readiness, применяет serializable env-fail/output policy (`caseInsensitive: boolean` — единственный дополнительный regex mode; произвольные flags запрещены), hard timeout/cancellation с child-tree termination, сохраняет bounded UTF-8 summary каждого evidence item без argv/env secrets и отдаёт единый typed terminal outcome. Plain и exit-only шаги drain/discard verbose streams; `outputMeansFailure` хранит только streaming non-whitespace bit; finite prefix buffer включается лишь для regex streams. Его overflow никогда не убивает процесс и не делает successful exit ложным failure: executor продолжает drain, использует уже доказанный match, а nonzero без доказанного verdict возвращает fail-closed `VERIFY_LOCAL_OUTPUT_LIMIT`. Readiness связывает non-runnable fact с exact `stepId`: explicit disable → `waived`, not-applicable/optional unavailable → `skipped`, required/plugin-wide missing capability → `blocked`; ни один такой node не spawn-ится. Successful raw logs не сохраняются. UV-10 исполняет один dependency-ordered slice: каждый mutating repair обязан сойтись к no-op за максимум три passes, после каждой мутации переисполняются только уже успешные `observe`/`drift-signal` targets из `invalidates` и их уже успешные dependents в исходном plan order. Unselected или ещё не выполненные targets не запускаются. Третий pass всё ещё мутирует → `VERIFY_REPAIR_NON_CONVERGENT`/`violation`; failed/timeout/cancelled repair откатывается guard-ом. Все реальные attempts, mutations и bounded evidence сохраняются в execution order. Guard/ref/write failure доминирует обычный process verdict. Legacy runtime не переключается до U4. Refines D-67.
-
-Private pre-commit staged-candidate policy может пропустить selected repair только когда у него есть
-selected transitive dependency-linked `observe`/`drift-signal` command. Хотя бы один такой proof
-обязан реально завершиться `PASS` в том же run; repair-only, commandless, waived или skipped proof
-paths дают `VERIFY_STAGED_REPAIR_UNPROVEN`, а не false-green hook. Эта policy не является public
-Verify selector или dirty-tree bypass.
+**Когда** target executor захватывает workspace, **то `WorkspaceGuard` должен** сохранить dirty tracked/staged/unstaged/untracked non-ignored files и index без stash/refs/reset/clean; запрещать writes для non-repair effects; ограничивать repair include минус exclude внутри canonical root без symlink/escape/index mutation, применяя детерминированную glob-семантику `**`, `*`, `?`, braces и exclude-after-include; детерминированно атрибутировать create/modify/delete/rename (`previousPath`); продвигать checkpoint только после успешного repair; восстанавливать последний valid checkpoint при failure/violation/SIGINT/SIGTERM (130/143) только после integrity preflight всех blobs/index/HEAD, сохраняя lock+checkpoint при restore error для retry и восстанавливая stale dead owner до новой выдачи.
+Private staged-candidate lock восстанавливается только после доказательства, что captured tree/index/refs не изменились: тогда stale state снимается без restore; при drift guard оставляет lock, ничего не перезаписывает и возвращает typed `VERIFY_WORKSPACE_STALE_LOCK` со списком путей. В staged preflight workspace-mode checkpoint не восстанавливается никогда (иначе overwrite staged commit candidate) — typed `VERIFY_WORKSPACE_STALE_LOCK` с cleanup-командой.
+Stale lock захватывается атомарным rename с немедленной публикацией canonical `restoring`-lock до любых мутаций; конкурентный recovery получает bounded retry, а orphaned `.recovery-*` claim после SIGKILL усыновляется либо диагностируется, но не считается чистым состоянием. Recovery не доверяет голому pid: lock несёт `host` и `startedAt`; живой pid, стартовавший позже `startedAt`, доказывает reuse и трактуется как dead; lock с другого host — `unknown`: staged-candidate решает state-check, workspace restore отказывает; если start-time процесса недоступен, владелец получает `unproven` и typed `VERIFY_WORKSPACE_LOCKED` с cleanup-командой, а не вечное ожидание.
+Lock, чей записанный root не совпадает с текущим worktree (moved/pruned worktree), для staged-candidate проверяется по относительным путям и при совпадении снимается; workspace restore через moved/pruned worktree запрещён и отдаётся actionable-ошибкой с очисткой; concurrent live owner блокирует.
+`HEAD`/ref drift никогда не откатывается автоматически: guard возвращает typed `VERIFY_WORKSPACE_REPOSITORY_MUTATION`, не трогает workspace/index и удерживает checkpoint для operator recovery; actual gitdir запрещён как root, effective `.git` writes всегда запрещены, а любой include, способный адресовать `.git`, требует явный `.git/**` exclude.
+Untracked gitignored output имеет explicit `preserve-and-exclude`, но tracked ignored drift остаётся наблюдаемым. UV-09 исполняет только direct argv без shell, валидирует canonical cwd/readiness, применяет serializable env-fail/output policy (`caseInsensitive: boolean` — единственный дополнительный regex mode; произвольные flags запрещены), hard timeout/cancellation с child-tree termination, сохраняет bounded UTF-8 summary каждого evidence item без argv/env secrets и отдаёт единый typed terminal outcome.
+Plain и exit-only шаги drain/discard verbose streams; `outputMeansFailure` хранит только streaming non-whitespace bit; finite prefix buffer включается лишь для regex streams. Его overflow никогда не убивает процесс и не делает successful exit ложным failure: executor продолжает drain, использует уже доказанный match, а nonzero без доказанного verdict возвращает fail-closed `VERIFY_LOCAL_OUTPUT_LIMIT`.
+Readiness связывает non-runnable fact с exact `stepId`: explicit disable → `waived`, not-applicable/optional unavailable → `skipped`, required/plugin-wide missing capability → `blocked`; ни один такой node не spawn-ится. Successful raw logs не сохраняются.
+UV-10 исполняет один dependency-ordered slice: каждый mutating repair обязан сойтись к no-op за максимум три passes, после каждой мутации переисполняются только уже успешные `observe`/`drift-signal` targets из `invalidates` и их уже успешные dependents в исходном plan order. Unselected или ещё не выполненные targets не запускаются. Третий pass всё ещё мутирует → `VERIFY_REPAIR_NON_CONVERGENT`/`violation`; failed/timeout/cancelled repair откатывается guard-ом. Все реальные attempts, mutations и bounded evidence сохраняются в execution order. Guard/ref/write failure доминирует обычный process verdict. Legacy runtime не переключается до U4. Refines D-67.
+Private pre-commit staged-candidate policy может пропустить selected repair только когда у него есть selected transitive dependency-linked `observe`/`drift-signal` command. Хотя бы один такой proof обязан реально завершиться `PASS` в том же run; repair-only, commandless, waived или skipped proof paths дают `VERIFY_STAGED_REPAIR_UNPROVEN`, а не false-green hook. Эта policy не является public Verify selector или dirty-tree bypass.
 
 ### VER-REQ-14 [должен]
 
@@ -1099,7 +1094,19 @@ amendment open-vocabulary mapping и ACKed Evidence/Receipt checkpoint.
 - **Owner classification:** the lock records `host` and `startedAt`. A live pid that started after
   `startedAt` proves pid reuse and is treated as dead. A lock from another host is `unknown`: a
   staged candidate is still compared by state, while workspace restore refuses. When the platform
-  cannot report the process start time, the owner stays conservatively `live`.
+  cannot report the process start time, the owner is `unproven`: the guard fails closed with a typed
+  `VERIFY_WORKSPACE_LOCKED` naming the lock and an explicit cleanup command, never an endless wait.
+- **Pre-commit refusal:** a staged preflight never restores a workspace-mode checkpoint, because the
+  staged commit candidate is the user's work; a stale workspace lock yields typed
+  `VERIFY_WORKSPACE_STALE_LOCK` with the checkpoint location and cleanup instead.
+- **Claim protocol:** recovery renames the stale lock and immediately publishes a `restoring`
+  canonical lock before any mutation, so a concurrent recovery cannot start in the window and a
+  SIGKILL cannot leave an undiscoverable state; claim ENOENT retries through a bounded acquisition
+  loop, orphaned `.recovery-*` claims are adopted or diagnosed, and dead-owner claims are collected.
+- **Linked worktrees:** lock and checkpoint live in the worktree-owned git directory, which for a
+  linked worktree is outside the worktree root; operator text renders there paths as
+  `<git-dir>/…` and cleanup commands use `$(git rev-parse --git-dir)/…`, so remediation is copyable
+  in every worktree and no host-absolute path leaks into text or JSON.
 - **Moved or pruned worktree:** a lock whose recorded root no longer matches the current worktree is
   validated by relative paths for staged-candidate state and discarded when unchanged; workspace
   checkpoint restore across a moved/pruned root is refused with an actionable cleanup command.

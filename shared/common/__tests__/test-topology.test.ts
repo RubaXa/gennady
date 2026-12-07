@@ -154,6 +154,7 @@ const OWNED_FILE_TIMEOUTS: Readonly<Record<string, string>> = {
   'scripts/__tests__/main-carry-disposition.test.ts': '--test-timeout=120000',
   'ai/flow-eval/scripts/__tests__/release-migration-scopes.test.ts': '--test-timeout=120000',
   'plugins/swift/__tests__/swift-hardening.test.ts': '--test-timeout=120000',
+  'shared/verify/execution/__tests__/workspace-guard.test.ts': '--test-timeout=120000',
 };
 
 type Layer = (typeof TEST_LAYERS)[number];

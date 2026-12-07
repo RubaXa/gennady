@@ -24,6 +24,34 @@ function freezeDeep<T>(value: T): T {
   return value;
 }
 
+/**
+ * @purpose Explain a plan-only BLOCKED verdict with the blocking readiness requirements.
+ * @invariant A `blocked` report never ships without a problem, even when no step was executed.
+ * @param readiness Composed readiness matrix that produced the BLOCKED verdict.
+ * @returns Stable problem code plus an operator-facing message.
+ */
+function blockedReadinessProblem(readiness: MultistackVerifyPlan['readiness']): {
+  readonly code: string;
+  readonly message: string;
+} {
+  const blocking = readiness.entries.filter(
+    (entry) => entry.status === 'BLOCKED' && entry.blocking !== false
+  );
+  const details =
+    blocking.length === 0
+      ? readiness.status === 'BLOCKED'
+        ? 'readiness is BLOCKED but no blocking requirement is listed'
+        : 'the run was blocked before execution'
+      : blocking
+          .map((entry) => `${entry.requirementId}: ${entry.message}`)
+          .slice(0, 8)
+          .join('; ');
+  return {
+    code: 'VERIFY_READINESS_BLOCKED',
+    message: `verify was blocked before any step ran: ${details}`,
+  };
+}
+
 function emptyRuleSnapshot(): VerifyRuleSnapshot {
   return freezeDeep({
     digest: `sha256:${createHash('sha256').update(PRE_RESOLVER_RULE_INPUT).digest('hex')}`,
@@ -98,7 +126,9 @@ export function buildVerifyRunReport(input: {
     evidence: input.execution?.evidence ?? [],
     ...(input.execution?.remote === undefined ? {} : { remote: input.execution.remote }),
     ...(input.execution?.problem === undefined
-      ? {}
+      ? verdict === 'blocked'
+        ? { problem: blockedReadinessProblem(input.planning.readiness) }
+        : {}
       : {
           problem: {
             code: input.execution.problem.code,

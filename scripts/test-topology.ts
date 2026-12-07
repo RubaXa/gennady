@@ -166,6 +166,12 @@ const OWNED_FILE_BUDGETS: Readonly<
     owner: 'AI-SKILLS',
     reason: 'complete cutover/history proofs and isolated Git corruption fixtures',
   },
+  'shared/verify/execution/__tests__/workspace-guard.test.ts': {
+    timeoutMs: 120_000,
+    owner: 'CLI-VERIFY',
+    reason:
+      'real Git checkpoint/restore and stuck-lock recovery fixtures plus SIGKILL child processes exceed 30s under sibling load',
+  },
   'plugins/swift/__tests__/swift-hardening.test.ts': {
     timeoutMs: 120_000,
     owner: 'CLI-VERIFY',

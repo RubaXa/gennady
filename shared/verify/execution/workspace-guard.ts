@@ -196,6 +196,59 @@ function git(root: string, args: readonly string[]): string {
   });
 }
 
+/**
+ * @purpose Render a lock-area path for operator text without leaking a host-absolute location.
+ * @invariant Linked worktrees keep their git dir outside the worktree root; rendering such paths as
+ * `<git-dir>/...` keeps the cleanup command actionable in every worktree.
+ * @param gitDirectory Worktree-owned git directory that holds the guard lock and checkpoints.
+ * @param target Lock or checkpoint path that must be rendered.
+ * @returns `<git-dir>/<relative>` or `<external>` for paths outside the lock area.
+ */
+function displayLockAreaPath(gitDirectory: string, target: string): string {
+  const relative = path.relative(gitDirectory, target);
+  if (relative === '') return '<git-dir>';
+  if (path.isAbsolute(relative) || relative.startsWith('..')) return '<external>';
+  return `<git-dir>/${relative.split(path.sep).join('/')}`;
+}
+
+/**
+ * @purpose Render a lock-area path as a shell command fragment usable from any worktree.
+ * @invariant `git rev-parse --git-dir` resolves the linked worktree's own git dir, so the operator can
+ * paste the command verbatim instead of guessing the host layout.
+ * @param gitDirectory Worktree-owned git directory that holds the guard lock and checkpoints.
+ * @param target Lock or checkpoint path inside that git dir.
+ * @returns Quoted `$(git rev-parse --git-dir)/...` fragment.
+ */
+function shellLockAreaPath(gitDirectory: string, target: string): string {
+  const relative = path.relative(gitDirectory, target).split(path.sep).join('/');
+  return `"$(git rev-parse --git-dir)/${relative}"`;
+}
+
+/**
+ * @purpose Redact host-absolute paths from a platform error before it enters a problem message.
+ * @invariant The git dir and guarded root are replaced contextually; any remaining absolute POSIX
+ * token becomes `<path>` so operator text and JSON stay path-safe (VER-REQ-15).
+ * @param root Canonical repository root of the current run.
+ * @param gitDirectory Worktree-owned git directory of the current run.
+ * @param value Error or message that may contain host paths.
+ * @returns Bounded path-safe diagnostic text.
+ */
+function sanitizeErrorText(root: string, gitDirectory: string, value: unknown): string {
+  let text = value instanceof Error ? value.message : String(value);
+  text = text.split(gitDirectory).join('<git-dir>').split(root).join('<repo>');
+  return text.replace(/(^|[^\w])\/(?:[^\s'"]+)/g, '$1<path>');
+}
+
+/**
+ * @purpose Describe a recorded lock host without exposing a foreign hostname.
+ * @param host Hostname recorded in the lock, or undefined for older locks.
+ * @returns `this host`, `another host`, or `an unknown host`.
+ */
+function describeHost(host: string | undefined): string {
+  if (host === undefined) return 'an unknown host';
+  return host === hostname() ? 'this host' : 'another host';
+}
+
 function sha256(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -847,6 +900,8 @@ function parseLock(lockPath: string): WorkspaceLock | null {
         value.mode !== 'workspace' &&
         value.mode !== 'staged-candidate') ||
       (value.host !== undefined && typeof value.host !== 'string') ||
+      typeof value.startedAt !== 'string' ||
+      !Number.isFinite(Date.parse(value.startedAt)) ||
       (value.phase !== 'capturing' && value.phase !== 'ready' && value.phase !== 'restoring')
     ) {
       return null;
@@ -859,6 +914,8 @@ function parseLock(lockPath: string): WorkspaceLock | null {
 
 /**
  * @purpose Prove whether the current workspace still equals the state a checkpoint captured.
+ * @invariant Compares tracked and untracked-non-ignored paths, entry kinds, entry modes, the index
+ * and refs; ignored output is never captured, read or restored.
  * @param checkpoint Integrity-checked checkpoint whose captured tree/index/refs are compared.
  * @returns Match flag plus every path that drifted, sorted and de-duplicated.
  */
@@ -885,14 +942,18 @@ function workspaceMatchesCheckpoint(
       continue;
     }
     if (entry.kind === 'symlink') {
-      if (!stat.isSymbolicLink()) {
+      if (!stat.isSymbolicLink() || (stat.mode & 0o777) !== entry.mode) {
         changed.push(relative);
         continue;
       }
       if (sha256(`symlink\0${fs.readlinkSync(absolute)}`) !== entry.hash) changed.push(relative);
       continue;
     }
-    if (!stat.isFile() || sha256(fs.readFileSync(absolute)) !== entry.hash) changed.push(relative);
+    if (!stat.isFile() || (stat.mode & 0o777) !== entry.mode) {
+      changed.push(relative);
+      continue;
+    }
+    if (sha256(fs.readFileSync(absolute)) !== entry.hash) changed.push(relative);
   }
   for (const relative of Object.keys(manifest.entries)) {
     if (!current.has(relative)) changed.push(relative);
@@ -911,11 +972,69 @@ function workspaceMatchesCheckpoint(
 /** @purpose Clock-slack bound between lock creation and a compared process start time. */
 const LOCK_OWNER_TOLERANCE_MS = 1_000;
 
+/** @purpose Cached kernel CLK_TCK; null means the platform could not report it. */
+let cachedLinuxClockTicks: number | null | undefined;
+
 /**
- * @purpose Read one process start time from the platform process list.
- * @returns Epoch milliseconds, or null when this platform cannot report it (owner stays "live").
+ * @purpose Resolve CLK_TCK once; never guess a tick rate that could misclassify a live owner.
+ * @returns Kernel clock ticks per second, or null when `getconf` cannot report a trustworthy value.
+ */
+function linuxClockTicks(): number | null {
+  if (cachedLinuxClockTicks !== undefined) return cachedLinuxClockTicks;
+  try {
+    const reported = Number(
+      execFileSync('getconf', ['CLK_TCK'], {
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim()
+    );
+    cachedLinuxClockTicks = Number.isFinite(reported) && reported > 0 ? reported : null;
+  } catch {
+    cachedLinuxClockTicks = null;
+  }
+  return cachedLinuxClockTicks;
+}
+
+/**
+ * @purpose Read one Linux process start time from /proc with a single cached getconf probe.
+ * @invariant A missing CLK_TCK returns null instead of assuming 100, so the owner becomes `unproven`
+ * rather than being misclassified from a wrong start time.
+ * @param pid Process id recorded in a stale lock.
+ * @returns Epoch milliseconds, or null when /proc cannot report a trustworthy value.
+ */
+function linuxProcessStartedAtMs(pid: number): number | null {
+  try {
+    const clockTicks = linuxClockTicks();
+    if (clockTicks === null) return null;
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf-8');
+    const close = stat.lastIndexOf(')');
+    if (close < 0) return null;
+    const fields = stat
+      .slice(close + 2)
+      .trim()
+      .split(/\s+/);
+    const startTicks = Number(fields[19] ?? '');
+    const bootLine = fs
+      .readFileSync('/proc/stat', 'utf-8')
+      .split('\n')
+      .find((line) => line.startsWith('btime '));
+    const bootSeconds = Number(bootLine?.slice('btime '.length).trim() ?? '');
+    if (!Number.isFinite(startTicks) || !Number.isFinite(bootSeconds)) return null;
+    return bootSeconds * 1_000 + (startTicks / clockTicks) * 1_000;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @purpose Read one process start time from the platform process table.
+ * @invariant Linux prefers /proc (one cached getconf probe instead of spawning `ps`); other
+ * platforms use `ps -o lstart=`. Returning null means "cannot prove", a distinct owner state.
+ * @param pid Process id recorded in a stale lock.
+ * @returns Epoch milliseconds, or null when this platform cannot report it.
  */
 function processStartedAtMs(pid: number): number | null {
+  if (process.platform === 'linux') return linuxProcessStartedAtMs(pid);
   try {
     const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
       encoding: 'utf-8',
@@ -932,25 +1051,21 @@ function processStartedAtMs(pid: number): number | null {
 /**
  * @purpose Classify the recorded lock owner without trusting a bare pid.
  * @invariant A live pid that started after the lock proves pid reuse, not ownership; another host is
- * `unknown`; an unreadable start time stays `live`.
- * @returns Dead owner, live owner, or an owner that cannot be verified from this host.
+ * `unknown`; a live pid whose start time cannot be read is `unproven`, never silently `live`.
+ * @returns Dead, verifiably live, foreign-host or unprovable owner classification.
  */
 function lockOwnerState(
   stale: WorkspaceLock,
   probe: (pid: number) => number | null
-): 'dead' | 'live' | 'unknown' {
+): 'dead' | 'live' | 'unknown' | 'unproven' {
   if (stale.host !== undefined && stale.host !== hostname()) return 'unknown';
   if (!pidAlive(stale.pid)) return 'dead';
   const lockStart = Date.parse(stale.startedAt);
-  if (!Number.isFinite(lockStart)) return 'live';
+  if (!Number.isFinite(lockStart)) return 'unproven';
   const processStart = probe(stale.pid);
-  if (processStart === null) return 'live';
+  if (processStart === null) return 'unproven';
   return processStart > lockStart + LOCK_OWNER_TOLERANCE_MS ? 'dead' : 'live';
 }
-
-type StaleLockRecovery =
-  | { readonly kind: 'recovered' }
-  | { readonly kind: 'error'; readonly error: WorkspaceProblem };
 
 /**
  * @purpose Recover a lock whose owner process is gone, without ever clobbering user work.
@@ -960,36 +1075,142 @@ type StaleLockRecovery =
  * @param input Canonical root, the worktree-owned lock path and its checkpoint directory.
  * @returns Recovered state, or the actionable typed failure that keeps the lock visible.
  */
+type StaleLockRecovery =
+  | { readonly kind: 'recovered' }
+  | { readonly kind: 'busy' }
+  | { readonly kind: 'error'; readonly error: WorkspaceProblem };
+
+/**
+ * @purpose List claim files a crashed or concurrent recovery may have left next to the canonical lock.
+ * @param lockPath Canonical lock path inside the worktree-owned git directory.
+ * @returns Absolute claim paths sorted for deterministic diagnostics.
+ */
+function recoveryClaims(lockPath: string): string[] {
+  const directory = path.dirname(lockPath);
+  const prefix = `${path.basename(lockPath)}.recovery-`;
+  try {
+    return fs
+      .readdirSync(directory)
+      .filter((name) => name.startsWith(prefix))
+      .sort(compareText)
+      .map((name) => path.join(directory, name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * @purpose Recover a lock whose owner process is gone, without ever clobbering user work.
+ * @invariant The lock is claimed by rename and a `restoring` lock is published before any mutation;
+ * drifted staged candidates are refused with their paths; staged preflight never restores a
+ * workspace checkpoint.
+ * @param input Canonical root, worktree-owned lock/checkpoint paths, owner probe and staged policy.
+ * @returns Recovered state, a retryable busy signal, or the actionable typed failure that keeps the
+ *   lock visible.
+ */
 function recoverStaleLock(input: {
   readonly root: string;
   readonly lockPath: string;
   readonly checkpointsRoot: string;
   readonly processStartedAtMs: (pid: number) => number | null;
+  /**
+   * @purpose Staged pre-commit policy: never restore a workspace-mode checkpoint here.
+   * @invariant User staged bytes are the commit candidate; restoring a workspace checkpoint captured
+   * before them would silently discard that candidate, so the recovery fails with a typed error.
+   */
+  readonly stagedPreflight: boolean;
 }): StaleLockRecovery {
-  if (!fs.existsSync(input.lockPath)) return { kind: 'recovered' };
+  const gitDirectory = path.dirname(input.lockPath);
+  const displayLock = displayLockAreaPath(gitDirectory, input.lockPath);
+  const claims = recoveryClaims(input.lockPath);
+  if (!fs.existsSync(input.lockPath)) {
+    if (claims.length === 0) return { kind: 'recovered' };
+    // A recovery died between claiming the canonical lock and publishing its restoring lock.
+    const adopted = claims
+      .map((claim) => ({ claim, parsed: parseLock(claim) }))
+      .filter((entry): entry is { claim: string; parsed: WorkspaceLock } => entry.parsed !== null)
+      .sort((left, right) => compareText(left.claim, right.claim))[0];
+    if (adopted === undefined || claims.length > 1) {
+      return {
+        kind: 'error',
+        error: problem(
+          'VERIFY_WORKSPACE_RESTORE_FAILED',
+          `orphaned workspace recovery claim${claims.length === 1 ? '' : 's'} cannot be adopted safely (${claims.map((claim) => displayLockAreaPath(gitDirectory, claim)).join(', ')}); confirm no verify process is running, then remove ${claims.length === 1 ? 'it' : 'them'} with: rm -f ${claims.map((claim) => shellLockAreaPath(gitDirectory, claim)).join(' ')}`
+        ),
+      };
+    }
+    try {
+      fs.renameSync(adopted.claim, input.lockPath);
+    } catch {
+      // Another process published a lock first; let the bounded acquisition retry decide.
+      return { kind: 'busy' };
+    }
+  }
   const stale = parseLock(input.lockPath);
   if (stale === null) {
     return {
       kind: 'error',
       error: problem(
         'VERIFY_WORKSPACE_LOCKED',
-        `workspace lock ${input.lockPath} is unreadable; confirm no verify process is running, then remove it manually`
+        `workspace lock ${displayLock} is unreadable or incomplete; confirm no verify process is running, then remove it manually with: rm -f ${shellLockAreaPath(gitDirectory, input.lockPath)}`
       ),
     };
   }
+  // Orphan claims for a dead owner are leftovers of an interrupted recovery; the canonical lock we
+  // are inspecting now is the single source of truth, so drop them instead of leaving debris.
+  for (const claim of recoveryClaims(input.lockPath)) {
+    const claimLock = parseLock(claim);
+    if (claimLock !== null && lockOwnerState(claimLock, input.processStartedAtMs) === 'dead') {
+      fs.rmSync(claim, { force: true });
+    }
+  }
   const owner = lockOwnerState(stale, input.processStartedAtMs);
+  const staleDirectory = path.join(input.checkpointsRoot, stale.checkpointId);
+  const displayDirectory = displayLockAreaPath(gitDirectory, staleDirectory);
+  const cleanup = `clear it explicitly with: rm -f ${shellLockAreaPath(gitDirectory, input.lockPath)} && rm -rf ${shellLockAreaPath(gitDirectory, staleDirectory)}`;
   if (owner === 'live') {
     return {
       kind: 'error',
       error: problem(
         'VERIFY_WORKSPACE_LOCKED',
-        `another verify run holds the workspace lock at ${input.lockPath} (pid ${stale.pid}, host ${stale.host ?? 'unknown'}, started ${stale.startedAt}); wait for it to finish`
+        `another verify run holds the workspace lock at ${displayLock} (pid ${stale.pid}, ${describeHost(stale.host)}, started ${stale.startedAt}); wait for it to finish`
       ),
     };
   }
-  const staleDirectory = path.join(input.checkpointsRoot, stale.checkpointId);
+  if (owner === 'unproven') {
+    return {
+      kind: 'error',
+      error: problem(
+        'VERIFY_WORKSPACE_LOCKED',
+        `workspace lock at ${displayLock} names pid ${stale.pid}, but this host cannot read that process start time (platform process probe unavailable), so its ownership cannot be proven; if you are sure no verify run is active, ${cleanup}`
+      ),
+    };
+  }
+  if (
+    input.stagedPreflight &&
+    (stale.mode ?? 'workspace') !== 'staged-candidate' &&
+    stale.phase !== 'capturing'
+  ) {
+    return {
+      kind: 'error',
+      error: problem(
+        'VERIFY_WORKSPACE_STALE_LOCK',
+        `a workspace-mode verify run (pid ${stale.pid}) left a checkpoint at ${displayDirectory}; pre-commit staged mode refuses to restore it because that would overwrite the staged commit candidate — inspect the tree, then ${cleanup}`
+      ),
+    };
+  }
   const claimedPath = `${input.lockPath}.recovery-${randomUUID()}`;
   const rootDrift = stale.root !== input.root;
+  const published: WorkspaceLock = {
+    kind: 'workspace-guard-v1',
+    pid: process.pid,
+    root: input.root,
+    checkpointId: stale.checkpointId,
+    phase: 'restoring',
+    mode: stale.mode ?? 'workspace',
+    host: hostname(),
+    startedAt: new Date().toISOString(),
+  };
   let userWorkDrift: string[] = [];
   try {
     if (path.dirname(staleDirectory) !== input.checkpointsRoot)
@@ -997,9 +1218,24 @@ function recoverStaleLock(input: {
     try {
       fs.renameSync(input.lockPath, claimedPath);
     } catch (claimError) {
-      // Another recovery won the race: the canonical lock is gone, so this run can just proceed.
-      if ((claimError as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'recovered' };
+      // Another recovery claimed the canonical lock first; the acquisition retries in a bounded loop.
+      if ((claimError as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'busy' };
       throw claimError;
+    }
+    // Publish the restoring claim immediately: without a canonical lock a second recovery could start
+    // in parallel, and a SIGKILL here would otherwise leave only an undiscoverable `.recovery-*` file.
+    try {
+      fs.writeFileSync(input.lockPath, JSON.stringify(published), { flag: 'wx' });
+    } catch (publishError) {
+      const code = (publishError as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') {
+        // A fresh verify run won the canonical lock during our claim; abandon this recovery intact.
+        fs.rmSync(claimedPath, { force: true });
+        return { kind: 'busy' };
+      }
+      fs.rmSync(input.lockPath, { force: true });
+      fs.renameSync(claimedPath, input.lockPath);
+      throw publishError;
     }
     if (stale.phase === 'capturing') {
       // Capture never applied a step; the incomplete checkpoint is the only state to drop.
@@ -1008,7 +1244,7 @@ function recoverStaleLock(input: {
       const checkpoint = rootDrift
         ? loadCheckpointRelocated(staleDirectory, stale.checkpointId, stale.root, input.root)
         : loadCheckpoint(staleDirectory, stale.checkpointId, input.root);
-      if (stale.mode === 'staged-candidate') {
+      if ((stale.mode ?? 'workspace') === 'staged-candidate') {
         const state = workspaceMatchesCheckpoint(checkpoint, input.root);
         if (!state.matches) {
           userWorkDrift = [...state.changed];
@@ -1019,33 +1255,32 @@ function recoverStaleLock(input: {
       } else if (stale.phase === 'ready' || stale.phase === 'restoring') {
         if (rootDrift) {
           throw new Error(
-            `stale lock was captured for ${stale.root} but this worktree is ${input.root}; automatic checkpoint restore across a moved or pruned worktree is unsafe`
+            'stale lock was captured for another worktree root; automatic checkpoint restore across a moved or pruned worktree is unsafe'
           );
         }
         if (owner === 'unknown') {
           throw new Error(
-            `stale lock was created on host ${stale.host ?? '<unknown>'}; this host cannot verify its owner, so automatic checkpoint restore is unsafe`
+            `stale lock was created on ${describeHost(stale.host)}; this host cannot verify its owner, so automatic checkpoint restore is unsafe`
           );
         }
         restoreCheckpoint(checkpoint);
       }
       removeCheckpoint(checkpoint);
     }
+    fs.rmSync(input.lockPath, { force: true });
     fs.rmSync(claimedPath, { force: true });
     return { kind: 'recovered' };
   } catch (recoveryError) {
     // Return the claim to its canonical path so the retained state stays discoverable and retryable.
-    // COPYFILE_EXCL never overwrites a fresh live lock created by a concurrent process.
+    // Renaming over our own `restoring` lock is safe: nobody else could have published it while we
+    // still held the canonical claim.
     try {
-      fs.copyFileSync(claimedPath, input.lockPath, fs.constants.COPYFILE_EXCL);
+      fs.renameSync(claimedPath, input.lockPath);
     } catch {
-      // A concurrent recovery already published a lock; the retained state stays in the canonical path.
-    } finally {
       fs.rmSync(claimedPath, { force: true });
     }
-    const cleanup = `clear it explicitly with: rm -f ${input.lockPath} && rm -rf ${staleDirectory}`;
     if (userWorkDrift.length > 0) {
-      const relocated = rootDrift ? ` (lock recorded moved worktree root ${stale.root})` : '';
+      const relocated = rootDrift ? ' (captured in another worktree root)' : '';
       return {
         kind: 'error',
         error: problem(
@@ -1059,8 +1294,8 @@ function recoverStaleLock(input: {
       kind: 'error',
       error: problem(
         'VERIFY_WORKSPACE_RESTORE_FAILED',
-        `cannot recover the previous workspace checkpoint; lock and checkpoint retained at ${input.lockPath} and ${staleDirectory}: ${String(recoveryError)}. Confirm no verify process is running, then ${cleanup}`,
-        rootDrift ? [stale.root] : undefined
+        `cannot recover the previous workspace checkpoint; lock and checkpoint retained at ${displayLock} and ${displayDirectory}: ${sanitizeErrorText(input.root, gitDirectory, recoveryError)}. Confirm no verify process is running, then ${cleanup}`,
+        rootDrift ? ['<external worktree root>'] : undefined
       ),
     };
   }
@@ -1097,44 +1332,13 @@ export function acquireWorkspaceGuard(
   const checkpointsRoot = path.join(gitDirectory, 'gennady-workspace-checkpoints');
   fs.mkdirSync(checkpointsRoot, { recursive: true });
 
-  // Recover a leftover lock before the staged-candidate preflight: a crashed run's stale lock must
-  // surface as an owner/state diagnosis, never as a generic dirty-tree error, and must never block
-  // every later run in this worktree. A live owner still fails closed here.
+  // Recover a leftover lock and publish our own inside a bounded retry loop. A concurrent recovery
+  // can claim the stale lock between our rename and our publish, so the loser retries instead of
+  // silently continuing; a staged preflight never restores a workspace-mode checkpoint (see
+  // recoverStaleLock) because that would overwrite the commit candidate.
   const processStartProbe = options.processStartedAtMs ?? processStartedAtMs;
-  const preexisting = recoverStaleLock({
-    root,
-    lockPath,
-    checkpointsRoot,
-    processStartedAtMs: processStartProbe,
-  });
-  if (preexisting.kind === 'error') return { kind: 'error', error: preexisting.error };
-
-  if (options.stagedCandidate === true) {
-    try {
-      const outsideIndex = git(root, ['status', '--porcelain=v1', '--untracked-files=all'])
-        .split('\n')
-        .filter(Boolean)
-        .filter((line) => line[0] === '?' || line[1] !== ' ');
-      if (outsideIndex.length > 0) {
-        return {
-          kind: 'error',
-          error: problem(
-            'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
-            `DIRTY_INDEX_WORKTREE: pre-commit staged mode requires working tree == index; stage or remove these paths:\n${outsideIndex.join('\n')}`
-          ),
-        };
-      }
-    } catch (error) {
-      return {
-        kind: 'error',
-        error: problem(
-          'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
-          `cannot prove staged candidate identity: ${String(error)}`
-        ),
-      };
-    }
-  }
-
+  const stagedPreflight = options.stagedCandidate === true;
+  const displayLock = displayLockAreaPath(gitDirectory, lockPath);
   const checkpointId = randomUUID();
   const checkpointDirectory = path.join(checkpointsRoot, checkpointId);
   let lock: WorkspaceLock = {
@@ -1143,7 +1347,7 @@ export function acquireWorkspaceGuard(
     root,
     checkpointId,
     phase: 'capturing',
-    mode: options.stagedCandidate === true ? 'staged-candidate' : 'workspace',
+    mode: stagedPreflight ? 'staged-candidate' : 'workspace',
     host: hostname(),
     startedAt: new Date().toISOString(),
   };
@@ -1160,34 +1364,75 @@ export function acquireWorkspaceGuard(
       fs.rmSync(temporary, { force: true });
     }
   };
-
-  try {
-    writeLock('wx');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-      return {
-        kind: 'error',
-        error: problem('VERIFY_WORKSPACE_LOCKED', `cannot create workspace lock: ${String(error)}`),
-      };
+  const dirtyStagedCandidate = (): WorkspaceProblem | null => {
+    if (!stagedPreflight) return null;
+    try {
+      const outsideIndex = git(root, ['status', '--porcelain=v1', '--untracked-files=all'])
+        .split('\n')
+        .filter(Boolean)
+        .filter((line) => line[0] === '?' || line[1] !== ' ');
+      if (outsideIndex.length === 0) return null;
+      return problem(
+        'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
+        `DIRTY_INDEX_WORKTREE: pre-commit staged mode requires working tree == index; stage or remove these paths:\n${outsideIndex.join('\n')}`
+      );
+    } catch (error) {
+      return problem(
+        'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
+        `cannot prove staged candidate identity: ${String(error)}`
+      );
     }
+  };
+  const MAX_ACQUIRE_ATTEMPTS = 5;
+  let acquired = false;
+  let contention: WorkspaceProblem | null = null;
+  for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS && !acquired; attempt += 1) {
     const recovered = recoverStaleLock({
       root,
       lockPath,
       checkpointsRoot,
       processStartedAtMs: processStartProbe,
+      stagedPreflight,
     });
     if (recovered.kind === 'error') return { kind: 'error', error: recovered.error };
+    if (recovered.kind === 'busy') {
+      contention = problem(
+        'VERIFY_WORKSPACE_LOCKED',
+        `workspace lock recovery raced with another process at ${displayLock}; retry the command`
+      );
+      continue;
+    }
+    const dirty = dirtyStagedCandidate();
+    if (dirty !== null) return { kind: 'error', error: dirty };
     try {
       writeLock('wx');
-    } catch (retryError) {
-      return {
-        kind: 'error',
-        error: problem(
-          'VERIFY_WORKSPACE_LOCKED',
-          `cannot create the workspace lock after recovering a stale one: ${String(retryError)}`
-        ),
-      };
+      acquired = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        return {
+          kind: 'error',
+          error: problem(
+            'VERIFY_WORKSPACE_LOCKED',
+            `cannot create the workspace lock at ${displayLock}: ${sanitizeErrorText(root, gitDirectory, error)}`
+          ),
+        };
+      }
+      contention = problem(
+        'VERIFY_WORKSPACE_LOCKED',
+        `another verify run holds the workspace lock at ${displayLock}; wait for it to finish or retry the command`
+      );
     }
+  }
+  if (!acquired) {
+    return {
+      kind: 'error',
+      error:
+        contention ??
+        problem(
+          'VERIFY_WORKSPACE_LOCKED',
+          `cannot acquire the workspace lock at ${displayLock} after ${MAX_ACQUIRE_ATTEMPTS} attempts`
+        ),
+    };
   }
 
   let checkpoint: Checkpoint;

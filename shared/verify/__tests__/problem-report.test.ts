@@ -142,4 +142,40 @@ describe('dominant verify problem', () => {
     assert.equal(json.problem?.code, 'VERIFY_WORKSPACE_STALE_LOCK');
     assert.equal(json.problem?.message, 'stale lock at ./.git/x; rm -f it explicitly');
   });
+  it('explains a plan-only BLOCKED verdict with the blocking readiness requirements', () => {
+    const blockedPlanning = {
+      ...planning(),
+      readiness: {
+        status: 'BLOCKED',
+        entries: [
+          {
+            plugin: 'rust',
+            phase: 'code',
+            requirementId: 'rust:tool:cargo:check',
+            status: 'BLOCKED',
+            message: 'cargo is not installed',
+            blocking: true,
+          },
+        ],
+      },
+    } as unknown as MultistackVerifyPlan;
+    const built = buildVerifyRunReport({
+      root: '/repo',
+      phase: 'code',
+      headSha: '0123456789abcdef',
+      planning: blockedPlanning,
+    });
+    assert.equal(built.verdict, 'blocked');
+    assert.equal(built.problem?.code, 'VERIFY_READINESS_BLOCKED');
+    assert.match(built.problem?.message ?? '', /rust:tool:cargo:check/);
+    assert.match(built.problem?.message ?? '', /cargo is not installed/);
+    const json = JSON.parse(renderVerifyJson(built, '/repo')) as {
+      verdict?: string;
+      problem?: { code?: string };
+    };
+    assert.equal(json.verdict, 'blocked');
+    assert.equal(json.problem?.code, 'VERIFY_READINESS_BLOCKED');
+    const text = renderVerifyText(built, '/repo');
+    assert.match(text, /problem:\n {2}VERIFY_READINESS_BLOCKED/);
+  });
 });
