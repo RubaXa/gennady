@@ -583,6 +583,12 @@ function createTestEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * @purpose Run one node:test batch with owned whole-file deadlines and per-file serial isolation.
+ * @param files Test files executed inside one node:test process batch.
+ * @param options Coverage/network-guard/concurrency switches plus the optional CLI bundle.
+ * @returns Captured exit status and aggregated per-group statistics.
+ */
 export function runNodeTests(
   files: string[],
   options: {

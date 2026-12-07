@@ -143,11 +143,52 @@ function step(
   };
 }
 
+/** Root-package source trees; a root package never owns a workspace member's directory. */
+const ROOT_PACKAGE_INCLUDES = [
+  '*.rs',
+  'src/**/*.rs',
+  'tests/**/*.rs',
+  'benches/**/*.rs',
+  'examples/**/*.rs',
+] as const;
+
+/**
+ * @purpose Derive the repair write globs from the resolved package scope, never wider than it.
+ * @invariant Globs never exceed the resolved package scope; workspace scope keeps whole-source globs.
+ * @param project Detected Rust project.
+ * @param scope Resolved package scope.
+ * @returns Include/exclude pair the repair commands may actually change.
+ */
+function scopedSourceWrites(
+  project: RustProject,
+  scope: RustScope
+): { readonly include: readonly string[]; readonly exclude: readonly string[] } {
+  const whole = { include: ['**/*.rs'] as const, exclude: [...WRITE_EXCLUDES] };
+  if (scope.packages === null) return whole;
+  const dirs = scope.packages.map(
+    (name) => project.members.find((member) => member.name === name)?.dir ?? null
+  );
+  if (dirs.some((dir) => dir === null)) return whole;
+  const include: string[] = [];
+  const exclude: string[] = [...WRITE_EXCLUDES];
+  for (const dir of new Set(dirs)) {
+    if (dir === '.' || dir === undefined) {
+      include.push(...ROOT_PACKAGE_INCLUDES);
+      exclude.push(
+        ...project.members
+          .filter((member) => member.dir !== '.')
+          .map((member) => `${member.dir}/**`)
+      );
+    } else {
+      include.push(`${dir}/**/*.rs`);
+    }
+  }
+  return { include: [...new Set(include)], exclude: [...new Set(exclude)] };
+}
+
 /**
  * @purpose Build one Rust DAG; phase names select tags and dependency closure only.
- * @invariant Repair order is lint before format: `clippy-fix` → `format-fix`, because a clippy
- *   autofix can leave unformatted code behind. Those two alone write; later steps observe
- *   read-only. `full` repairs first, like Node. `integration`/`coverage` stay outside `full`.
+ * @invariant Repair order is lint before format: `clippy-fix` → `format-fix`; only those two write.
  * @param detection Rust plugin detection with immutable project facts.
  * @param [scope] Package scope; defaults to the whole workspace.
  * @returns Complete immutable Rust target preset.
@@ -158,10 +199,11 @@ export function createRustVerifyPreset(
 ): VerifyPreset {
   const project = factsOf(detection);
   const commands = rustCommands(project, scope);
+  const scopedWrites = scopedSourceWrites(project, scope);
   const sourceWrites = (extra: readonly string[]) => ({
     root: project.root,
-    include: ['**/*.rs', ...extra],
-    exclude: [...WRITE_EXCLUDES],
+    include: [...scopedWrites.include, ...extra],
+    exclude: [...scopedWrites.exclude],
   });
 
   return {

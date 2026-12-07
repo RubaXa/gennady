@@ -493,6 +493,53 @@ describe('Rust lint runner', () => {
     assert.match(result.errors[0]!.message, /cargo metadata/);
   });
 
+  it('keeps manifest errors when an autofix repair runs for another file', () => {
+    const { file } = cargoPackage('autofix-keeps');
+    const strayDir = join(root, 'stray-autofix');
+    mkdirSync(strayDir, { recursive: true });
+    const stray = join(strayDir, 'stray.rs');
+    writeFileSync(stray, '//! stray\n');
+    const executor = new FakeExecutor((call) => {
+      if (call.command === 'rustfmt' && !call.args.includes('--check')) {
+        return { status: 0, stdout: `${file}:\n\n//! test\n`, stderr: '' };
+      }
+      return ok;
+    });
+    const result = lintRustFiles([stray, file], {
+      autofix: true,
+      cwd: root,
+      executor,
+      clippy: false,
+    });
+    assert.ok(
+      result.errors.some(({ code }) => code === ERR_CLI_LINT_RUST_MANIFEST),
+      'a manifest error collected before the repair pass must never be cleared'
+    );
+  });
+
+  it('flags clippy --fix writes outside the lint selection as a typed scope leak', () => {
+    const { dir, file } = cargoPackage('fix-leak');
+    const peer = join(dir, 'src', 'peer.rs');
+    writeFileSync(peer, '//! peer\n');
+    const executor = new FakeExecutor((call) => {
+      if (call.command === 'rustfmt') {
+        return call.args.includes('--check')
+          ? ok
+          : { status: 0, stdout: `${file}:\n\n//! test\n`, stderr: '' };
+      }
+      if (call.args.includes('--fix')) writeFileSync(peer, '//! repaired peer\n');
+      return ok;
+    });
+    const result = lintRustFiles([file], { autofix: true, cwd: root, executor });
+    assert.ok(
+      result.errors.some(
+        ({ code, message }) =>
+          code === ERR_CLI_LINT_RUST_CLIPPY && /outside the lint selection/.test(message)
+      ),
+      'a package-scoped fixer write outside the selection must be typed, never silent'
+    );
+  });
+
   it('groups selected files by owning Cargo package', () => {
     const first = cargoPackage('group-a').file;
     const second = cargoPackage('group-b').file;

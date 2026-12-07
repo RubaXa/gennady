@@ -156,6 +156,43 @@ describe('Rust target StackPlugin', () => {
     });
   });
 
+  it('narrows a root package boundary to root-owned sources and excludes member directories', () => {
+    const rootPackageFiles = {
+      ...WORKSPACE_FILES,
+      'Cargo.toml':
+        '[package]\nname = "root-app"\nversion = "0.1.0"\n\n[workspace]\nresolver = "2"\nmembers = [\n  "crates/*",\n]\n',
+      'src/lib.rs': 'pub fn root() {}\n',
+    };
+    withRustRepo(rootPackageFiles, TOOLS, (root) => {
+      const plan = resolve(root, 'code', ['src/lib.rs']);
+      const fmt = plan.plan.steps.find((step) => step.id === 'rust:format-fix');
+      assert.ok(fmt?.writes, 'the root-package repair must declare a write boundary');
+      const include = fmt!.writes!.include;
+      const exclude = fmt!.writes!.exclude ?? [];
+      assert.ok(include.includes('src/**/*.rs'));
+      assert.ok(!include.includes('**/*.rs'), 'root package must not claim a workspace-wide glob');
+      assert.ok(
+        exclude.some((glob) => glob.startsWith('crates/')),
+        'member directories belong to their own packages'
+      );
+    });
+  });
+
+  it('keeps repair write boundaries inside the resolved package scope', () => {
+    withRustRepo(WORKSPACE_FILES, TOOLS, (root) => {
+      const narrowed = resolve(root, 'code', ['crates/core/src/lib.rs']);
+      const narrowedSteps = Object.fromEntries(
+        narrowed.plan.steps.map((step) => [step.id, step.writes?.include])
+      );
+      assert.deepEqual(narrowedSteps['rust:format-fix'], ['crates/core/**/*.rs']);
+      assert.deepEqual(narrowedSteps['rust:clippy-fix'], ['crates/core/**/*.rs', 'Cargo.lock']);
+      const wide = Object.fromEntries(
+        resolve(root, 'code').plan.steps.map((step) => [step.id, step.writes?.include])
+      );
+      assert.deepEqual(wide['rust:format-fix'], ['**/*.rs']);
+    });
+  });
+
   it('readiness requires cargo-clippy because the fix ladder runs clippy --fix', () => {
     withRustRepo(WORKSPACE_FILES, ['cargo', 'rustfmt'], (root) => {
       const detected = detectRepoStack(root, null);
