@@ -476,6 +476,83 @@ describe('LintCommand', () => {
     }
   });
 
+  it('--staged from a subdirectory still lints repository-root-relative TypeScript candidates', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lint-staged-subdir-'));
+    const previousCwd = process.cwd();
+    const git = (...args: string[]): void => {
+      execFileSync('git', args, { cwd: root, stdio: 'ignore' });
+    };
+    try {
+      git('init');
+      mkdirSync(join(root, 'src'));
+      writeFileSync(join(root, 'src', 'dirty.ts'), 'export const noHeader = 1;\n');
+      git('add', '-A');
+      process.chdir(join(root, 'src'));
+      const report = await mod.run(['node', 'gennady', 'lint', '--staged']);
+      const selected = new Set(report.errors.map((error) => error.file));
+      assert.ok(
+        selected.has('dirty.ts') || selected.has('src/dirty.ts'),
+        JSON.stringify(report.errors)
+      );
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('--staged from a subdirectory still lints unformatted Rust candidates', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lint-staged-subdir-rust-'));
+    const previousCwd = process.cwd();
+    const git = (...args: string[]): void => {
+      execFileSync('git', args, { cwd: root, stdio: 'ignore' });
+    };
+    try {
+      git('init');
+      mkdirSync(join(root, 'src'));
+      writeFileSync(
+        join(root, 'Cargo.toml'),
+        '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2021"\n'
+      );
+      const rustFile = join(root, 'src', 'lib.rs');
+      writeFileSync(rustFile, 'pub fn  demo( value:u8)->u8{value}\n');
+      git('add', '-A');
+      const bin = join(root, 'fake-bin');
+      mkdirSync(bin, { recursive: true });
+      const fakeCargo = join(bin, 'cargo');
+      writeFileSync(fakeCargo, ['#!/bin/sh', 'exit 0', ''].join('\n'));
+      chmodSync(fakeCargo, 0o755);
+      const fakeRustfmt = join(bin, 'rustfmt');
+      writeFileSync(
+        fakeRustfmt,
+        [
+          '#!/bin/sh',
+          'printf "Diff in %s:1:\\n-a\\n+b\\n" "$FAKE_RUST_FILE" >&2',
+          'exit 1',
+          '',
+        ].join('\n')
+      );
+      chmodSync(fakeRustfmt, 0o755);
+      const previousPath = process.env.PATH;
+      const previousFile = process.env.FAKE_RUST_FILE;
+      process.env.PATH = `${bin}:${previousPath ?? ''}`;
+      process.env.FAKE_RUST_FILE = rustFile;
+      try {
+        process.chdir(join(root, 'src'));
+        const report = await mod.run(['node', 'gennady', 'lint', '--staged']);
+        const selected = report.errors.filter((error) => error.file.endsWith('lib.rs'));
+        assert.ok(selected.length > 0, JSON.stringify(report.errors));
+        assert.equal(selected[0]!.code, ERR_CLI_LINT_RUSTFMT);
+      } finally {
+        process.env.PATH = previousPath;
+        if (previousFile === undefined) delete process.env.FAKE_RUST_FILE;
+        else process.env.FAKE_RUST_FILE = previousFile;
+      }
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('--spec flags an export missing from the module Entity Inventory', async () => {
     const specPath = writeFixture(
       'mod.spec.md',

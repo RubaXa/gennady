@@ -11,6 +11,7 @@ import {
   ERR_CLI_LINT_RUST_CLIPPY,
   ERR_CLI_LINT_RUSTFMT,
   ERR_CLI_LINT_RUST_MANIFEST,
+  ERR_CLI_LINT_RUST_MODULE_GRAPH,
   ERR_CLI_LINT_RUST_TOOLCHAIN,
 } from '../lint.types.ts';
 import {
@@ -154,6 +155,89 @@ describe('Rust lint runner', () => {
     assert.ok(order.indexOf('clippy-fix') > 0, 'clippy fix runs after the first rustfmt repair');
     assert.ok(lastRepair > order.indexOf('clippy-fix'), 'rustfmt re-runs after clippy fix');
     assert.ok(order.indexOf('fmt-check') > lastRepair, 'observation starts after the last repair');
+  });
+
+  it('never truncates a file whose doc lines end with a colon (header-shaped content)', () => {
+    const { file } = cargoPackage('colon-doc');
+    const original =
+      '//! test\n\n/// Returns the answer:\n/// see the note:\npub fn answer() -> u32 {\n    42\n}\n';
+    writeFileSync(file, original);
+    const executor = new FakeExecutor((call) => {
+      if (call.command !== 'rustfmt') return ok;
+      if (call.args.includes('--check')) return ok;
+      return { status: 0, stdout: `${file}:\n\n${original}`, stderr: '' };
+    });
+    const result = lintRustFiles([file], { autofix: true, cwd: root, executor });
+    assert.equal(
+      readFileSync(file, 'utf8'),
+      original,
+      'autofix must not truncate header-shaped content'
+    );
+    assert.equal(result.errors.length, 0);
+  });
+
+  it('fails closed when the emitted section header is another file', () => {
+    const { file } = cargoPackage('foreign-section');
+    const before = readFileSync(file, 'utf8');
+    const executor = new FakeExecutor((call) => {
+      if (call.command !== 'rustfmt') return ok;
+      if (call.args.includes('--check')) return ok;
+      return { status: 0, stdout: '/tmp/other.rs:\n\npub fn other() {}\n', stderr: '' };
+    });
+    const result = lintRustFiles([file], { autofix: true, cwd: root, executor });
+    assert.equal(
+      readFileSync(file, 'utf8'),
+      before,
+      'a foreign section must never be written back'
+    );
+    assert.ok(result.errors.length >= 1);
+    assert.equal(result.errors[0]!.code, ERR_CLI_LINT_RUSTFMT);
+    assert.match(result.errors[0]!.message, /did not print a section/);
+  });
+
+  it('flags a selected Rust file that no crate module graph reaches', () => {
+    const { dir, file } = cargoPackage('orphan');
+    writeFileSync(file, '//! test\n');
+    const orphan = join(dir, 'src', 'orphan.rs');
+    writeFileSync(orphan, '//! orphan\n');
+    const executor = new FakeExecutor(() => ok);
+    const result = lintRustFiles([orphan], {
+      autofix: false,
+      cwd: root,
+      executor,
+      clippy: false,
+      fmt: false,
+    });
+    assert.ok(
+      result.errors.some(({ code }) => code === ERR_CLI_LINT_RUST_MODULE_GRAPH),
+      JSON.stringify(result.errors)
+    );
+    assert.match(result.errors[0]!.message, /not part of the crate module graph/);
+
+    const reachable = lintRustFiles([file], {
+      autofix: false,
+      cwd: root,
+      executor,
+      clippy: false,
+      fmt: false,
+    });
+    assert.equal(reachable.errors.length, 0);
+  });
+
+  it('accepts a selected Rust module reachable through a mod declaration', () => {
+    const { dir, file } = cargoPackage('connected');
+    const peer = join(dir, 'src', 'peer.rs');
+    writeFileSync(file, '//! test\n\nmod peer;\n');
+    writeFileSync(peer, '//! peer\n');
+    const executor = new FakeExecutor(() => ok);
+    const result = lintRustFiles([peer], {
+      autofix: false,
+      cwd: root,
+      executor,
+      clippy: false,
+      fmt: false,
+    });
+    assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
   });
 
   it('fails closed when rustfmt reports child-module diffs despite skip_children', () => {

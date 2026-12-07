@@ -237,6 +237,11 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
     );
   }
   const configRoot = lintConfigRoot(process.cwd());
+  // Staged candidates come from git and are repository-root-relative; positional targets are
+  // cwd-relative. Anchor reads/ownership exactly like collection did, so `--staged` from a
+  // subdirectory cannot resolve a root-relative path against the wrong base.
+  const resolveSource = (file: string): string =>
+    staged && !isAbsolute(file) ? resolve(configRoot, file) : resolve(file);
   const lintConfig = loadLintConfig(configRoot);
   if (lintConfig.errors.length > 0) {
     return new LintReport(
@@ -351,8 +356,13 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
         '--',
       ]);
       const untrackedPaths = gitPaths(['ls-files', '--others', '--exclude-standard', '-z', '--']);
+      // Git prints repository-root-relative paths even when the command runs from a subdirectory;
+      // resolving them against cwd silently dropped every candidate there (false clean).
+      const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+        encoding: 'utf8',
+      }).trim();
       const candidates = [...new Set([...stagedPaths, ...untrackedPaths])].filter((file) =>
-        existsSync(file)
+        existsSync(resolve(topLevel, file))
       );
       files = candidates.filter((file) => isGennadyLintTarget(file));
       rustFiles = candidates.filter((file) => isGennadyRustTarget(file));
@@ -409,7 +419,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
   if (effectiveScope === 'owned' && (files.length > 0 || rustFiles.length > 0)) {
     const owned = selectOwnedLintFiles(
       configRoot,
-      [...files, ...rustFiles].map((file) => resolve(file))
+      [...files, ...rustFiles].map((file) => resolveSource(file))
     );
     files = owned.files.filter((file) => isGennadyLintTarget(file));
     rustFiles = owned.files.filter((file) => isGennadyRustTarget(file));
@@ -425,16 +435,6 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
         `ℹ️  [LintCommand#run] lint.scope=owned: skipped ${owned.skipped} file(s) not owned by any SDD spec or ticket`
       );
     }
-  }
-
-  // Rust-only runs with `lint.scope=owned` must apply the same ownership filter; the block above
-  // only runs when TypeScript files were collected, and `files.length` must not gate Rust.
-  if (effectiveScope === 'owned' && rustFiles.length > 0) {
-    const ownedRust = selectOwnedLintFiles(
-      configRoot,
-      rustFiles.map((file) => resolve(file))
-    );
-    rustFiles = ownedRust.files;
   }
 
   // Preserve the existing default CLI response; report policy provenance when it changes the run.
@@ -474,6 +474,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
   // #region START_RESOLVE_PERMISSIONS — invariant: a canonical file-level exemption is resolved once
   // per file and reused by every check it covers (TS and Rust alike)
+  const resolvedFilePermissions = new Map<string, ReadonlySet<'dbc' | 'inventory'>>();
   const resolveFilePermissions = (
     absPath: string,
     content: string,
@@ -540,7 +541,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
   // #region START_RUST_CONTRACT_LOOP — invariant: .rs files get the same source contracts as .ts;
   // cargo fmt/clippy observation ran earlier and never replaces these findings
   for (const filePath of rustFiles) {
-    const absPath = resolve(filePath);
+    const absPath = resolveSource(filePath);
     let content: string;
     try {
       logger.debug(`[LintCommand#run] [linting → reading-rust] ${filePath}`);
@@ -552,6 +553,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
       continue;
     }
     const rustPermissions = resolveFilePermissions(absPath, content, filePath);
+    resolvedFilePermissions.set(absPath, rustPermissions);
     allErrors.push(
       ...checkRustFileContract(content, filePath, {
         maxRegionComments,
@@ -565,7 +567,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
   // #region START_LINT_LOOP — invariant: autofix is followed by a complete read-only pass over
   // freshly re-read bytes; no pre-fix content reaches the final report or inventory checks
   for (const filePath of files) {
-    const absPath = resolve(filePath);
+    const absPath = resolveSource(filePath);
 
     let content: string;
     try {
@@ -580,6 +582,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
     const errorCountBefore = allErrors.length;
     const filePermissions = resolveFilePermissions(absPath, content, filePath);
+    resolvedFilePermissions.set(absPath, filePermissions);
 
     if (autofix) {
       const fixResult = await checkDbcContracts(
@@ -642,7 +645,7 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
       ownershipContext ??= prepareOrientFileRelationsContext(projectRoot);
       const relations = resolveOrientFileRelations(
         projectRoot,
-        resolve(filePath),
+        resolveSource(filePath),
         extractHeader(content),
         {},
         ownershipContext
@@ -660,19 +663,20 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
   if (declaredInventory !== null && !inventoryVacuous) {
     for (const rustFile of rustFiles) {
       try {
-        const content = readFileSync(rustFile, 'utf-8');
+        const content = readFileSync(resolveSource(rustFile), 'utf-8');
         const inventoryApplicable = !isTestFile(rustFile) && !isUnderTestDirectory(rustFile);
         if (inventoryApplicable) {
-          let authorized = false;
-          if (findFileLintDisable(content) !== null) {
-            const permission = resolveInventoryDisablePermission(
-              projectRoot,
-              resolve(rustFile),
-              content
-            );
-            if (permission.error !== null) allErrors.push(permission.error);
-            else authorized = permission.checks.has('inventory');
-          }
+          // The contract loop already resolved this file's canonical exemption once; reusing it
+          // keeps one unauthorized-disable finding per file instead of duplicating it here.
+          const absoluteRust = resolveSource(rustFile);
+          const permissions =
+            resolvedFilePermissions.get(absoluteRust) ??
+            ((): ReadonlySet<'dbc' | 'inventory'> => {
+              const resolved = resolveFilePermissions(absoluteRust, content, rustFile);
+              resolvedFilePermissions.set(absoluteRust, resolved);
+              return resolved;
+            })();
+          const authorized = permissions.has('inventory');
           allErrors.push(
             ...(await checkInventorySync(content, rustFile, declaredInventory, authorized))
           );
@@ -808,64 +812,6 @@ export async function run(rawArgs: string[]): Promise<LintReport> {
 
 // #region START_RESOLVE_TARGETS — invariant: recursive dir walk, shared lint policy, dedup, sort, exclude system dirs, skip symlinks
 /** @purpose Build one typed, teaching error when selected lint evidence cannot be read. */
-/**
- * @purpose Resolve whether this file's `gennady-lint-disable` marker authorizes the inventory check.
- * @invariant Mirrors the per-file permission proof of the TS lint loop: one proven declaration owner
- *   agreeing with the `@spec` header, and an explicit operator decision that lists `inventory`.
- * @param projectRoot Canonical project root.
- * @param absPath Absolute Rust source path.
- * @param content File content carrying the disable marker.
- * @returns The authorized checks and, when the proof fails, the unauthorized-disable error to report.
- */
-function resolveInventoryDisablePermission(
-  projectRoot: string,
-  absPath: string,
-  content: string
-): { readonly checks: ReadonlySet<'dbc' | 'inventory'>; readonly error: LintError | null } {
-  const disable = findFileLintDisable(content);
-  const relativeFile = relative(projectRoot, absPath).split(sep).join('/');
-  const coverage = readSddCoverage(projectRoot, { kind: 'project' }, 'audit', {
-    observeSources: false,
-  });
-  const row = coverage.coverage.rows.find((entry) => entry.path === relativeFile);
-  const headers = parseSourceOwnershipHeader(content).blocks.filter(
-    (block) => block.tag === 'spec'
-  );
-  const uncertain = coverage.coverage.findings.some(
-    (finding) => finding.severity === 'error' && finding.code !== 'OBSERVATION_MISSING'
-  );
-  const owners = row?.owners ?? [];
-  const candidates = coverage.specifications.filter((spec) => spec.id === owners[0]);
-  const valid =
-    !uncertain &&
-    owners.length === 1 &&
-    headers.length === 1 &&
-    headers[0]!.value.trim() === owners[0] &&
-    candidates.length === 1;
-  const proof = valid ? proveRepoFile(projectRoot, candidates[0]!.path, 'literal-brackets') : null;
-  const document = proof?.ok ? readProvenRepoFile(proof.identity) : null;
-  const permission = document?.ok
-    ? authorizeFileLintDisable(content, relativeFile, document.content)
-    : {
-        ok: false as const,
-        detail:
-          'Cannot prove one declaration owner agreeing with the header; repair File Mapping/targets before resolving the module Decision Log',
-      };
-  if (permission.ok) return { checks: permission.checks, error: null };
-  return {
-    checks: new Set<'dbc' | 'inventory'>(),
-    error: {
-      file: relativeFile,
-      line: disable?.line ?? 1,
-      col: 1,
-      severity: 'error',
-      code: ERR_CLI_LINT_UNAUTHORIZED_DISABLE,
-      message:
-        permission.detail +
-        '. Propose a scoped canonical decision for operator approval; do not self-approve or disable other gates.',
-    },
-  };
-}
 
 function lintReadError(path: string, cause: unknown, action = 'read'): LintError {
   const err = cause as NodeJS.ErrnoException;
