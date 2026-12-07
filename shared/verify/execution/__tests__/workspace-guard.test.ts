@@ -88,6 +88,123 @@ function checkpointOf(root: string): {
   };
 }
 
+/**
+ * @purpose Arm a real guard in a child process and kill it with SIGKILL, leaving durable debris.
+ * @param root Repository whose guard must be armed and crashed.
+ * @param stagedCandidate Whether the crashed run uses staged-candidate or workspace mode.
+ * @sideEffect Spawns a Node child, then kills it after the guard is published.
+ */
+async function crashGuardProcess(root: string, stagedCandidate: boolean): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const moduleUrl = new URL('../workspace-guard.ts', import.meta.url).href;
+    const script = [
+      "import fs from 'node:fs';",
+      'const { acquireWorkspaceGuard } = await import(process.env.GUARD_MODULE);',
+      'const options = { signalHandlers: false, stagedCandidate: process.env.GUARD_STAGED === "1" };',
+      'const result = acquireWorkspaceGuard(process.env.GUARD_ROOT, options);',
+      "if (result.kind !== 'guard') throw new Error(result.error.message);",
+      "process.stdout.write('ready\\n');",
+      'setInterval(() => {}, 1_000);',
+    ].join('\n');
+    const child = spawn(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '--eval', script],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          GUARD_MODULE: moduleUrl,
+          GUARD_ROOT: root,
+          GUARD_STAGED: stagedCandidate ? '1' : '0',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+    let stderr = '';
+    child.stderr.setEncoding('utf-8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    const timeout = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`child did not arm the guard: ${stderr}`));
+    }, 10_000);
+    child.stdout.once('data', () => child.kill('SIGKILL'));
+    child.once('error', (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timeout);
+      try {
+        assert.equal(signal, 'SIGKILL', stderr);
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+}
+
+/**
+ * @purpose Acquire the real guard in a child process and keep it armed until the parent kills it.
+ * @param root Repository whose guard the child must acquire.
+ * @returns Child handle plus the parsed acquisition outcome; the child stays armed.
+ */
+function acquireChild(root: string): Promise<{
+  child: ReturnType<typeof spawn>;
+  result: { kind: string; code?: string };
+}> {
+  return new Promise((resolve, reject) => {
+    const moduleUrl = new URL('../workspace-guard.ts', import.meta.url).href;
+    const script = [
+      'const { acquireWorkspaceGuard } = await import(process.env.GUARD_MODULE);',
+      'const result = acquireWorkspaceGuard(process.env.GUARD_ROOT, { signalHandlers: false });',
+      "process.stdout.write(JSON.stringify(result.kind === 'guard' ? { kind: 'guard' } : { kind: 'error', code: result.error.code }) + '\\n');",
+      'setInterval(() => {}, 1_000);',
+    ].join('\n');
+    const child = spawn(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '--eval', script],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, GUARD_MODULE: moduleUrl, GUARD_ROOT: root },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+    let stderr = '';
+    child.stderr.setEncoding('utf-8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    const timeout = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`child did not acquire the guard: ${stderr}`));
+    }, 20_000);
+    let buffer = '';
+    child.stdout.setEncoding('utf-8');
+    child.stdout.on('data', (chunk: string) => {
+      buffer += chunk;
+      const line = buffer.split('\n')[0];
+      if (line === undefined || line === '') return;
+      clearTimeout(timeout);
+      try {
+        resolve({ child, result: JSON.parse(line) as { kind: string; code?: string } });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.once('error', (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+  });
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 describe('WorkspaceGuard checkpoint and write policy', () => {
   it('guards the exact staged candidate and restores any otherwise-allowed repair drift', () => {
     withRepo((root) => {
@@ -1147,7 +1264,7 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
     });
   });
 
-  it('keeps the conservative live-owner policy when the owner start time cannot be proven', () => {
+  it('surfaces an unprovable owner with an explicit cleanup command instead of waiting forever', () => {
     withRepo((root) => {
       fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
       git(root, 'add', 'tracked.txt');
@@ -1173,7 +1290,12 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
       assert.equal(blocked.kind, 'error');
       if (blocked.kind === 'error') {
         assert.equal(blocked.error.code, 'VERIFY_WORKSPACE_LOCKED');
-        assert.match(blocked.error.message, /wait for it to finish/);
+        assert.match(blocked.error.message, /cannot read that process start time/);
+        assert.match(
+          blocked.error.message,
+          /rm -f "\$\(git rev-parse --git-dir\)\/gennady-workspace-guard\.lock"/
+        );
+        assert.doesNotMatch(blocked.error.message, /wait for it to finish/);
       }
     });
   });
@@ -1219,7 +1341,8 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
       assert.equal(recovered.kind, 'error');
       if (recovered.kind === 'error') {
         assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_RESTORE_FAILED');
-        assert.match(recovered.error.message, /another-host\.example/);
+        assert.match(recovered.error.message, /another host/);
+        assert.doesNotMatch(recovered.error.message, /another-host\.example/);
         assert.match(recovered.error.message, /rm -f .* && rm -rf /);
       }
       assert.equal(fs.existsSync(lockPath(root)), true);
@@ -1333,5 +1456,257 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
       assert.equal(fs.readFileSync(path.join(root, 'tracked.txt'), 'utf-8'), 'dirty after crash\n');
       assert.equal(fs.existsSync(lockPath(root)), true);
     });
+  });
+  it('never restores a workspace-mode checkpoint during staged preflight and preserves user bytes', async () => {
+    const root = createRepo();
+    try {
+      await crashGuardProcess(root, false);
+      assert.equal(fs.existsSync(lockPath(root)), true);
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'user staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      fs.writeFileSync(path.join(root, 'user-untracked.txt'), 'user untracked\n');
+      const indexBefore = fs.readFileSync(path.join(root, '.git', 'index'));
+
+      const staged = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(staged.kind, 'error');
+      if (staged.kind === 'error') {
+        assert.equal(staged.error.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+        assert.match(staged.error.message, /workspace-mode verify run/);
+        assert.match(staged.error.message, /would overwrite the staged commit candidate/);
+        assert.match(
+          staged.error.message,
+          /rm -f "\$\(git rev-parse --git-dir\)\/gennady-workspace-guard\.lock"/
+        );
+        assert.doesNotMatch(staged.error.message, new RegExp(escapeRegExp(root)));
+      }
+      assert.equal(
+        fs.readFileSync(path.join(root, 'tracked.txt'), 'utf-8'),
+        'user staged candidate\n'
+      );
+      assert.equal(
+        fs.readFileSync(path.join(root, 'user-untracked.txt'), 'utf-8'),
+        'user untracked\n'
+      );
+      assert.deepEqual(fs.readFileSync(path.join(root, '.git', 'index')), indexBefore);
+      assert.equal(fs.existsSync(lockPath(root)), true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('adopts an orphaned recovery claim instead of treating the worktree as clean', async () => {
+    const root = createRepo();
+    try {
+      await crashGuardProcess(root, false);
+      const canonical = lockPath(root);
+      const orphan = `${canonical}.recovery-orphan-fixture`;
+      fs.renameSync(canonical, orphan);
+      assert.equal(fs.existsSync(canonical), false);
+
+      const staged = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(staged.kind, 'error');
+      if (staged.kind === 'error') {
+        assert.equal(staged.error.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+      }
+      assert.equal(fs.existsSync(orphan), false);
+      assert.equal(fs.existsSync(canonical), true);
+      const claims = fs
+        .readdirSync(path.dirname(canonical))
+        .filter((name) => name.startsWith('gennady-workspace-guard.lock.recovery-'));
+      assert.deepEqual(claims, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('never leaks a moved-root absolute path in a restore refusal', () => {
+    const root = createRepo();
+    const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-guard-moved-leak-'));
+    fs.rmSync(linked, { recursive: true, force: true });
+    const moved = `${linked}-target`;
+    try {
+      git(root, 'worktree', 'add', '-q', '-b', 'moved-leak', linked);
+      const opened = acquireWorkspaceGuard(linked, { signalHandlers: false });
+      assert.equal(opened.kind, 'guard');
+      const linkedLock = path.join(gitDir(linked), 'gennady-workspace-guard.lock');
+      const payload = JSON.parse(fs.readFileSync(linkedLock, 'utf-8')) as Record<string, unknown>;
+      fs.writeFileSync(linkedLock, JSON.stringify({ ...payload, pid: 999_999_999 }));
+      git(root, 'worktree', 'move', linked, moved);
+
+      const refused = acquireWorkspaceGuard(moved, { signalHandlers: false });
+      assert.equal(refused.kind, 'error');
+      if (refused.kind === 'error') {
+        assert.equal(refused.error.code, 'VERIFY_WORKSPACE_RESTORE_FAILED');
+        assert.match(refused.error.message, /another worktree root/);
+        assert.doesNotMatch(refused.error.message, new RegExp(escapeRegExp(linked)));
+        assert.doesNotMatch(refused.error.message, new RegExp(escapeRegExp(moved)));
+        assert.doesNotMatch(refused.error.message, /\/Users\/|\/var\/|\/private\//);
+        assert.deepEqual(refused.error.paths ?? [], ['<external worktree root>']);
+      }
+    } finally {
+      try {
+        git(root, 'worktree', 'remove', '--force', moved);
+      } catch {
+        fs.rmSync(moved, { recursive: true, force: true });
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses staged-candidate recovery when only a file mode drifted', async () => {
+    const root = createRepo();
+    try {
+      fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged candidate\n');
+      git(root, 'add', 'tracked.txt');
+      await crashGuardProcess(root, true);
+      fs.chmodSync(path.join(root, 'tracked.txt'), 0o755);
+
+      const recovered = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        stagedCandidate: true,
+      });
+      assert.equal(recovered.kind, 'error');
+      if (recovered.kind === 'error') {
+        assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+        assert.match(recovered.error.message, /tracked\.txt/);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('treats a lock with an invalid startedAt as unreadable instead of a forever-live owner', () => {
+    withRepo((root) => {
+      fs.writeFileSync(
+        lockPath(root),
+        JSON.stringify({
+          kind: 'workspace-guard-v1',
+          pid: process.pid,
+          root,
+          checkpointId: 'invalid-started-at',
+          phase: 'ready',
+          mode: 'workspace',
+          host: os.hostname(),
+          startedAt: 'not-a-date',
+        })
+      );
+      const result = acquireWorkspaceGuard(root, { signalHandlers: false });
+      assert.equal(result.kind, 'error');
+      if (result.kind === 'error') {
+        assert.equal(result.error.code, 'VERIFY_WORKSPACE_LOCKED');
+        assert.match(result.error.message, /unreadable or incomplete/);
+        assert.match(
+          result.error.message,
+          /rm -f "\$\(git rev-parse --git-dir\)\/gennady-workspace-guard\.lock"/
+        );
+        assert.doesNotMatch(result.error.message, /wait for it to finish/);
+      }
+    });
+  });
+
+  it('reports a typed lock error when a foreign pid cannot be probed instead of waiting forever', () => {
+    withRepo((root) => {
+      fs.writeFileSync(
+        lockPath(root),
+        JSON.stringify({
+          kind: 'workspace-guard-v1',
+          pid: process.pid,
+          root,
+          checkpointId: 'unproven-owner',
+          phase: 'ready',
+          mode: 'workspace',
+          host: os.hostname(),
+          startedAt: new Date().toISOString(),
+        })
+      );
+      const result = acquireWorkspaceGuard(root, {
+        signalHandlers: false,
+        processStartedAtMs: () => null,
+      });
+      assert.equal(result.kind, 'error');
+      if (result.kind === 'error') {
+        assert.equal(result.error.code, 'VERIFY_WORKSPACE_LOCKED');
+        assert.match(result.error.message, /cannot read that process start time/);
+        assert.match(
+          result.error.message,
+          /rm -f "\$\(git rev-parse --git-dir\)\/gennady-workspace-guard\.lock"/
+        );
+      }
+    });
+  });
+
+  it('renders a copyable linked-worktree cleanup and never leaks its host git dir', () => {
+    withRepo((root) => {
+      const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-guard-linked-gitdir-'));
+      fs.rmSync(linked, { recursive: true, force: true });
+      try {
+        git(root, 'worktree', 'add', '-q', '-b', 'linked-gitdir', linked);
+        const opened = acquireWorkspaceGuard(linked, { signalHandlers: false });
+        assert.equal(opened.kind, 'guard');
+        const linkedGitDir = gitDir(linked);
+        assert.notEqual(path.resolve(linkedGitDir), path.resolve(path.join(root, '.git')));
+        const linkedLock = path.join(linkedGitDir, 'gennady-workspace-guard.lock');
+        const payload = JSON.parse(fs.readFileSync(linkedLock, 'utf-8')) as Record<string, unknown>;
+        fs.writeFileSync(linkedLock, JSON.stringify({ ...payload, pid: 999_999_999 }));
+        const checkpoints = path.join(linkedGitDir, 'gennady-workspace-checkpoints');
+        for (const id of fs.readdirSync(checkpoints)) {
+          fs.rmSync(path.join(checkpoints, id, 'manifest.json'), { force: true });
+        }
+
+        const refused = acquireWorkspaceGuard(linked, { signalHandlers: false });
+        assert.equal(refused.kind, 'error');
+        if (refused.kind === 'error') {
+          assert.equal(refused.error.code, 'VERIFY_WORKSPACE_RESTORE_FAILED');
+          assert.match(refused.error.message, /<git-dir>\/gennady-workspace-guard\.lock/);
+          assert.match(
+            refused.error.message,
+            /rm -f "\$\(git rev-parse --git-dir\)\/gennady-workspace-guard\.lock"/
+          );
+          assert.match(
+            refused.error.message,
+            /rm -rf "\$\(git rev-parse --git-dir\)\/gennady-workspace-checkpoints\//
+          );
+          assert.doesNotMatch(refused.error.message, new RegExp(escapeRegExp(root)));
+          assert.doesNotMatch(refused.error.message, new RegExp(escapeRegExp(linkedGitDir)));
+          assert.doesNotMatch(refused.error.message, /\/var\/|\/private\//);
+          assert.doesNotMatch(refused.error.message, /<external>/);
+        }
+        assert.equal(fs.existsSync(linkedLock), true);
+      } finally {
+        try {
+          git(root, 'worktree', 'remove', '--force', linked);
+        } catch {
+          fs.rmSync(linked, { recursive: true, force: true });
+        }
+      }
+    });
+  });
+
+  it('serializes two concurrent recoveries of one stale lock to exactly one owner', async () => {
+    const root = createRepo();
+    try {
+      await crashGuardProcess(root, false);
+      const first = await Promise.all([acquireChild(root), acquireChild(root)]);
+      try {
+        const outcomes = first.map(({ result }) => result.kind).sort();
+        assert.deepEqual(outcomes, ['error', 'guard'], 'exactly one recovery may own the lock');
+        const loser = first.find(({ result }) => result.kind === 'error');
+        assert.equal(loser?.result.code, 'VERIFY_WORKSPACE_LOCKED');
+      } finally {
+        for (const { child } of first) child.kill('SIGKILL');
+      }
+      const claims = fs
+        .readdirSync(path.dirname(lockPath(root)))
+        .filter((name) => name.startsWith('gennady-workspace-guard.lock.recovery-'));
+      assert.deepEqual(claims, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

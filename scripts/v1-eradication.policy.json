@@ -1,12 +1,30 @@
 {
   "schemaVersion": "gennady.v1-eradication-policy.v1",
   "markers": [
-    { "id": "v1-word", "pattern": "\\b[Vv]1\\b" },
-    { "id": "old-directive-path", "literal": "ai/directives/sdd/" },
-    { "id": "old-skill-script-path", "literal": "ai/skills/sdd-execute/scripts/" },
-    { "id": "old-flow-state", "literal": "FLOW_VERSION=v1" },
-    { "id": "old-sdd-token", "pattern": "\\bsdd-v1\\b" },
-    { "id": "old-runtime-label", "literal": "Legacy-V1-only" },
+    {
+      "id": "v1-word",
+      "pattern": "\\b[Vv]1\\b"
+    },
+    {
+      "id": "old-directive-path",
+      "literal": "ai/directives/sdd/"
+    },
+    {
+      "id": "old-skill-script-path",
+      "literal": "ai/skills/sdd-execute/scripts/"
+    },
+    {
+      "id": "old-flow-state",
+      "literal": "FLOW_VERSION=v1"
+    },
+    {
+      "id": "old-sdd-token",
+      "pattern": "\\bsdd-v1\\b"
+    },
+    {
+      "id": "old-runtime-label",
+      "literal": "Legacy-V1-only"
+    },
     {
       "id": "retired-skill-command",
       "pattern": "/sdd-(?:setup|discover|continue|infra|module-decomposition|fix|execute-batch)\\b"
@@ -15,7 +33,10 @@
       "id": "retired-skill-path",
       "pattern": "ai/skills/sdd-(?:setup|discover|continue|infra|module-decomposition|fix|execute-batch)(?:/|\\b)"
     },
-    { "id": "old-whole-project-runner", "literal": "sdd-verify --profile" }
+    {
+      "id": "old-whole-project-runner",
+      "literal": "sdd-verify --profile"
+    }
   ],
   "forbiddenPaths": [
     "ai/directives/sdd/",
@@ -303,11 +324,11 @@
     "scripts/v1-eradication.policy.json",
     "scripts/__tests__/v1-eradication.test.ts"
   ],
-  "expectedInventoryDigest": "4955ccc61607be9db0752ce0584eae008d683d6319bff0960409f3c29c75ea39",
+  "expectedInventoryDigest": "4e940a95f386590b8737abb50888bef26d464d381e38492fc362c811e2c04cdd",
   "expectedCounts": {
     "canonical-v2": 234,
     "required-v1-to-v2-migration-boundary": 15,
     "historical-test-evidence": 787,
-    "unrelated-product-version": 74
+    "unrelated-product-version": 75
   }
 }
