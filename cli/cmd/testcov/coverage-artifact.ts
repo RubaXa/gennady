@@ -2,7 +2,7 @@
 // @spec: CLI-TESTCOV
 // @consumers: testcov.cmd.ts, sdd-verify/index.ts, coverage-adapter-registry.test.ts
 
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
 import {
   proveRepoFile,
   readProvenRepoFile,
@@ -32,6 +32,14 @@ interface CoverageArtifactBoundary {
    * @returns Success only when both old artifacts are safely absent and producer paths remain safe.
    */
   clearProducerArtifacts(): ArtifactOperation;
+  /**
+   * @purpose Materialise the adapter-owned generated trees before the producer runs.
+   * @invariant The report may live inside a writable directory that the platform build does not
+   *   create for every configuration (e.g. a Cargo `target/` redirected by `CARGO_TARGET_DIR`
+   *   still has to exist for the adapter-owned LCOV report).
+   * @returns Success only when every writable directory is a real repository-local directory.
+   */
+  prepareProducerDirectories(): ArtifactOperation;
   /**
    * @purpose Read exactly the current regular report through an identity-checked descriptor.
    * @returns Proven bytes or one fail-closed path/identity diagnostic.
@@ -79,6 +87,37 @@ export function createCoverageArtifactBoundary(
     }
     return { ok: true, content: read.content, mtimeMs: stat.mtimeMs };
   };
+  const prepareDirectories = (): ArtifactOperation => {
+    for (const directory of artifacts.writableDirectories) {
+      const inspected = inspectRepoPath(root, directory, 'potential');
+      if (!inspected.ok) {
+        return {
+          ok: false,
+          detail: `writable artifact directory ${directory}: ${inspected.detail}`,
+        };
+      }
+      try {
+        mkdirSync(inspected.absolute, { recursive: true });
+      } catch (cause) {
+        const code = (cause as NodeJS.ErrnoException).code ?? 'I/O error';
+        return { ok: false, detail: `writable artifact directory ${directory}: ${code}` };
+      }
+      let created: ReturnType<typeof lstatSync>;
+      try {
+        created = lstatSync(inspected.absolute);
+      } catch (cause) {
+        const code = (cause as NodeJS.ErrnoException).code ?? 'I/O error';
+        return { ok: false, detail: `writable artifact directory ${directory}: ${code}` };
+      }
+      if (created.isSymbolicLink() || !created.isDirectory()) {
+        return {
+          ok: false,
+          detail: `writable artifact directory ${directory}: not a real directory`,
+        };
+      }
+    }
+    return { ok: true };
+  };
   const clearArtifact = (relativePath: string, label: string): ArtifactOperation => {
     const current = inspectRepoPath(root, relativePath, 'potential');
     if (!current.ok) return { ok: false, detail: `${label}: ${current.detail}` };
@@ -114,6 +153,9 @@ export function createCoverageArtifactBoundary(
           }
         }
         return { ok: true };
+      },
+      prepareProducerDirectories(): ArtifactOperation {
+        return prepareDirectories();
       },
       readReport: () => readArtifact(report.relative, 'coverage report'),
       readTestResults: () => readArtifact(testResults.relative, 'test-results artifact'),

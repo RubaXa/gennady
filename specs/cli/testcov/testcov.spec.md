@@ -26,13 +26,14 @@ _Обзор пути от контракта к реализации и пров
 
 ## 1. Module Vision
 
-Адаптерное дерево и гейт покрытия: общая orchestration выбирает ровно одну платформу, а установленный Istanbul-адаптер обслуживает TypeScript/JavaScript/Vue/Svelte и раннеры vitest / jest / node:test. Портировано из standalone-скрипта `coverage-tree.ts` проекта messenger (TSK-98), адаптировано под конвенции gennady CLI.
+Адаптерное дерево и гейт покрытия: общая orchestration выбирает ровно одну платформу, а установленные адаптеры обслуживают TypeScript/JavaScript/Vue/Svelte (Istanbul JSON, раннеры vitest / jest / node:test), Swift/Xcode (xccov JSON) и Rust/Cargo (LCOV из `cargo llvm-cov`). Портировано из standalone-скрипта `coverage-tree.ts` проекта messenger (TSK-98), адаптировано под конвенции gennady CLI.
 
 **Key properties:**
 
 - Platform-extensible — новая платформа регистрирует полный `CoverageAdapter`; общая orchestration не меняется
 - Fail-closed selection — неизвестная платформа и несколько совпавших адаптеров дают capability diagnostic, а не Istanbul fallback
-- Runner-agnostic — авто-детекция vitest, jest, node:test из `package.json` (devDependencies + scripts)
+- Runner-agnostic — авто-детекция vitest, jest, node:test из `package.json` (devDependencies + scripts); Rust-адаптер владеет producer `cargo llvm-cov`
+- Rust coverage — LCOV (`SF`/`DA`/`BRDA`/`FN`/`FNDA`/`LF`/`LH`) парсится в общую модель lines/branches/functions; отсутствие `cargo`/`cargo-llvm-cov` — типизированный BLOCKED-capability, не «clean»
 - Diagnostic-first — при невозможности показать покрытие объясняет **почему** и **что исправить**
 - Source-safe — исходники не модифицируются; только `--run` очищает и заново создаёт exact report artifact выбранного producer
 
@@ -87,56 +88,64 @@ npx gennady testcov src/module.ts -c 0   # только непокрытые с�
 
 _Это полный список сущностей модуля `testcov`. Любое введение сущности execution-агентом помимо этого списка считается drift'ом и требует обновления spec._
 
-| Name                         | Type         | Purpose                                                                                                                                        |
-| ---------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`                        | Command      | Точка входа CLI-команды: парсинг аргументов, роутинг по режимам                                                                                |
-| `CoverageAdapter`            | Contract     | Полная граница платформы: producer/artifacts, source traversal/path identity, report metrics, file detail и test-result summary                |
-| `CoverageProducer`           | Contract     | Adapter-owned argv-safe producer identity and invocation                                                                                       |
-| `CoverageArtifactBoundary`   | Service      | Проверяет repo-local/no-symlink artifact paths и выполняет identity-safe clear/read                                                            |
-| `CoverageAdapterSelection`   | Type         | Результат fail-closed выбора: `selected`, `unsupported` или `ambiguous`                                                                        |
-| `CoverageReport`             | Value Object | Adapter-private raw entries + common metrics by native key                                                                                     |
-| `CoverageMetrics`            | Value Object | Adapter-neutral statement/branch/function hit totals                                                                                           |
-| `CoverageFileDetail`         | Value Object | Adapter-normalized file/line detail без native report fields                                                                                   |
-| `CoveragePresentationResult` | Type         | Явная capability-развилка `supported` / typed `unsupported` для detail/results                                                                 |
-| `CoveragePathResolution`     | Type         | `found` / `missing` / `ambiguous` source-to-report identity                                                                                    |
-| `selectCoverageAdapter`      | Service      | Выбирает ровно один адаптер из registry; не использует приоритет или fallback                                                                  |
-| `COVERAGE_ADAPTERS`          | Registry     | Единственная точка регистрации будущих платформенных адаптеров без изменения orchestration                                                     |
-| `istanbulCoverageAdapter`    | Adapter      | Реализация контракта для JS/TS/Vue/Svelte + Istanbul JSON                                                                                      |
-| `CoverageTraversalError`     | Error        | Typed отказ при любом неполном scoped/project-wide source walk                                                                                 |
-| `readCoverageDirectory`      | Utility      | Единая fail-closed directory enumeration для adapter и общей tree/gate orchestration                                                           |
-| `readPkg`                    | Utility      | Парсинг `package.json` с обработкой ошибок; возвращает `null` при отсутствии или битом JSON                                                    |
-| `resolveSource`              | Adapter Op   | Istanbul path identity: exact absolute/repo-relative key либо единственный suffix полного repo-relative пути; missing/ambiguous не разрешаются |
-| `findCovEntry`               | Utility      | Поиск детальной coverage-записи только через adapter `resolveSource`, без basename-only fallback                                               |
-| `getCovRaw`                  | Utility      | Получение сырых hit counts только через adapter `resolveSource`, без смешивания одноимённых файлов                                             |
-| `detectRunners`              | Service      | Тонкий facade над выбранным adapter `producerCapability`; orchestration не анализирует platform manifests                                      |
-| `runDiagnostics`             | Service      | Сбор всех диагностик конфигурации без side-effects; 9 кодов ошибок                                                                             |
-| `printDiagnostics`           | Utility      | Форматирование диагностик: text → stderr, JSON → stdout                                                                                        |
-| `collectVitestDiags`         | Service      | Валидация vitest-конфига: `MISSING_JSON_REPORTER`, `REPORT_ON_FAILURE_DISABLED`, `MISSING_REPORT_ON_FAILURE`                                   |
-| `collectJestDiags`           | Service      | Валидация jest-конфига: `MISSING_JSON_REPORTER` через `jest.config.*` или `package.json#jest`                                                  |
-| `getDirStats`                | Service      | Рекурсивная агрегация adapter metrics по полностью прочитанным директориям (memoized)                                                          |
-| `aggregateLineCoverage`      | Utility      | Суммирует `sH`/`sT` по набору корзин (dir stats) → `{hit, total}`; чистая, вынесена в `coverage-threshold.ts`                                  |
-| `linePct`                    | Utility      | Процент покрытия строк из `{hit, total}`; `null` при `total=0`                                                                                 |
-| `meetsMinCoverage`           | Utility      | Порог `--min`: `{hit,total} >= minPct`; `total=0` всегда `false`                                                                               |
-| `walk`                       | Render       | ASCII-дерево директорий; учитывает `--files`, adapter source policy, симлинки                                                                  |
-| `collectFlat`                | Service      | Плоский список директорий/файлов для `--flat` режима                                                                                           |
-| `printFlat`                  | Render       | Вывод плоского списка как text или JSON                                                                                                        |
-| `getRoots`                   | Service      | Авто-обнаружение top-level директорий с исходным кодом                                                                                         |
-| `buildFileDetail`            | Service      | Запрос adapter-normalized per-line detail; native schema остаётся внутри выбранного adapter                                                    |
-| `printFileDetail`            | Render       | Аннотированный вывод исходного файла с контекстом вокруг непокрытого кода                                                                      |
-| `hasCode`                    | Utility      | Проверка наличия исходников в директории (до depth 4)                                                                                          |
-| `isLink`                     | Utility      | Проверка на симлинк                                                                                                                            |
-| `pct`                        | Utility      | Вычисление процента покрытия                                                                                                                   |
-| `icon`                       | Utility      | Выбор иконки по проценту покрытия                                                                                                              |
-| `lineMarker`                 | Utility      | Выбор маркера для строки в file-detail режиме                                                                                                  |
-| `fmtDirStats`                | Utility      | Форматирование статистики директории для вывода                                                                                                |
-| `Diagnostic`                 | Value Object | Структура диагностики: `level`, `code`, `message`, `expect`, `fix`                                                                             |
-| `DetectedRunner`             | Value Object | Обнаруженный раннер: `name`, `runCmd(resultsFile)` — возвращает shell-команду для запуска тестов с coverage                                    |
-| `PkgJson`                    | Type         | Тип содержимого `package.json`: `devDependencies`, `dependencies`, `scripts`, `jest`                                                           |
-| `DiagCode`                   | Type         | Union-тип 8 диагностических кодов: `NO_PACKAGE_JSON`..`REPORT_ON_FAILURE_DISABLED`                                                             |
-| `FileCovRaw`                 | Value Object | Сырые hit counts для файла: `sT`, `sH`, `bT`, `bH`, `fT`, `fH`                                                                                 |
-| `DirStats`                   | Value Object | Агрегированная статистика директории: расширяет `FileCovRaw` полем `cases`                                                                     |
-| `FlatEntry`                  | Value Object | Элемент плоского вывода: `path`, `lines`, `branches`, `functions`, `tests?`                                                                    |
-| `CoverageLineDetail`         | Value Object | Adapter-normalized строка: номер, текст, common metrics и optional platform note                                                               |
+| Name                             | Type         | Purpose                                                                                                                                         |
+| -------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`                            | Command      | Точка входа CLI-команды: парсинг аргументов, роутинг по режимам                                                                                 |
+| `CoverageAdapter`                | Contract     | Полная граница платформы: producer/artifacts, source traversal/path identity, report metrics, file detail и test-result summary                 |
+| `CoverageProducer`               | Contract     | Adapter-owned argv-safe producer identity and invocation                                                                                        |
+| `CoverageArtifactBoundary`       | Service      | Проверяет repo-local/no-symlink artifact paths и выполняет identity-safe clear/read                                                             |
+| `createCoverageArtifactBoundary` | Service      | Строит fail-closed artifact boundary из repo-relative artifacts выбранного adapter                                                              |
+| `CoverageAdapterSelection`       | Type         | Результат fail-closed выбора: `selected`, `unsupported` или `ambiguous`                                                                         |
+| `CoverageReport`                 | Value Object | Adapter-private raw entries + common metrics by native key                                                                                      |
+| `CoverageMetrics`                | Value Object | Adapter-neutral statement/branch/function hit totals                                                                                            |
+| `CoverageFileDetail`             | Value Object | Adapter-normalized file/line detail без native report fields                                                                                    |
+| `CoveragePresentationResult`     | Type         | Явная capability-развилка `supported` / typed `unsupported` для detail/results                                                                  |
+| `CoveragePathResolution`         | Type         | `found` / `missing` / `ambiguous` source-to-report identity                                                                                     |
+| `CoverageGateSourcePolicy`       | Type         | `require-all` (strict closed-world gate) / `report-known` (gate только report-covered sources, остальные — warning)                             |
+| `selectCoverageAdapter`          | Service      | Выбирает ровно один адаптер из registry; не использует приоритет или fallback                                                                   |
+| `COVERAGE_ADAPTERS`              | Registry     | Единственная точка регистрации будущих платформенных адаптеров без изменения orchestration                                                      |
+| `istanbulCoverageAdapter`        | Adapter      | Реализация контракта для JS/TS/Vue/Svelte + Istanbul JSON                                                                                       |
+| `xccovCoverageAdapter`           | Adapter      | Реализация контракта для Swift/Xcode + xccov JSON (report export из `.xcresult`)                                                                |
+| `llvmCovCoverageAdapter`         | Adapter      | Реализация контракта для Rust/Cargo + LCOV из `cargo llvm-cov --workspace`                                                                      |
+| `parseLcovReport`                | Utility      | Строгий LCOV-парсер: `SF`/`DA`/`BRDA`/`FN`/`FNDA` c fallback на `LF`/`LH`/`BRF`/`BRH`/`FNF`/`FNH`; пустой/дублирующий/битый отчёт → typed error |
+| `printHelp`                      | Render       | Вывод `testcov --help`: usage, options, установленные адаптеры и легенда                                                                        |
+| `CoverageTraversalError`         | Error        | Typed отказ при любом неполном scoped/project-wide source walk                                                                                  |
+| `readCoverageDirectory`          | Utility      | Единая fail-closed directory enumeration для adapter и общей tree/gate orchestration                                                            |
+| `readPkg`                        | Utility      | Парсинг `package.json` с обработкой ошибок; возвращает `null` при отсутствии или битом JSON                                                     |
+| `resolveSource`                  | Adapter Op   | Istanbul path identity: exact absolute/repo-relative key либо единственный suffix полного repo-relative пути; missing/ambiguous не разрешаются  |
+| `findCovEntry`                   | Utility      | Поиск детальной coverage-записи только через adapter `resolveSource`, без basename-only fallback                                                |
+| `getCovRaw`                      | Utility      | Получение сырых hit counts только через adapter `resolveSource`, без смешивания одноимённых файлов                                              |
+| `detectRunners`                  | Service      | Тонкий facade над выбранным adapter `producerCapability`; orchestration не анализирует platform manifests                                       |
+| `runDiagnostics`                 | Service      | Сбор всех диагностик конфигурации без side-effects; 9 кодов ошибок                                                                              |
+| `printDiagnostics`               | Utility      | Форматирование диагностик: text → stderr, JSON → stdout                                                                                         |
+| `collectVitestDiags`             | Service      | Валидация vitest-конфига: `MISSING_JSON_REPORTER`, `REPORT_ON_FAILURE_DISABLED`, `MISSING_REPORT_ON_FAILURE`                                    |
+| `collectJestDiags`               | Service      | Валидация jest-конфига: `MISSING_JSON_REPORTER` через `jest.config.*` или `package.json#jest`                                                   |
+| `getDirStats`                    | Service      | Рекурсивная агрегация adapter metrics по полностью прочитанным директориям (memoized)                                                           |
+| `aggregateLineCoverage`          | Utility      | Суммирует `sH`/`sT` по набору корзин (dir stats) → `{hit, total}`; чистая, вынесена в `coverage-threshold.ts`                                   |
+| `linePct`                        | Utility      | Процент покрытия строк из `{hit, total}`; `null` при `total=0`                                                                                  |
+| `LineCoverageTotals`             | Type         | Агрегированные `{hit, total}` statement counts для `--min`                                                                                      |
+| `describeCoverageGate`           | Utility      | Готовый однострочный вердикт `--min`, включая честный `total=0` case                                                                            |
+| `meetsMinCoverage`               | Utility      | Порог `--min`: `{hit,total} >= minPct`; `total=0` всегда `false`                                                                                |
+| `walk`                           | Render       | ASCII-дерево директорий; учитывает `--files`, adapter source policy, симлинки                                                                   |
+| `collectFlat`                    | Service      | Плоский список директорий/файлов для `--flat` режима                                                                                            |
+| `printFlat`                      | Render       | Вывод плоского списка как text или JSON                                                                                                         |
+| `getRoots`                       | Service      | Авто-обнаружение top-level директорий с исходным кодом                                                                                          |
+| `buildFileDetail`                | Service      | Запрос adapter-normalized per-line detail; native schema остаётся внутри выбранного adapter                                                     |
+| `printFileDetail`                | Render       | Аннотированный вывод исходного файла с контекстом вокруг непокрытого кода                                                                       |
+| `hasCode`                        | Utility      | Проверка наличия исходников в директории (до depth 4)                                                                                           |
+| `isLink`                         | Utility      | Проверка на симлинк                                                                                                                             |
+| `pct`                            | Utility      | Вычисление процента покрытия                                                                                                                    |
+| `icon`                           | Utility      | Выбор иконки по проценту покрытия                                                                                                               |
+| `lineMarker`                     | Utility      | Выбор маркера для строки в file-detail режиме                                                                                                   |
+| `fmtDirStats`                    | Utility      | Форматирование статистики директории для вывода                                                                                                 |
+| `Diagnostic`                     | Value Object | Структура диагностики: `level`, `code`, `message`, `expect`, `fix`                                                                              |
+| `DetectedRunner`                 | Value Object | Обнаруженный раннер: `name`, `runCmd(resultsFile)` — возвращает shell-команду для запуска тестов с coverage                                     |
+| `PkgJson`                        | Type         | Тип содержимого `package.json`: `devDependencies`, `dependencies`, `scripts`, `jest`                                                            |
+| `DiagCode`                       | Type         | Union-тип 8 диагностических кодов: `NO_PACKAGE_JSON`..`REPORT_ON_FAILURE_DISABLED`                                                              |
+| `FileCovRaw`                     | Value Object | Сырые hit counts для файла: `sT`, `sH`, `bT`, `bH`, `fT`, `fH`                                                                                  |
+| `DirStats`                       | Value Object | Агрегированная статистика директории: расширяет `FileCovRaw` полем `cases`                                                                      |
+| `FlatEntry`                      | Value Object | Элемент плоского вывода: `path`, `lines`, `branches`, `functions`, `tests?`                                                                     |
+| `CoverageLineDetail`             | Value Object | Adapter-normalized строка: номер, текст, common metrics и optional platform note                                                                |
 
 <!--/SECTION:ENTITY_INVENTORY-->
 
@@ -168,7 +177,7 @@ _Это полный список сущностей модуля `testcov`. Л�
 
 - **Type:** Contract
 - **Purpose:** Убирает платформенные предположения из threshold orchestration.
-- **Public Operations:** `detect(root)`, `artifacts(root)`, `producerCapability(root)`, source-policy/traversal operations, `parseReport(reportContent)`, `fileDetail(path, source, entry)`, `parseTestResults(content)`, `resolveSource(root, report, path)`, `staleSources(reportMtime, paths)`.
+- **Public Operations:** `detect(root)`, `artifacts(root)`, `producerCapability(root)`, `gateSourcePolicy()`, source-policy/traversal operations, `parseReport(reportContent)`, `fileDetail(path, source, entry)`, `parseTestResults(content)`, `resolveSource(root, report, path)`, `staleSources(reportMtime, paths)`.
 - **Lifecycle:** `selectCoverageAdapter` вызывает `detect`; после единственного выбора main-команда использует только операции выбранного адаптера.
 - **Extension:** будущий iOS/Android/Go adapter реализует весь контракт, включая producer invocation и artifact identity, и добавляется одной записью в `COVERAGE_ADAPTERS`; ветки в testcov/sdd-verify orchestration запрещены.
 - **Errors & Degradation:** ноль совпадений → `ERR_CLI_TESTCOV_ADAPTER_NOT_FOUND`; больше одного → `ERR_CLI_TESTCOV_ADAPTER_AMBIGUOUS`; оба exit 1 и прямо объясняют capability/fix без требования вызывать `--help`.
@@ -225,8 +234,8 @@ _Это полный список сущностей модуля `testcov`. Л�
 
 - Threshold orchestration неизменна для платформ: exact targets → один unambiguous adapter → adapter-owned freshness → adapter-extracted metrics → aggregate → threshold.
 - Адаптер владеет platform/report detection, producer/artifact identity, production/test source traversal, path identity, metric extraction, file detail и test-result presentation.
-- Registry order не является приоритетом: два совпадения всегда ambiguous/red.
-- Текущий registry содержит только `istanbul-js`. iOS, Android и Go пока честно rejected как unsupported; наличие контракта не означает их поддержку.
+- Registry order не является приоритетом. Несколько совпадений разрешаются только concrete local producer capability: ровно один совпавший adapter с `producerCapability().kind === 'available'` выбирается (polyglot-корень: `Cargo.toml` + script-less `package.json` → `llvm-cov-rust`), а два available producer capability остаются ambiguous/red; если available нет, выбирается единственный matched adapter с project-precondition (`scope: 'project'`), чтобы показать честную диагностику (например `CARGO_LOCK_MISSING`), а два project-blocked или environment-блока остаются ambiguous.
+- Текущий registry: `istanbul-js` (TypeScript/JavaScript/Vue/Svelte), `xccov-swift` (Swift/Xcode) и `llvm-cov-rust` (Rust/Cargo, LCOV). Android и Go пока честно rejected как unsupported; наличие контракта не означает их поддержку.
 
 ### 5.1 Diagnostics
 
@@ -306,8 +315,8 @@ _Это полный список сущностей модуля `testcov`. Л�
   - Scoped и project-wide traversal читаются полностью; любой I/O отказ → `ERR_CLI_TESTCOV_TRAVERSAL`, exit 1, без partial aggregate/verdict
   - С позиционными путями (`--min=<N> <path...>`, один или несколько): до adapter detection каждый target проходит shared `inspectRepoPath` как exact repo-relative путь ниже cwd; absolute/outside/missing/special/symlink leaf или component → `ERR_CLI_TESTCOV_TARGET_PATH`, exit 1. После этой границы агрегирует ТОЛЬКО доказанные regular file/directory пути — БЕЗ basename-фолбэка. Порог считается по указанному множеству, не по всему проекту. Несколько путей — норма: Target Files задачи обычно несколько production-файлов, и ВСЕ они должны попасть в гейт (не только первый)
   - **Exact resolution (gate):** любой переданный путь, не существующий ТОЧНО как указан → exit 1 (`testcov: путь(и) не найдены по указанному пути: …`). Coverage lookup тоже никогда не использует basename — иначе `src/a/x.ts` мог бы получить данные `src/b/x.ts`, а отсутствующий Target File — тихо потеряться
-  - **Coverage identity (gate):** каждый production-файл полного scoped/project-wide множества обязан иметь ровно одну свежую adapter report entry. Для Istanbul разрешаются точный нормализованный absolute key, точный repo-relative key или единственный key с suffix полного repo-relative пути (для контейнеров/другого checkout root). Совпадение только basename запрещено; missing/неоднозначная identity или source новее report → exit 1 до агрегации
-  - **Freshness (gate):** adapter-owned report artifact должен быть НЕ старше проверяемых файлов; для Istanbul это `coverage/coverage-final.json`. Если хоть один файл-цель имеет `mtime` позже отчёта → exit 1. Это замыкает контракт единственного producer, не вшивая имя отчёта в orchestration
+  - **Coverage identity (gate):** каждый production-файл полного scoped/project-wide множества разрешается через adapter `resolveSource`; ambiguity всегда краснит gate. Для `gateSourcePolicy = require-all` (Istanbul, xccov) missing identity → exit 1 до агрегации; для `gateSourcePolicy = report-known` (Rust/llvm-cov) missing identity — это production-файл, который компилятор не инструментировал (`build.rs` исключён source policy; `#[cfg]`-gated модули), поэтому он печатается warning'ом и исключается из агрегата, но НЕ валит gate. Для Istanbul дополнительно разрешаются точный нормализованный absolute key, точный repo-relative key или единственный key с suffix полного repo-relative пути (контейнеры/другой checkout root); basename-only запрещён
+  - **Freshness (gate):** adapter-owned report artifact должен быть НЕ старше проверяемых файлов. Freshness проверяется по тому же report-known множеству, которое агрегируется: файлы вне отчёта не могут быть «stale». Если хоть один агрегируемый файл имеет `mtime` позже отчёта → exit 1. Это замыкает контракт единственного producer, не вшивая имя отчёта в orchestration
   - `coverage% >= N` → exit 0; иначе exit 1
   - `total=0` (ничего не инструментировано в выбранном множестве) → exit 1 при любом `N >= 0`; сообщение объясняет, что тесты ничего не загрузили: `testcov: coverage not measured — no file was loaded by tests yet (no tests written?) — cannot check the threshold ❌`
   - Обычный вердикт печатает одну строку: `testcov: line coverage <pct>% (<hit>/<total> statements) — required ≥<N>% ✅|❌`; дерево/диагностика не печатаются
@@ -340,6 +349,35 @@ _Это полный список сущностей модуля `testcov`. Л�
   - Не модифицирует исходный файл
   - Orchestration не читает native report maps; unsupported capability не заменяется Istanbul fallback
 
+### 5.6 Rust adapter (`llvm-cov-rust`)
+
+- **Runtime Backing:** `real-runtime`
+- **Verification Levels:** `unit`, `integration`, `e2e`
+
+**Contract (DbC):**
+
+- Preconditions:
+  - Корень проекта — Cargo workspace root: в `ROOT` лежит root `Cargo.toml` (адаптер не ищет workspace выше `ROOT`)
+  - `cargo --version` и `cargo llvm-cov --version` завершаются успешно; в `ROOT` есть committed `Cargo.lock` (иначе `CARGO_LOCK_MISSING`: locked-прогон не должен создавать lockfile вне `target/`)
+- Postconditions:
+  - Producer — argv-safe `cargo llvm-cov --locked --workspace --lcov --output-path <ROOT>/target/llvm-cov.lcov`, `cwd = ROOT`; shell-реконструкции нет, `--locked` запрещает cargo создавать/перезаписывать `Cargo.lock`
+  - Adapter-owned artifacts: report `target/llvm-cov.lcov`, optional results `target/llvm-cov-test-results.json`, writable tree `target`; общий `CoverageArtifactBoundary` проверяет containment/no-symlink до clear/read/run
+  - Отчёт лежит непосредственно в `target/`: `cargo llvm-cov` не создаёт отсутствующий родительский каталог для `--output-path`, а `target/` может быть перенаправлен `[build] target-dir`/`CARGO_TARGET_DIR` — поэтому общий `CoverageArtifactBoundary.prepareProducerDirectories()` материализует adapter-owned writable-дерево ДО spawn producer'а (проверено на живом прогоне с redirected target dir)
+  - Отсутствие toolchain типизировано: `cargo` не запускается → `RUST_TOOLCHAIN_MISSING`; `cargo llvm-cov` не запускается → `LLVM_COV_TOOL_MISSING`; оба — `unsupported` capability с fix, то есть `--check`/`--run` дают nonzero diagnostic, никогда не clean/PASS
+  - LCOV парсится в общую модель: `sT/sH` из `DA` (fallback `LF/LH`), `bT/bH` из `BRDA` (fallback `BRF/BRH`), `fT/fH` из `FN`/`FNDA` (fallback `FNF/FNH`); `taken = -`/пустое значение ветки считается непокрытым
+  - Пустой отчёт, `SF` без пути, дублирующаяся нормализованная identity и битый известный счётчик (`DA`/`BRDA`/`FN`/`FNDA`) → typed parse error → `COVERAGE_FILE_PARSE_ERROR`, exit nonzero; отсутствующий `end_of_record` закрывается на EOF/следующем `SF`, неизвестные extension-записи игнорируются, CRLF допускается
+  - Source policy: production — `.rs` вне `tests/`, `benches/`, `examples/`, и `build.rs` исключён (Cargo build script компилируется/исполняется на host, llvm-cov его не инструментирует); traversal исключает `target`, `.git`, `.cargo`, `node_modules`, `vendor`, `dist`, `build` и never follows symlinks
+  - Path identity: точный нормализованный absolute/repo-relative key либо единственный suffix полного repo-relative пути (перенос checkout/контейнера); basename-only запрещён; **ambiguous → красный gate** независимо от policy; **missing → по `gateSourcePolicy`** (`require-all` — красный, `report-known` — warning и вне агрегата)
+  - Gate membership = `gateSourcePolicy() = report-known`: гейтятся только источники, реально присутствующие в LCOV; declared production-файлы вне отчёта (`#[cfg]`-gated модули, `#[cfg(feature)]`, target_os-ветки) печатаются one-line warning'ом (cap 10 + `(+N more)`) и исключаются из агрегата, не красня gate. Если в отчёте не осталось ни одного файла — `total=0` и honest «coverage not measured» exit 1
+  - Парсер: `FN` без `FNDA` = 0 исполнений (нет evidence — не исполнялась); `FNDA` без соответствующего `FN` = typed parse error; пустой и `-` `taken` в `BRDA` = непокрытая ветка; CRLF/lone-CR допускаются; числа сверх `Number.MAX_SAFE_INTEGER` клампятся (важна только hit-семантика)
+  - File detail строится из `DA`/`BRDA`/`FN` (`← branch N/M taken`, `← function never called`); per-source test counts — typed `unsupported` (llvm-cov не даёт атрибуцию тестов по файлам)
+  - `COVERAGE_FILE_PARSE_ERROR` называет конкретную причину парсера (parse cause прокидывается в диагностику), а не общее «report is not valid»
+- Invariants:
+  - `staleSources` сравнивает `mtime` production-файлов с `mtime` adapter-owned LCOV-отчёта; source новее отчёта → красный gate
+  - Branch coverage честно ограничена: `BRDA` появляется только при unstable `--branch` (nightly); producer adapter'а его не передаёт, поэтому на stable Rust проектах branch arms = 0, а не выдуманный процент
+  - llvm-cov считает inline `#[cfg(test)]` модули и test-helper функции внутри `src/*.rs` покрываемым кодом; `FN`-имена Rust маниглены, поэтому function-аннотация не печатает сырое манигленное имя как «человеческое»
+  - Windows: `.cmd`-шим не запускается через shell; требуется настоящий `cargo.exe`, иначе `RUST_COVERAGE_WINDOWS_CMD_UNSUPPORTED` (argv-safe spawn остаётся shell-free)
+
 </details>
 <!--/SECTION:MODULE_CONTRACTS-->
 
@@ -364,6 +402,8 @@ Unknown flags, value-флаги без значения/с повтором, boo
 
 **Istanbul adapter source policy:** Всегда исключаются из tree walk и агрегации: `node_modules`, `.git`, `dist`, `build`, `out`, `coverage`, `.vite`, `.cache`, `.turbo`, `.nx`, `__generated__`, `.next`, `.nuxt`, `.svelte-kit`, `vendor`, `third_party`, `external`, `.storybook`, `.husky`, `.claude`, `.github`, `__tests__`, `__snapshots__`, `__mocks__`, `docs`, `public`, `static`, `assets`, `fixtures`, `__fixtures__`, `tooling-lab`, `draft`, `tasks`, `specs`, `ai`. Поддерживаемые production extensions и test-file predicate принадлежат этому адаптеру, не общей orchestration.
 
+**Rust adapter source policy:** production = `.rs` вне `tests/`, `benches/`, `examples/`; traversal исключает `target`, `.git`, `.cargo`, `node_modules`, `vendor`, `dist`, `build`, `.claude`, `.github`, симлинки не обходятся. `target/llvm-cov.lcov` — единственный adapter-owned report; `target/` — writable tree producer'а. Адаптер не анализирует содержимое `Cargo.toml` (только его читаемость) и не ищет workspace выше `ROOT`.
+
 <!--/SECTION:PUBLIC_OPTIONS-->
 
 <!--SECTION:FILE_STRUCTURE-->
@@ -379,11 +419,14 @@ cli/cmd/testcov/
 ├── coverage-artifact.ts        # Repo-local/no-symlink identity-safe clear/read lifecycle
 ├── coverage-traversal.ts       # Shared typed fail-closed directory enumeration
 ├── istanbul-coverage-adapter.ts # Current JS-family source/report implementation
+├── xccov-coverage-adapter.ts   # Swift/Xcode xccov report export + threshold implementation
+├── llvm-cov-coverage-adapter.ts # Rust/Cargo LCOV producer + parser + source policy
 ├── coverage-threshold.ts       # Pure --min gate: aggregateLineCoverage/linePct/meetsMinCoverage
 ├── help.ts                     # Help text output
 └── __tests__/
-    ├── coverage-adapter-registry.test.ts # Selection + Istanbul parity/path/freshness
+    ├── coverage-adapter-registry.test.ts # Selection + Istanbul/xccov parity/path/freshness
     ├── coverage-threshold.test.ts  # Unit tests for the pure --min gate
+    ├── llvm-cov-coverage-adapter.test.ts # LCOV parser, Rust gate policy (build.rs/gated), --locked/target-dir, fake-cargo integration, real cargo llvm-cov e2e
     └── testcov.cmd.test.ts         # --check diagnostics, spawned as a subprocess (no exported `run`)
 ```
 
@@ -396,6 +439,8 @@ cli/cmd/testcov/
 - `cli/cmd/testcov/coverage-artifact.ts`: shared identity-safe artifact lifecycle consumed by testcov and sdd-verify
 - `cli/cmd/testcov/coverage-traversal.ts`: shared typed traversal primitive; никакой caller не принимает partial walk
 - `cli/cmd/testcov/istanbul-coverage-adapter.ts`: current producer/report/source/detail/results implementation
+- `cli/cmd/testcov/xccov-coverage-adapter.ts`: Swift/Xcode producer/report/source implementation
+- `cli/cmd/testcov/llvm-cov-coverage-adapter.ts`: Rust/Cargo LCOV producer/report/source/detail implementation
 - `cli/cmd/testcov/coverage-threshold.ts`: Pure aggregation for `--min=<pct>`
 - `cli/cmd/testcov/help.ts`: `printHelp()` — usage, options, examples
 
@@ -477,7 +522,7 @@ cli/cmd/testcov/
 - **Recorded:** SDD v2 RC path-identity audit
 - **Supersedes:** D-TC005
 - **Why:** Basename не идентифицирует файл: `src/a/shared.ts` и `src/b/shared.ts` могли получить чужие hit counts и дать false green. Coverage key теперь сопоставляется по точному нормализованному absolute/repo-relative пути; смена checkout/container root поддерживается только уникальным suffix полного repo-relative пути. Для root-level файлов relocated suffix намеренно не применяется, потому что он снова был бы basename-only.
-- **Invariant:** Для scoped `--min` missing/ambiguous identity fail closed до агрегации. Exact key приоритетнее relocated кандидатов; два relocated root с одинаковым repo-relative suffix неоднозначны и дают красный вердикт с перечнем ключей.
+- **Invariant:** Для scoped `--min` ambiguous identity fail closed до агрегации; missing identity — по `gateSourcePolicy` (`require-all` → красный, `report-known` → warning и вне агрегата). Exact key приоритетнее relocated кандидатов; два relocated root с одинаковым repo-relative suffix неоднозначны и дают красный вердикт с перечнем ключей.
 - **Portability:** Разделители `\\` и `/` нормализуются независимо от платформы. Набор production extensions принадлежит Istanbul-адаптеру; будущая платформа не расширяет его, а регистрирует собственный полный adapter (D-TC012).
 
 ### D-TC010 — `--run` владеет отчётом текущего producer invocation
@@ -498,7 +543,7 @@ cli/cmd/testcov/
 - **Recorded:** SDD v2 RC platform-abstraction audit
 - **Why:** добавление `.swift`, `.kt` или `.go` в общий `CODE_EXT` сохранило бы скрытые Istanbul/Jest-предположения. Поэтому одна registry entry владеет producer/artifacts, source policy/traversal, path identity, report metrics, file detail и result summary. Общая orchestration не читает native schema.
 - **Fail-closed:** ноль совпадений и несколько совпадений — разные teaching diagnostics с exit 1; registry order не разрешает неоднозначность.
-- **Current capability:** зарегистрирован только `istanbul-js` для TypeScript/JavaScript/Vue/Svelte. iOS, Android и Go намеренно остаются unsupported до появления реальных adapters и fixtures; контракт не выдаётся за их поддержку.
+- **Current capability:** зарегистрированы `istanbul-js` (TypeScript/JavaScript/Vue/Svelte), `xccov-swift` (Swift/Xcode) и `llvm-cov-rust` (Rust/Cargo LCOV). Android и Go намеренно остаются unsupported до появления реальных adapters и fixtures; контракт не выдаётся за их поддержку.
 
 ### D-TC013 — Scoped gate target boundary precedes adapter identity
 
@@ -516,8 +561,22 @@ cli/cmd/testcov/
 ### D-TC015 — Threshold membership = полный adapter-owned production source-set
 
 - **Status:** active · **Supersedes:** D-TC006 · **Extends:** D-TC009, D-TC012, D-TC014
-- **Why:** presentation-корни и depth heuristic пропускали root-level/глубокие файлы, а файл без report entry молча не влиял на порог. Теперь scoped и project-wide gates сначала получают полное множество через `CoverageAdapter.collectProductionFiles`, затем для каждого файла доказывают freshness и ровно одну report identity. Missing/ambiguous/stale member краснит весь gate; агрегация по partial set невозможна.
+- **Why:** presentation-корни и depth heuristic пропускали root-level/глубокие файлы, а файл без report entry молча не влиял на порог. Теперь scoped и project-wide gates сначала получают полное множество через `CoverageAdapter.collectProductionFiles`, затем для каждого файла доказывают freshness и ровно одну report identity. Ambiguous/stale member краснит весь gate; агрегация по недоказанному partial set невозможна, а policy-исключённые (`report-known`) источники перечисляются warning'ом и не входят в агрегат.
+- **Gate source policy (второй раунд, N5/R10/C8 audit):** `CoverageAdapter.gateSourcePolicy()` различает `require-all` (Istanbul/xccov: missing identity — красный) и `report-known` (Rust: компилятор законно не инструментирует `build.rs`/`#[cfg]`-gated файлы). Для `report-known` missing-файлы печатаются warning'ом и исключаются из агрегата, freshness проверяется только по report-known множеству. Это не ослабление: реально инструментированное покрытие ниже порога по-прежнему красное, а ambiguity остаётся fail-closed.
 - **Portability:** общая orchestration не знает расширений/игноров платформы; будущий adapter определяет множество тем же контрактом.
+
+### D-TC016 — Rust coverage через `cargo llvm-cov` LCOV, а не через `--json`
+
+- **Status:** active · **Extends:** D-TC012, D-TC014, D-TC015
+- **Recorded:** закрытие пробела N5/R10/C8 (Rust-проект не мог получить покрытие через `gennady testcov`)
+- **Why:** Rust-проекты (wisehub-app) ведут порог покрытия только внутри `cargo xtask coverage`; `gennady testcov` знал лишь istanbul/xccov и fail-closed отказывал. `cargo llvm-cov --lcov --output-path` — штатный стабильный экспорт llvm-cov: `SF`/`DA` дают per-line hit counts, `BRDA` — branch arms, `FN`/`FNDA` — functions, то есть ровно ту модель, которую агрегирует `coverage-threshold`. JSON-экспорт потребовал бы собственного segment->line декодера и не добавил бы точности для gate.
+- **Producer:** `cargo llvm-cov --locked --workspace --lcov --output-path <ROOT>/target/llvm-cov.lcov`, argv-safe, `cwd = ROOT` (Cargo workspace root). Report обязан лежать в `target/` напрямую: живой прогон показал, что `cargo llvm-cov` не создаёт отсутствующий вложенный каталог `--output-path`. Раньше предполагалось, что Cargo-сборка всегда создаёт `target/`; это ложный инвариант при `[build] target-dir`/`CARGO_TARGET_DIR`, поэтому теперь `CoverageArtifactBoundary.prepareProducerDirectories()` создаёт adapter-owned writable-дерево до spawn.
+- **Typed environment/project failures:** нет запускаемого `cargo` → `RUST_TOOLCHAIN_MISSING`; нет `cargo llvm-cov` → `LLVM_COV_TOOL_MISSING` с точным fix (`cargo install cargo-llvm-cov`, `rustup component add llvm-tools-preview`); нет committed `Cargo.lock` → `CARGO_LOCK_MISSING` (producer всегда `--locked`, поэтому lockfile не может быть создан/перезаписан вне `target/`); win32 `.cmd`-шим → `RUST_COVERAGE_WINDOWS_CMD_UNSUPPORTED` (shell-free spawn требует `cargo.exe`). Все — `unsupported` capability: `--check`/`--run` дают nonzero diagnostic, не «clean»/PASS.
+- **Parser boundary:** LCOV-парсер живёт внутри адаптера; общая orchestration получает только `CoverageMetrics`/normalized detail. Пустой отчёт, дублирующаяся identity, битый `DA`/`BRDA`/`FN`/`FNDA` → typed parse error; отсутствующий `end_of_record`, CRLF и неизвестные extension-записи обрабатываются терпимо.
+- **Source policy:** `.rs` production вне `tests/`/`benches/`/`examples/`; `build.rs` исключён (build script не инструментируется llvm-cov); `target`/`.git`/`.cargo`/`node_modules`/`vendor` пропускаются; symlinks не обходятся; path identity — exact absolute/repo-relative или единственный полный suffix, basename-only запрещён (перенос checkout/контейнера).
+- **Gate membership (второй раунд, N5/R10/C8 audit):** `gateSourcePolicy() = report-known`. llvm-cov инструментирует только скомпилированное, поэтому declared production-файлы вне отчёта (`#[cfg]`-gated модули, feature/target_os-ветки) печатаются warning'ом и исключаются из гейта, а не краснят его; `build.rs` дополнительно исключён source policy. Реально инструментированное покрытие ниже порога остаётся красным, ambiguity — fail-closed. Живой репро: крейт с `build.rs` + gated-файлом при 100% покрытии инструментированного кода → `--min=100` exit 0 (до фикса — exit 1 «coverage identity не найдена»).
+- **Polyglot root:** rust-verify поддерживает `Cargo.toml` + script-less `package.json`; testcov разрешает такие совпадения только concrete producer capability (ровно один adapter с available producer'ом → он выбран, JS-сторона без раннера не даёт false ambiguity). Два available producer capability (JS + Rust) остаются ambiguous/red — registry order по-прежнему не приоритет. При нуле available registry выбирает единственный project-blocked adapter, чтобы показать честную диагностику (например `CARGO_LOCK_MISSING`), а не vague ambiguity; два project-blocked/env остаются ambiguous.
+- **Risk accepted / ограничения:** (1) branch coverage требует unstable `--branch` на nightly — producer его не передаёт, поэтому на stable branch arms честно 0, а не выдуманный процент; (2) llvm-cov считает inline `#[cfg(test)]` модули и test-helper функции внутри `src/*.rs` покрываемым кодом; (3) `FN`-имена Rust маниглены, function-аннотация не выдаёт мангла за человеческое имя; (4) per-source test counts не поддерживаются (typed unsupported) — llvm-cov не атрибутирует тесты по файлам; (5) адаптер работает от project root = Cargo workspace root и не ищет workspace выше `ROOT`; (6) `--locked` требует committed lockfile — свежий крейт без `Cargo.lock` получает teaching `CARGO_LOCK_MISSING`, а не тихую запись lockfile; (7) report-known gate не сертифицирует неинструментированные `#[cfg]`-ветки — их отсутствие видно warning'ом, но не в проценте.
 
 </details>
 <!--/SECTION:MODULE_DECISION_LOG-->
@@ -542,8 +601,10 @@ cli/cmd/testcov/
   - `cli/cmd/testcov/coverage-artifact.ts`
   - `cli/cmd/testcov/coverage-traversal.ts`
   - `cli/cmd/testcov/istanbul-coverage-adapter.ts`
+  - `cli/cmd/testcov/xccov-coverage-adapter.ts`
+  - `cli/cmd/testcov/llvm-cov-coverage-adapter.ts`
   - `cli/cmd/testcov/help.ts`
-- **Test files:** `testcov.cmd.test.ts` — diagnostics, artifact symlink safety и live scoped/project-wide unreadable traversal. `coverage-adapter-registry.test.ts` — selection, custom threshold/detail/results composition, typed unsupported capability и Istanbul parity. `coverage-threshold.test.ts` — pure `--min` gate.
+- **Test files:** `testcov.cmd.test.ts` — diagnostics, artifact symlink safety и live scoped/project-wide unreadable traversal. `coverage-adapter-registry.test.ts` — selection, custom threshold/detail/results composition, typed unsupported capability и Istanbul/xccov parity. `coverage-threshold.test.ts` — pure `--min` gate. `llvm-cov-coverage-adapter.test.ts` — LCOV parser (lines/branches/functions, битые записи, BRDA empty arms, FN/FNDA pairing), Rust source/path policy (build.rs excluded), report-known gate policy (build.rs/gated не краснят gate, реальное покрытие ниже порога — красное), `--locked`/missing-lock и target-dir redirect, fake-cargo shim integration, parse-cause и real `cargo llvm-cov` e2e (100% instrumented → exit 0).
 - **Stack dependencies:**
   - Language: `TypeScript` (resolves to `ai/directives/coding/typescript.xml`)
   - Test framework: `node:test` (resolves to `ai/directives/testing/node-test.xml`)
@@ -552,4 +613,7 @@ cli/cmd/testcov/
   - E2E тесты для file-detail режима в различных проектах (deferred)
   - Поддержка Bun test, Deno test, Mocha+nyc, Playwright coverage (out of scope v1)
   - Мульти-репозиторные (monorepo) сетапы где coverage генерится per-package (deferred)
+  - Rust branch coverage (nightly `--branch`) — парсер поддерживает `BRDA`, но producer намеренно не включает unstable-флаг; включение — отдельное решение
+  - Rust polyglot-корень (`package.json` + `Cargo.toml`) разрешается только concrete producer capability: script-less JS-сторона → выбран rust; два available producer capability → ambiguous
+  - Windows producer path (`cargo.exe`; `.cmd` даёт typed `RUST_COVERAGE_WINDOWS_CMD_UNSUPPORTED`) не проверен живым прогоном; report-known gate не сертифицирует неинструментированные `#[cfg]`-ветки (только warning)
   <!--/SECTION:HANDOFF-->

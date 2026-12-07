@@ -187,7 +187,9 @@ walked.
 
 ## Not covered
 
-- No coverage adapter: `gennady testcov` knows istanbul and xccov only.
+- No Rust verify-preset coverage command: `gennady testcov` reads Rust LCOV through the
+  `llvm-cov-rust` adapter, but the rust preset's `coverage` step stays commandless/`BLOCKED` until
+  the project declares its own command — testcov does not inject itself into gate planning.
 - No Rust coding-rule file: a `.rs`-only phase selects no language rule (and not the frozen
   language-listed coding baseline).
 - `gennady lint` inspects the JS/TS family only and `yagni` reports Rust symbols as
@@ -199,6 +201,11 @@ walked.
   `unit` and `full` without YAML; nothing is executed during planning.
 - `Cargo.toml` + script-less `package.json` + `stack.use: [rust]` resolves readiness, the phase
   ladder and full verify to Rust alone.
+- On that same polyglot root `gennady testcov` selects `llvm-cov-rust` because the JS adapter has no
+  available producer; if both platforms have an available producer the selection stays ambiguous.
+  A polyglot root whose Rust match is blocked only by a project precondition (e.g. missing
+  committed `Cargo.lock`) still selects `llvm-cov-rust`, so the honest `CARGO_LOCK_MISSING`
+  diagnostic is shown instead of an ambiguity placeholder.
 - Exact `.rs` Target Files narrow to `-p <crate>`; a manifest in scope widens to the workspace.
 - A stale `Cargo.lock` fails `check`/`clippy`/`test` via `--locked` instead of being rewritten; only
   `clippy-fix` and `format-fix` may write.

@@ -42,7 +42,7 @@ export function printHelp(): void {
     '  Unreadable source subtrees fail closed in scoped and project-wide modes; no partial threshold/tree is rendered.'
   );
   console.info(
-    '  --min gates the complete adapter-owned production source-set (root-level + nested); every file needs one fresh, unambiguous report identity.'
+    '  --min gates the adapter-owned production source-set (root-level + nested): report-known adapters (Rust) exclude compiler-dropped sources with a warning instead of failing the gate.'
   );
   console.info('');
   console.info(
@@ -55,8 +55,12 @@ export function printHelp(): void {
   console.info('  npx gennady testcov src/module.ts -c 3      ±3 context lines around uncovered');
   console.info('');
   console.info('Installed coverage adapters:');
-  console.info('  istanbul-js — TypeScript/JavaScript/Vue/Svelte, coverage/coverage-final.json');
-  console.info('  iOS, Android, and Go adapters are not installed/supported yet.');
+  console.info('  istanbul-js    — TypeScript/JavaScript/Vue/Svelte, coverage/coverage-final.json');
+  console.info('  xccov-swift    — Swift/Xcode, build/xcresult/coverage.json');
+  console.info(
+    '  llvm-cov-rust  — Rust/Cargo, target/llvm-cov.lcov (producer: cargo llvm-cov --workspace --lcov)'
+  );
+  console.info('  Android and Go adapters are not installed/supported yet.');
   console.info('');
   console.info('Supported Istanbul producers (auto-detected from package.json):');
   console.info(

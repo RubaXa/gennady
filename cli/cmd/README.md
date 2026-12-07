@@ -237,7 +237,7 @@ npx gennady yagni /path/to/repo
 | `sdd-task`          | V2 execution map/phase + bounded blocker triage; legacy scopes migration-blocked                    |
 | `sdd-migrate`       | SDD v1 → v2: bootstrap, anchors, IDs, move и headers                                                |
 | `agents-rules`      | Инструкция по orient для AI-агентов                                                                 |
-| `testcov`           | Визуальное дерево покрытия (vitest/jest/node:test)                                                  |
+| `testcov`           | Визуальное дерево покрытия (JS/TS/istanbul, Swift/xccov, Rust/llvm-cov)                             |
 | `yagni`             | Символы диффа с < 2 использований, гейт по Usage Waiver                                             |
 
 ---

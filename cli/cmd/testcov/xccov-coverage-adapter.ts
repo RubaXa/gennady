@@ -212,6 +212,7 @@ export const xccovCoverageAdapter: CoverageAdapter = {
       return {
         kind: 'unsupported',
         code: 'XCCOV_RESULT_MISSING',
+        scope: 'project',
         message: 'no bounded .xcresult bundle is available for coverage export',
         expect:
           'the config-owned stack.swift test gate writes exactly one .xcresult at the root, build/, or build/xcresult/',
@@ -222,6 +223,7 @@ export const xccovCoverageAdapter: CoverageAdapter = {
       return {
         kind: 'unsupported',
         code: 'XCCOV_RESULT_AMBIGUOUS',
+        scope: 'project',
         message: `more than one bounded .xcresult bundle exists: ${bundles.join(', ')}`,
         expect: 'exactly one current .xcresult bundle owned by the configured Swift test gate',
         fix: 'Remove stale result bundles or configure the test gate to leave one exact current bundle',
@@ -237,6 +239,7 @@ export const xccovCoverageAdapter: CoverageAdapter = {
       return {
         kind: 'unsupported',
         code: 'XCCOV_TOOL_MISSING',
+        scope: 'environment',
         message: 'xcrun could not resolve the xccov coverage tool',
         expect: '`xcrun --find xccov` succeeds in the selected Xcode toolchain',
         fix: 'Install/select a complete Xcode toolchain, then retry without changing project code',
@@ -264,6 +267,7 @@ export const xccovCoverageAdapter: CoverageAdapter = {
       ],
     };
   },
+  gateSourcePolicy: () => 'require-all',
   isProductionSource,
   isTestSource,
   shouldSkipDirectory: (name) => SKIP_DIRECTORIES.has(name),
