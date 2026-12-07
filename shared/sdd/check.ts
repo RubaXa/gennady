@@ -51,7 +51,12 @@ import {
   matchingTestPhaseIds,
   parseTestCoverage,
 } from './bdd-coverage.ts';
-import { decisionReferenceIssue, deviationIsOpen, parseDeviationRecords } from './deviation.ts';
+import {
+  decisionReferenceIssue,
+  deviationIsAutoCloseable,
+  deviationIsOpen,
+  parseDeviationRecords,
+} from './deviation.ts';
 import { nextMarkdownFence, type MarkdownFence } from './markdown-fence.ts';
 
 /**
@@ -407,10 +412,15 @@ export function checkTicket(
       }
     }
     for (const deviation of parseDeviationRecords(content).filter(deviationIsOpen)) {
+      const autoCloseReason = deviationIsAutoCloseable(deviation)
+        ? deviation.autoCloseReason
+        : undefined;
       const message =
         deviation.verdict === 'invalid'
           ? `Decision Log deviation ${deviation.id} has unsupported verdict "${deviation.rawVerdict}"; use pending-operator, accepted, rework, or rolled-back.`
-          : `Decision Log deviation ${deviation.id} is still pending-operator; resolve it before closing the ticket group.`;
+          : autoCloseReason
+            ? `Decision Log deviation ${deviation.id} is deterministically auto-closable (${autoCloseReason}) and needs no operator verdict; run: npx gennady sdd-log <ticket> deviation-auto-close`
+            : `Decision Log deviation ${deviation.id} is still pending-operator; resolve it before closing the ticket group.`;
       const finding = {
         severity: isDone ? ('error' as const) : ('warn' as const),
         code: 'SDD_DEVIATION_VERDICT_MISSING',

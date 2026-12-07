@@ -39,6 +39,7 @@ import {
   releaseEvalDependencyLease,
 } from '../dependency-store.ts';
 import { createExecutionShellCarrier } from './execution-autonomy-shell-carrier.ts';
+import { requireSandboxExec } from '../../../shared/common/sandbox-exec-capability.ts';
 import { SddEvalOpenCodeRuntime } from '../opencode-runtime.ts';
 import { SddEvalOpenCodeEvidenceSource } from '../evidence.ts';
 import { SddEvalSessionDirectoryMap } from '../session-directory.ts';
@@ -256,6 +257,8 @@ const invoke = (runtime: string, cwd: string, ...args: string[]) => {
 function functional(cwd: string, sandboxProfile?: string | null) {
   if (sandboxProfile === null)
     return { exit: null, outputSha256: hash('no safe host execution profile') };
+  // A live qualification must never run this functional check outside the intended boundary.
+  if (sandboxProfile) requireSandboxExec();
   const result = spawnSync(
     sandboxProfile ? '/usr/bin/sandbox-exec' : process.execPath,
     sandboxProfile

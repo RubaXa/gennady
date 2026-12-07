@@ -6,9 +6,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { checkTicket } from '../check.ts';
 import {
+  appendExecutionDecision,
   appendModuleLintExemptionDecision,
   acceptedModuleLintExemption,
+  autoCloseDeviationRecords,
   canonicalDecisionRecord,
+  deviationIsAutoCloseable,
   deviationIsOpen,
   parseDeviationRecords,
   setDeviationVerdict,
@@ -165,6 +168,164 @@ describe('V14-2 deviation record', () => {
     const rewrite = setDeviationVerdict(accepted.content, 'DEM-DL-1', 'rolled-back');
     assert.equal(rewrite.ok, false);
     if (!rewrite.ok) assert.match(rewrite.detail, /already accepted/);
+  });
+});
+
+describe('deterministic technical/superseded deviations need no operator verdict (P2/P3)', () => {
+  const decisionPayload = (extra: Record<string, unknown> = {}) => ({
+    id: 'DEM-DL-3',
+    what: 'File Mapping header added',
+    why: 'Ownership marker is machine-readable',
+    where: 'src/registry.ts',
+    evidence: 'sdd-check ownership gate passes',
+    alternative: 'No File Mapping blocks the phase gate',
+    verify: 'Run sdd-verify for the phase',
+    ...extra,
+  });
+
+  it('records category: technical as an auto-accepted decision with explicit provenance', () => {
+    const base = ticket('[ ] TODO', 'pending-operator');
+    const recorded = appendExecutionDecision(
+      base,
+      decisionPayload({ category: 'technical' }),
+      'P1',
+      '2026-12-07'
+    );
+    assert.equal(recorded.ok, true);
+    if (!recorded.ok) return;
+    const records = parseDeviationRecords(recorded.content);
+    const technical = records.find((record) => record.id === 'DEM-DL-3');
+    assert.ok(technical);
+    assert.equal(technical?.verdict, 'accepted');
+    assert.equal(technical?.category, 'technical');
+    assert.equal(technical?.autoCloseReason, 'technical');
+    assert.match(technical!.text, /\[auto-closed: technical\]/);
+    assert.equal(
+      parseDeviationRecords(recorded.content)
+        .filter((record) => record.id === 'DEM-DL-3')
+        .some(deviationIsOpen),
+      false,
+      'no operator deviation card is opened for the technical record'
+    );
+    // Identical retry stays byte-idempotent; a conflicting payload is still refused.
+    const replay = appendExecutionDecision(
+      recorded.content,
+      decisionPayload({ category: 'technical' }),
+      'P1',
+      '2026-12-08'
+    );
+    assert.ok(replay.ok);
+    assert.equal(replay.content, recorded.content);
+    assert.equal(
+      appendExecutionDecision(
+        recorded.content,
+        decisionPayload({ category: 'technical', what: 'Different choice' }),
+        'P1',
+        '2026-12-08'
+      ).ok,
+      false
+    );
+  });
+
+  it('keeps product/omitted categories pending and rejects an unknown category', () => {
+    const base = ticket('[ ] TODO', 'pending-operator');
+    for (const payload of [decisionPayload(), decisionPayload({ category: 'product' })]) {
+      const recorded = appendExecutionDecision(base, payload, 'P1', '2026-12-07');
+      assert.ok(recorded.ok);
+      const appended = parseDeviationRecords(recorded.content).find(
+        (record) => record.id === 'DEM-DL-3'
+      );
+      assert.equal(appended?.verdict, 'pending-operator');
+      assert.equal(appended?.category, payload.category);
+    }
+    const rejected = appendExecutionDecision(
+      base,
+      decisionPayload({ category: 'bookkeeping' }),
+      'P1',
+      '2026-12-07'
+    );
+    assert.equal(rejected.ok, false);
+    if (!rejected.ok) assert.match(rejected.detail, /category must be exactly/);
+  });
+
+  it('classifies only explicit markers, never prose keywords', () => {
+    const marked = ticket('[ ] TODO', 'pending-operator').replace(
+      '(почему: bounded)',
+      '(почему: bounded) [category: technical]'
+    );
+    const record = parseDeviationRecords(marked)[0]!;
+    assert.equal(deviationIsAutoCloseable(record), true);
+
+    for (const prose of [
+      'устарело и заменено другим решением',
+      'decision superseded by a later choice',
+      'technical bookkeeping only',
+    ]) {
+      const unmarked = ticket('[ ] TODO', 'pending-operator').replace(
+        '(почему: bounded)',
+        `(почему: bounded; ${prose})`
+      );
+      assert.equal(deviationIsAutoCloseable(parseDeviationRecords(unmarked)[0]!), false);
+    }
+    const accepted = ticket('[ ] TODO', 'accepted').replace(
+      '(почему: bounded)',
+      '(почему: bounded) [category: technical]'
+    );
+    assert.equal(deviationIsAutoCloseable(parseDeviationRecords(accepted)[0]!), false);
+  });
+
+  it('auto-closes technical → accepted and superseded/obsolete → rolled-back, and only those', () => {
+    const input = [
+      '<!--SECTION:DECISION_LOG-->',
+      'DEM-DL-1 2026-09-22 — header added (почему: gate needs it) [category: technical] [verdict: pending-operator]',
+      'DEM-DL-2 2026-09-22 — old choice (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-9]',
+      'DEM-DL-3 2026-09-22 — stale choice (почему: gone) [verdict: pending-operator] [obsolete]',
+      'DEM-DL-4 2026-09-22 — product choice (почему: semantic) [verdict: pending-operator]',
+      'DEM-DL-5 2026-09-22 — already closed (почему: kept) [verdict: rework] [category: technical]',
+      '<!--/SECTION:DECISION_LOG-->',
+    ].join('\n');
+    const closed = autoCloseDeviationRecords(input);
+    assert.ok(closed.ok);
+    if (!closed.ok) return;
+    assert.deepEqual(closed.closed, [
+      { id: 'DEM-DL-1', reason: 'technical', verdict: 'accepted' },
+      { id: 'DEM-DL-2', reason: 'superseded', verdict: 'rolled-back' },
+      { id: 'DEM-DL-3', reason: 'obsolete', verdict: 'rolled-back' },
+    ]);
+    const records = parseDeviationRecords(closed.content);
+    assert.deepEqual(
+      records.map((record) => [record.id, record.verdict]),
+      [
+        ['DEM-DL-1', 'accepted'],
+        ['DEM-DL-2', 'rolled-back'],
+        ['DEM-DL-3', 'rolled-back'],
+        ['DEM-DL-4', 'pending-operator'],
+        ['DEM-DL-5', 'rework'],
+      ]
+    );
+    assert.match(closed.content, /DEM-DL-1.*\[auto-closed: technical\] \[verdict: accepted\]/);
+    assert.match(closed.content, /DEM-DL-2.*\[auto-closed: superseded\] \[verdict: rolled-back\]/);
+    // Idempotent: no open auto-closable record remains, so bytes stay identical.
+    const again = autoCloseDeviationRecords(closed.content);
+    assert.ok(again.ok);
+    if (again.ok) {
+      assert.deepEqual(again.closed, []);
+      assert.equal(again.content, closed.content);
+    }
+  });
+
+  it('diagnoses an auto-closable open record with the mechanical command and blocks DONE until run', () => {
+    const marked = ticket('[x] DONE', 'pending-operator').replace(
+      '(почему: bounded)',
+      '(почему: bounded) [category: technical]'
+    );
+    const findings = checkTicket('ticket.md', marked).filter(
+      (finding) => finding.code === 'SDD_DEVIATION_VERDICT_MISSING'
+    );
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.severity, 'error');
+    assert.match(findings[0]?.message ?? '', /auto-closable \(technical\)/);
+    assert.match(findings[0]?.message ?? '', /deviation-auto-close/);
   });
 });
 

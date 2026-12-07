@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createExecutionShellCarrier } from '../scripts/execution-autonomy-shell-carrier.ts';
+import { sandboxExecTestOptions } from '../../../shared/common/sandbox-exec-capability.ts';
 
 test('four finite cases share one exact phase and never authorize real project writes', () => {
   assert.equal(COVERAGE_BENCHMARK_CASES.length * 2, 8);
@@ -82,7 +83,7 @@ test('unsafe metadata paths cannot enter the generated mapping', () => {
 
 test(
   'private-repository shell permits its checkout but denies unrelated temporary contents',
-  { skip: process.platform !== 'darwin' },
+  sandboxExecTestOptions(),
   async () => {
     const own = realpathSync(mkdtempSync(join(tmpdir(), 'sc4-private-control-')));
     try {

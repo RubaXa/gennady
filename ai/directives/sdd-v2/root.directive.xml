@@ -516,6 +516,19 @@
       `[verdict: pending-operator]`. The only replacements are `[verdict: accepted]`,
       `[verdict: rework]`, and `[verdict: rolled-back]`; only `pending-operator` is open.
 
+      A deviation that is pure bookkeeping — File Mapping / `@file:@spec` headers, formatting, wording,
+      dependency hygiene — carries the explicit marker `[category: technical]`. The marker is never
+      inferred from prose: only the author states it. A pending technical record is deterministically
+      auto-closed to `accepted` by `sdd-log <artifact> deviation-auto-close` (which adds
+      `[auto-closed: technical]` provenance); it is not a card for the operator. A product/semantic
+      deviation omits the marker or says `[category: product]` and stays a real operator decision.
+
+      A record already replaced by a later decision carries the explicit marker
+      `[superseded: <D-id>]` (or `[superseded-by: <D-id>]`); a record no longer applicable carries
+      `[obsolete]`. `deviation-auto-close` closes those pending records to `rolled-back`
+      (`[auto-closed: superseded|obsolete]`) without an operator. Prose such as "replaced by a later
+      choice" is not a marker and never authorises an automatic close.
+
       **ID.** `<ACR>-DL-<N>` — spec acronym first, exactly like a Task-ID and like `<ACR>-REQ-<N>`
       (`REQUIREMENT_ENTRY_FORMAT`); `<N>` is sequential within THIS spec only — the acronym gives global
       uniqueness, not the number. This is the only grammar for NEW entries. Existing append-only

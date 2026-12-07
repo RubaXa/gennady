@@ -54,6 +54,12 @@
         It persists one pending record in the ticket's canonical Decision Log. Wait for the command's
         acknowledgement; an identical retry reuses the ID, a conflicting payload rejects. Handoff
         `deviations: [...]` contains only those canonical IDs, not another verdict or decision store.
+        The payload may add the single optional key `category: technical|product`. `technical` is for
+        deterministic bookkeeping only (File Mapping, `@file/@spec` headers, formatting, wording,
+        dependency hygiene): the record is persisted already `accepted` with explicit
+        `[category: technical] [auto-closed: technical]` provenance, so no operator deviation card is
+        opened for it. `product` (and the legacy payload without a category) stays `pending-operator`
+        for operator review; never mark a semantic/product change `technical`.
 
       Obvious/recoverable mechanics are not deviations. Record only a choice a fresh agent could not
       re-derive from artifacts. Uncertainty does not pause an autonomous batch: record the smallest safe
@@ -64,6 +70,13 @@
       `sdd-log deviation-verdict`; only `pending-operator` transitions to a terminal verdict, and a
       terminal verdict is never rewritten to a different terminal state. It never creates another
       journal or sidecar.
+
+      Deterministic records close without the operator through `sdd-log <artifact> deviation-auto-close`
+      (artifact = ticket, module spec, or canonical tasks index): it closes only `pending-operator`
+      records that carry an EXPLICIT marker — `[category: technical]` → `accepted`,
+      `[superseded: <D-id>]` / `[obsolete]` → `rolled-back` — and adds `[auto-closed: <reason>]`
+      provenance. The marker is the authorisation; prose never is. Everything without a marker stays
+      `pending-operator` and is the only material the deviation review actually asks the operator about.
     </Contract>
   </Contracts>
 

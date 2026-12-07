@@ -53,6 +53,9 @@ export function printHelp(): void {
   console.info(
     '  npx gennady sdd-log <artifact> deviation-verdict <D-id> <accepted|rework|rolled-back>  # ticket, module spec, canonical tasks index'
   );
+  console.info(
+    '  npx gennady sdd-log <artifact> deviation-auto-close  # close pending records with an explicit technical/superseded/obsolete marker, no operator'
+  );
   console.info('');
   console.info('File-backed form (required for agent-produced free text):');
   console.info(
@@ -68,7 +71,10 @@ export function printHelp(): void {
     '  Module proposal grants no exception until an explicit operator deviation-verdict; role/review model, no identity authentication.'
   );
   console.info(
-    '  decision JSON keys: id, what, why, where, evidence, alternative, verify (single-line strings).'
+    '  decision JSON keys: id, what, why, where, evidence, alternative, verify (single-line strings), optional category: technical|product.'
+  );
+  console.info(
+    '  category: technical marks deterministic bookkeeping and records an auto-accepted decision (no operator card); product/omitted stays pending-operator.'
   );
   console.info(
     '  Requires initialized Git. Records pending-operator before use under the shared ticket/Verify lock.'

@@ -13,6 +13,15 @@ const DEVIATION_VERDICTS = ['pending-operator', 'accepted', 'rework', 'rolled-ba
 /** @purpose Closed operator-review verdict written onto an autonomous deviation record. */
 export type DeviationVerdict = (typeof DEVIATION_VERDICTS)[number];
 
+/**
+ * @purpose Deterministic classification of a deviation: bookkeeping mechanics vs a product decision.
+ * @invariant Only an explicit marker selects `technical`; prose is never guessed.
+ */
+export type DeviationCategory = 'technical' | 'product';
+
+/** @purpose Explicit deterministic reason that makes a pending deviation close without an operator. */
+export type DeviationAutoCloseReason = 'technical' | 'superseded' | 'obsolete';
+
 /** @purpose One typed autonomous-decision record parsed from a ticket-local Decision Log. */
 export type DeviationRecord = {
   /** @purpose Canonical Decision Log entry ID. */
@@ -25,10 +34,19 @@ export type DeviationRecord = {
   line: number;
   /** @purpose Original source line, byte-preserved until an explicit verdict edit. */
   text: string;
+  /** @purpose Explicit `[category: technical|product]` marker, when present. */
+  category?: DeviationCategory;
+  /** @purpose Explicit superseding decision ID from `[superseded: <id>]` / `[superseded-by: <id>]`. */
+  supersededBy?: string;
+  /** @purpose Deterministic auto-close reason derived only from explicit markers. */
+  autoCloseReason?: DeviationAutoCloseReason;
 };
 
 const DECISION_LOG_LINE_ID_RE = /^\s*(?:-\s*)?(\S+)/;
 const DEVIATION_VERDICT_RE = /\[verdict:\s*([^\]\r\n]*)\]/;
+const DEVIATION_CATEGORY_RE = /\[category:\s*(technical|product)\]/i;
+const DEVIATION_SUPERSEDED_RE = /\[superseded(?:-by)?:\s*([^\]\r\n]+)\]/i;
+const DEVIATION_OBSOLETE_RE = /\[obsolete(?::[^\]\r\n]*)?\]/i;
 const EXECUTION_DECISION_KEYS = [
   'id',
   'what',
@@ -38,6 +56,8 @@ const EXECUTION_DECISION_KEYS = [
   'alternative',
   'verify',
 ] as const;
+/** @purpose Optional payload selector making a deterministic bookkeeping choice, never a verdict. */
+const DECISION_CATEGORY_KEY = 'category';
 
 /**
  * @purpose Resolve exactly one canonical Decision Log record, counting even untyped same-ID entries.
@@ -113,11 +133,21 @@ export function appendExecutionDecision(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     return { ok: false, detail: 'decision payload must be one JSON object' };
   const value = raw as Record<string, unknown>;
-  if (Object.keys(value).sort().join(',') !== [...EXECUTION_DECISION_KEYS].sort().join(','))
+  const keys = Object.keys(value).sort();
+  const allowed = new Set<string>([...EXECUTION_DECISION_KEYS, DECISION_CATEGORY_KEY]);
+  const baseKeys = keys.filter((key) => key !== DECISION_CATEGORY_KEY);
+  if (
+    keys.some((key) => !allowed.has(key)) ||
+    baseKeys.sort().join(',') !== [...EXECUTION_DECISION_KEYS].sort().join(',')
+  )
     return {
       ok: false,
-      detail: 'decision keys must be exactly: id, what, why, where, evidence, alternative, verify',
+      detail:
+        'decision keys must be exactly: id, what, why, where, evidence, alternative, verify (and optional category: technical|product)',
     };
+  const category = value[DECISION_CATEGORY_KEY];
+  if (category !== undefined && category !== 'technical' && category !== 'product')
+    return { ok: false, detail: 'decision category must be exactly technical | product' };
   for (const key of EXECUTION_DECISION_KEYS) {
     const field = value[key];
     if (
@@ -137,8 +167,14 @@ export function appendExecutionDecision(
     !/^\d{4}-\d{2}-\d{2}$/.test(date)
   )
     return { ok: false, detail: 'decision needs a canonical DL ID, P<digits> phase and CLI date' };
-  const body = `phase: ${phase}; what: ${decision.what}; why: ${decision.why}; where: ${decision.where}; evidence: ${decision.evidence}; alternative: ${decision.alternative}; verify: ${decision.verify}`;
-  return appendCanonicalDecision(content, decision.id, body, date, 'ticket');
+  // An explicit `category: technical` records a deterministic bookkeeping choice: it is persisted
+  // already accepted (with the explicit reason), so no operator deviation card is ever opened for it.
+  // `product` (and the legacy payload without a category) stays pending for the operator review.
+  const categorySuffix = category === undefined ? '' : ` [category: ${String(category)}]`;
+  const body = `phase: ${phase}; what: ${decision.what}; why: ${decision.why}; where: ${decision.where}; evidence: ${decision.evidence}; alternative: ${decision.alternative}; verify: ${decision.verify}${categorySuffix}`;
+  return category === 'technical'
+    ? appendCanonicalDecision(content, decision.id, body, date, 'ticket', 'accepted', 'technical')
+    : appendCanonicalDecision(content, decision.id, body, date, 'ticket');
 }
 
 /**
@@ -155,7 +191,9 @@ function appendCanonicalDecision(
   id: string,
   body: string,
   date: string,
-  target: 'ticket' | 'module'
+  target: 'ticket' | 'module',
+  recordVerdict: 'pending-operator' | 'accepted' = 'pending-operator',
+  autoReason?: DeviationAutoCloseReason
 ): ReturnType<typeof appendExecutionDecision> {
   const selected = decisionLines(content, target);
   const bounds = findSectionBounds(
@@ -164,17 +202,21 @@ function appendCanonicalDecision(
   );
   if (!selected || !bounds)
     return { ok: false, detail: 'artifact needs one canonical Decision Log' };
+  const autoMarker = autoReason ? ` [auto-closed: ${autoReason}]` : '';
   const entries = selected.filter(({ text }) => DECISION_LOG_LINE_ID_RE.exec(text)?.[1] === id);
   if (entries.length) {
     const records = parseDeviationRecords(content, target).filter((record) => record.id === id);
     const record = records[0];
+    const existingMarker = record?.autoCloseReason
+      ? ` [auto-closed: ${record.autoCloseReason}]`
+      : '';
     if (
       entries.length !== 1 ||
       records.length !== 1 ||
       !record ||
       record.verdict === 'invalid' ||
       record.text.replace(/^\S+ \d{4}-\d{2}-\d{2} — /, '').replace(/\r$/, '') !==
-        `${body} [verdict: ${record.rawVerdict}]`
+        `${body}${existingMarker} [verdict: ${record.rawVerdict}]`
     )
       return {
         ok: false,
@@ -189,7 +231,11 @@ function appendCanonicalDecision(
   }
   const lines = content.split('\n');
   const cr = content.includes('\r\n') ? '\r' : '';
-  lines.splice(bounds.closeLine, 0, `${id} ${date} — ${body} [verdict: pending-operator]${cr}`);
+  lines.splice(
+    bounds.closeLine,
+    0,
+    `${id} ${date} — ${body}${autoMarker} [verdict: ${recordVerdict}]${cr}`
+  );
   const candidate = lines.join('\n');
   if (parseDeviationRecords(candidate, target).filter((record) => record.id === id).length !== 1)
     return {
@@ -375,6 +421,18 @@ export function parseDeviationRecords(
     const id = DECISION_LOG_LINE_ID_RE.exec(text)?.[1];
     const rawVerdict = DEVIATION_VERDICT_RE.exec(text)?.[1]?.trim();
     if (!id || !DL_ID_GRAMMAR.test(id) || rawVerdict === undefined) continue;
+    const category = DEVIATION_CATEGORY_RE.exec(text)?.[1]?.toLowerCase() as
+      | DeviationCategory
+      | undefined;
+    const supersededBy = DEVIATION_SUPERSEDED_RE.exec(text)?.[1]?.trim() || undefined;
+    const obsolete = DEVIATION_OBSOLETE_RE.test(text);
+    const autoCloseReason: DeviationAutoCloseReason | undefined = supersededBy
+      ? 'superseded'
+      : obsolete
+        ? 'obsolete'
+        : category === 'technical'
+          ? 'technical'
+          : undefined;
     records.push({
       id,
       verdict: DEVIATION_VERDICTS.includes(rawVerdict as DeviationVerdict)
@@ -383,9 +441,86 @@ export function parseDeviationRecords(
       rawVerdict,
       line: index + 1,
       text,
+      ...(category ? { category } : {}),
+      ...(supersededBy ? { supersededBy } : {}),
+      ...(autoCloseReason ? { autoCloseReason } : {}),
     });
   }
   return records;
+}
+
+/**
+ * @purpose Decide whether an open deviation closes deterministically, without an operator verdict.
+ * @invariant Requires an explicit marker (`category: technical`, `superseded: <id>` or `obsolete`).
+ *   Prose is never classified by keyword; an unknown verdict is never auto-closable.
+ * @param record Parsed Decision Log deviation.
+ * @returns True only for a `pending-operator` record with an explicit deterministic reason.
+ */
+export function deviationIsAutoCloseable(record: DeviationRecord): boolean {
+  return record.verdict === 'pending-operator' && record.autoCloseReason !== undefined;
+}
+
+/**
+ * @purpose Select the terminal verdict a deterministic auto-close records for one reason.
+ * @param reason Explicit deterministic marker that authorised the close.
+ * @returns `accepted` for technical bookkeeping, `rolled-back` for superseded/obsolete records.
+ */
+function autoCloseVerdict(reason: DeviationAutoCloseReason): DeviationVerdict {
+  return reason === 'technical' ? 'accepted' : 'rolled-back';
+}
+
+/** @purpose One deviation mechanically closed by the CLI, for the operator-facing summary. */
+export type AutoClosedDeviation = {
+  /** @purpose Canonical Decision Log entry ID. */
+  id: string;
+  /** @purpose Explicit deterministic marker that authorised the close. */
+  reason: DeviationAutoCloseReason;
+  /** @purpose Terminal verdict written onto the record. */
+  verdict: DeviationVerdict;
+};
+
+/**
+ * @purpose Mechanically close every deterministically closable pending deviation in one owner log.
+ * @invariant Only explicit markers authorise a write; the edit changes just the verdict token and adds
+ *   the `[auto-closed: <reason>]` provenance marker. A record with no marker stays untouched and open.
+ * @param content Full owner markdown (ticket, module spec or tasks index).
+ * @param [target] Explicit log owner; tickets stay the default.
+ * @returns Updated bytes plus the closed records, or a fail-closed ambiguity diagnostic.
+ */
+export function autoCloseDeviationRecords(
+  content: string,
+  target: DeviationLogTarget = 'ticket'
+): { ok: true; content: string; closed: AutoClosedDeviation[] } | { ok: false; detail: string } {
+  const selected = decisionLines(content, target);
+  if (!selected)
+    return { ok: false, detail: `deviation log for ${target} is missing or ambiguous` };
+  const records = parseDeviationRecords(content, target).filter(deviationIsAutoCloseable);
+  const lines = content.split('\n');
+  const closed: AutoClosedDeviation[] = [];
+  for (const record of records) {
+    const verdict = autoCloseVerdict(record.autoCloseReason as DeviationAutoCloseReason);
+    const verdictTokens = record.text.match(/\[verdict:/g)?.length ?? 0;
+    const lineEntries = selected.filter(
+      ({ text }) => DECISION_LOG_LINE_ID_RE.exec(text)?.[1] === record.id
+    );
+    if (verdictTokens !== 1 || lineEntries.length !== 1)
+      return {
+        ok: false,
+        detail: `deviation ${record.id} is ambiguous (duplicate entry or verdict token)`,
+      };
+    const autoMarker = `[auto-closed: ${record.autoCloseReason}]`;
+    const marker = record.text.includes(autoMarker) ? '' : `${autoMarker} `;
+    lines[record.line - 1] = record.text.replace(
+      /\[verdict:\s*[^\]\r\n]+\]/,
+      `${marker}[verdict: ${verdict}]`
+    );
+    closed.push({
+      id: record.id,
+      reason: record.autoCloseReason as DeviationAutoCloseReason,
+      verdict,
+    });
+  }
+  return { ok: true, content: closed.length ? lines.join('\n') : content, closed };
 }
 
 /**

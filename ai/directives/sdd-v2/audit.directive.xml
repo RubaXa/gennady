@@ -225,7 +225,7 @@
       | `RULE_FILE_INCOMPLETE` | `rule-file-fix` — the rule file is shared project infrastructure, outside every phase's Target Files. Never `ticket-update`, never a phase owner, never `FAIL` for this task |
       | `LANGUAGE_QUALITY` | spec edit or ticket update at the exact operator-facing sentence |
       | `YAGNI_WAIVER_INCOMPLETE` | ticket update (add the missing Execution Log line) OR spec edit (remove the label if it was never actually decided) |
-      | `ENVIRONMENT_GATE_UNAVAILABLE` | operator escalation — NOT a phase fix and NOT something audit or the worker repairs itself; spin out as a separate infra/environment task if the fix is non-trivial |
+      | `ENVIRONMENT_GATE_UNAVAILABLE` | operator escalation — NOT a phase fix and NOT something audit or the worker repairs itself; spin out as a separate infra/environment task if the fix is non-trivial. EXCEPTION: when the cause is a gap registered in `gennady.tool-gaps.json` (status open/tracked), it is a known tool fact — cite `[tool-gap: <id>]` in a `PASS [tool-gap: <id>]` verdict, never an operator risk signature; unregistered/resolved ids stay operator escalation |
       | `DEAD_CODE_SUSPECT` (spotted incidentally during a probe) | spin out as a separate task (background task / new ticket) — never fixed inside the current task; keeps the current blast radius bounded |
       | operator-acknowledged risk | Decision Log entry in the scope spec |
 

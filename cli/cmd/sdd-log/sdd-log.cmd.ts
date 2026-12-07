@@ -31,6 +31,12 @@ import {
   resolutionLine,
 } from '../../../shared/sdd/ticket-resolve.ts';
 import { prepareTechnicalReplan } from '../../../shared/sdd/technical-replan.ts';
+import {
+  classifyToolGapAuditVerdict,
+  readToolGapRegistry,
+  TOOL_GAP_REGISTRY_FILE,
+  type KnownToolGap,
+} from '../../../shared/sdd/tool-gap.ts';
 import { isSddEvidencePath } from '../../../shared/sdd/corpus-path.ts';
 import { ticketFlowVersion } from '../../../shared/sdd/flow.ts';
 import {
@@ -43,9 +49,11 @@ import { normalizeSddToolFailure } from '../../../shared/sdd/tool-guidance.ts';
 import {
   appendExecutionDecision,
   appendModuleLintExemptionDecision,
+  autoCloseDeviationRecords,
   setDeviationVerdict,
   type DeviationVerdict,
 } from '../../../shared/sdd/deviation.ts';
+import type { DeviationLogTarget } from '../../../shared/sdd/types/deviation-log-target.type.ts';
 import {
   resolveSddTicketWorktreeRoot,
   withSddTicketMutation,
@@ -104,6 +112,7 @@ const MODES = [
   'audit-receipt',
   'review-receipt',
   'deviation-verdict',
+  'deviation-auto-close',
   'decision',
   'replan',
 ] as const;
@@ -111,6 +120,23 @@ const MODES = [
 const GROUP_VERDICT_RE = /^[^\r\n]{1,120}$/;
 const PHASE_ID_RE = /^P[0-9]+$/;
 const AXIOM_ID_RE = /^AX_[A-Z0-9_]+$/;
+
+/**
+ * @purpose Resolve the one canonical Decision Log owner a writable artifact path carries.
+ * @param path Repo-relative artifact path.
+ * @param content Full artifact markdown.
+ * @returns Ticket anchors, module anchors or the heading-based tasks index.
+ */
+function deviationLogTarget(path: string, content: string): DeviationLogTarget {
+  const parts = path.split('/');
+  const index =
+    path === 'specs/3-tasks.md' ||
+    (parts[0] === 'specs' && parts.length >= 3 && parts.at(-1) === `${parts.at(-2)}.3-tasks.md`);
+  if (index) return 'tasks-index';
+  return path.endsWith('.spec.md') && content.includes('<!--SECTION:MODULE_VISION-->')
+    ? 'module'
+    : 'ticket';
+}
 
 type BlockerPayload = { reason: string; axiom: string; unblock: string };
 const LOG_ARGUMENTS = {
@@ -358,12 +384,38 @@ async function runCommand(
   if (mode === 'audit-receipt' || mode === 'review-receipt') {
     const kind: GroupReceiptKind = mode === 'audit-receipt' ? 'audit' : 'review';
     if (contentFile) return badInvocation(`--content-file does not apply to mode "${mode}"`);
-    const verdict = inlinePayload.trim();
+    let verdict = inlinePayload.trim();
     if (verdict === '') return badInvocation(`mode "${mode}" requires a <verdict>`);
     if (hasPlaceholder(verdict)) return placeholderError(verdict);
     if (!GROUP_VERDICT_RE.test(verdict)) {
       return badInvocation('verdict must be a single line of at most 120 characters');
     }
+    // #region START_TOOL_GAP — a risk explained by a project-registered known tool-gap is a
+    // deterministic tool fact, not an operator signature: normalize it to PASS with an explicit
+    // link. An unregistered or resolved marker keeps the operator in the loop (fail closed).
+    let linkedToolGap: KnownToolGap | null = null;
+    if (kind === 'audit') {
+      const registry = readToolGapRegistry(root);
+      if (!registry.ok) {
+        return groupReceiptError(
+          `known tool-gap registry ${TOOL_GAP_REGISTRY_FILE}: ${registry.detail}`
+        );
+      }
+      const classification = classifyToolGapAuditVerdict(verdict, registry.gaps);
+      if (classification.kind === 'known') {
+        linkedToolGap = classification.gap;
+        verdict = classification.normalizedVerdict;
+      } else if (classification.kind === 'unknown') {
+        return groupReceiptError(
+          `audit verdict cites tool-gap "${classification.gapId}" but ${TOOL_GAP_REGISTRY_FILE} does not register it. Unknown risk is an operator decision: either register the gap (id, title, status, tracking) or record the verdict without a tool-gap marker so the operator can acknowledge it.`
+        );
+      } else if (classification.kind === 'resolved') {
+        return groupReceiptError(
+          `audit verdict cites tool-gap "${classification.gapId}", but ${TOOL_GAP_REGISTRY_FILE} marks it resolved. A resolved capability gap cannot excuse a red gate; re-audit and record the real verdict, or reopen the gap if it is still open.`
+        );
+      }
+    }
+    // #endregion END_TOOL_GAP
     const resolution = resolveAuditGroup(ticket, root);
     if (!resolution.ok) {
       const detail =
@@ -426,6 +478,13 @@ async function runCommand(
         `  group: ${groupId} (${members.length} DONE ticket(s))`,
         `  verdict: ${verdict}`,
         `  git-ref: ${gitRef}`,
+        ...(linkedToolGap
+          ? [
+              `  tool-gap: ${linkedToolGap.id} (known, ${linkedToolGap.status}) — ${linkedToolGap.title}`,
+              `  tracking: ${linkedToolGap.tracking}`,
+              '  operator signature not required: a registered known tool-gap is a tool fact, recorded as an explicit PASS link',
+            ]
+          : []),
       ].join('\n'),
     };
   }
@@ -453,6 +512,43 @@ async function runCommand(
   const displayPath = resolved.resolvedFrom === 'id' ? relative(root, abs) || abs : ticket;
   // #endregion END_READ
 
+  // #region START_DEVIATION_AUTO_CLOSE — invariant: only explicit deterministic markers authorise
+  // a write; superseded/obsolete/technical pending records are closed without any operator verdict.
+  if (mode === 'deviation-auto-close') {
+    if (
+      contentFile ||
+      blockerFile ||
+      phaseFlagValue ||
+      axiomFlag ||
+      unblockFlag ||
+      positional.length !== 2
+    ) {
+      return badInvocation('deviation-auto-close accepts only <ticket>');
+    }
+    const path = resolved.identity.relative.split(sep).join('/');
+    const autoClosed = autoCloseDeviationRecords(content, deviationLogTarget(path, content));
+    if (!autoClosed.ok) return badInvocation(autoClosed.detail);
+    if (autoClosed.closed.length === 0) {
+      return {
+        ok: true,
+        text: `[sdd-log] no auto-closable deviations in ${displayPath} (no pending record carries an explicit technical/superseded/obsolete marker); no operator verdict is needed for such records.`,
+      };
+    }
+    const written = writeProvenRepoFile(resolved.identity, autoClosed.content);
+    if (!written.ok) return fileError(displayPath);
+    const lines = autoClosed.closed.map(
+      (closed) => `  ${closed.id} → ${closed.verdict} (${closed.reason})`
+    );
+    return {
+      ok: true,
+      text: [
+        `[sdd-log] auto-closed ${autoClosed.closed.length} deterministic deviation(s) in ${displayPath}; no operator verdict was recorded:`,
+        ...lines,
+      ].join('\n'),
+    };
+  }
+  // #endregion END_DEVIATION_AUTO_CLOSE
+
   // #region START_DEVIATION_VERDICT — edit the existing Decision Log record, never a sidecar.
   if (mode === 'deviation-verdict') {
     if (contentFile || blockerFile || phaseFlagValue || axiomFlag || unblockFlag) {
@@ -466,16 +562,11 @@ async function runCommand(
       );
     }
     const path = resolved.identity.relative.split(sep).join('/');
-    const parts = path.split('/');
-    const index =
-      path === 'specs/3-tasks.md' ||
-      (parts[0] === 'specs' && parts.length >= 3 && parts.at(-1) === `${parts.at(-2)}.3-tasks.md`);
-    const module = path.endsWith('.spec.md') && content.includes('<!--SECTION:MODULE_VISION-->');
     const edited = setDeviationVerdict(
       content,
       deviationId,
       verdict as DeviationVerdict,
-      index ? 'tasks-index' : module ? 'module' : 'ticket'
+      deviationLogTarget(path, content)
     );
     if (!edited.ok) return badInvocation(edited.detail);
     const written = writeProvenRepoFile(resolved.identity, edited.content);
@@ -614,7 +705,14 @@ async function runCommand(
     logger.debug(
       `[SddLogCommand#run] [decision → ${prepared.created ? 'recorded' : 'already-recorded'}] ${prepared.id}`
     );
-    const body = `[sdd-log] decision ${prepared.id} ${prepared.created ? 'recorded' : 'already recorded'} in canonical Decision Log; phase ${phaseFlag}. This grants no new authority.${cleanupFailure ? `\n[sdd-log] payload applied but cleanup failed: ${cleanupFailure}` : ''}`;
+    const technicalCategory =
+      raw !== null &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      (raw as Record<string, unknown>).category === 'technical';
+    const body = technicalCategory
+      ? `[sdd-log] decision ${prepared.id} ${prepared.created ? 'recorded' : 'already recorded'} in canonical Decision Log; phase ${phaseFlag}. Category technical: auto-accepted deterministic bookkeeping, so no operator verdict card is opened. This grants no new authority.${cleanupFailure ? `\n[sdd-log] payload applied but cleanup failed: ${cleanupFailure}` : ''}`
+      : `[sdd-log] decision ${prepared.id} ${prepared.created ? 'recorded' : 'already recorded'} in canonical Decision Log; phase ${phaseFlag}. This grants no new authority.${cleanupFailure ? `\n[sdd-log] payload applied but cleanup failed: ${cleanupFailure}` : ''}`;
     return { ok: true, text: idBanner ? `${idBanner}\n${body}` : body };
   }
 

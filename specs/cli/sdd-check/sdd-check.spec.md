@@ -497,6 +497,14 @@ shared/sdd/anchor-inject.ts  # injectAnchors + legacyHeaderBody (shared header/s
 - **Rejected alternatives:** "current Round multiset must equal Overview" — rejects narrow fix Rounds; "all Rounds" — flags immutable history; rewriting four historical tickets instead of narrowing the rule — mutates foreign evidence and does not fix the false-positive class.
 - **Residual risk:** a duplicate/orphan block introduced into a later Round is not re-validated once that Round becomes historical; append-only writers (`sdd-log`) own that guarantee.
 
+### D-CK043 — Deterministic auto-closable deviations name the mechanical command, not an operator question (P2/P3)
+
+- **Status:** active
+- **Decision:** `SDD_DEVIATION_VERDICT_MISSING` stays ERROR/WARN by DONE state, but for a `pending-operator` record with an EXPLICIT `[category: technical]` / `[superseded: <D-id>]` / `[obsolete]` marker the message says it is deterministically auto-closable and names the exact mechanical step `npx gennady sdd-log <ticket> deviation-auto-close`. Records without a marker keep the original "resolve before closing" message and remain the only operator-reviewed material.
+- **Why:** the old diagnostic treated every open deviation as an operator decision, which is exactly the P2/P3 process gap: a bookkeeping/superseded record blocked the group and asked the operator. Naming the mechanical command lets execute/scaffold close it without arbitration while keeping DONE strict until the step actually runs (no hidden mutation in a read-only checker).
+- **Rejected alternatives:** auto-closing inside `sdd-check` — the command is read-only by contract; suppressing the finding for marked records entirely — would let a DONE ticket pass with an unrecorded terminal status and no provenance.
+- **Residual risk:** the classification trusts an explicit marker; a wrongly marked semantic record is closed as technical. The marker and `[auto-closed: …]` provenance stay visible in the Decision Log for audit, and the deviation-review directive excludes only marked/materialised closures from the operator list.
+
 </details>
 <!--/SECTION:MODULE_DECISION_LOG-->
 

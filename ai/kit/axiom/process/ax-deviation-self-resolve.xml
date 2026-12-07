@@ -9,6 +9,13 @@
   `deviations: [<D-id>, ...]` in Handoff (empty `[]` when none). Handoff references the canonical
   record; it never replaces it. The orchestrator uses the same owner-log mechanism, not another trail.
 
+  A deterministic bookkeeping choice (File Mapping, `@file/@spec` headers, formatting, wording,
+  dependency hygiene) is not an operator question at all: pass the single optional payload key
+  `category: technical` (per `DEVIATION_RECORD_FORMAT`) so the record is persisted auto-accepted; or
+  write the `[category: technical]` marker on an authoring record and let
+  `sdd-log <artifact> deviation-auto-close` close it mechanically. Product/semantic changes keep the
+  normal `pending-operator` batched review; never label a semantic change `technical`.
+
   Scope: this covers a SPEC/TICKET HOLE — the artifact is silent or underspecified on a call the
   work needs to make. Technical environment/infra gaps use `RECOVERABLE_TECHNICAL`; exact missing
   permission uses `EXTERNAL_AUTHORITY_REQUIRED`. Product-risk acceptance on an open `MAJOR` remains

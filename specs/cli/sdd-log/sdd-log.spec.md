@@ -60,11 +60,13 @@ SC3: `complete` дополнительно перечитывает ownership в
 
 **Invariants:**
 
-- Ровно один режим: `round` | `line` | `close` | `phase` | `handoff` | `blocker` | `resolved` | `complete` | `authoring-complete` | `audit-receipt` | `review-receipt` | `deviation-verdict` | `decision` (см. `MODES`)
+- Ровно один режим: `round` | `line` | `close` | `phase` | `handoff` | `blocker` | `resolved` | `complete` | `authoring-complete` | `audit-receipt` | `review-receipt` | `deviation-verdict` | `deviation-auto-close` | `decision` | `replan` (см. `MODES`)
 - `complete` требует `--phase P<N>`, typed payload с `artifacts` / `decisions` / `open` / `deviations`, receipt этой фазы и ровно один её skeleton в последнем Round
 - `authoring-complete` требует exact `*.spec.md` путь (не Task-ID), чистый `checkSpecAuthoringDraft` и записывает draft/final authoring receipt на саму спеку — `sdd-log` для тикетов и этот режим для спек делят одну команду, не парсер журнала
-- `audit-receipt`/`review-receipt` требуют single-line `<verdict>` (≤120 символов, без плейсхолдера) и группу, где каждый член резолвится и стоит `[x]` DONE; пишут group-completion receipt на владеющую спеку, не в `EXECUTION_LOG` тикета
+- `audit-receipt`/`review-receipt` требуют single-line `<verdict>` (≤120 символов, без плейсхолдера) и группу, где каждый член резолвится и стоит `[x]` DONE; пишут group-completion receipt на владеющую спеку, не в `EXECUTION_LOG` тикета. Audit-verdict с префиксом `PASS_RISK`/`ENVIRONMENT_GATE_UNAVAILABLE` и явным `[tool-gap: <id>]`, чей `id` зарегистрирован в `gennady.tool-gaps.json` со статусом `open|tracked`, детерминированно нормализуется в `PASS [tool-gap: <id>]` и пишется в receipt с `tracking`-ссылкой — оператор не подписывает ограничение инструмента. Незарегистрированный/`resolved` id или malformed registry отклоняются с actionable сообщением (риск остаётся операторским)
+- `deviation-auto-close` механически закрывает только `pending-operator` записи с ЯВНЫМ маркером: `[category: technical]` → `accepted`, `[superseded: <D-id>]`/`[superseded-by: <D-id>]`/`[obsolete]` → `rolled-back`; добавляет provenance `[auto-closed: <reason>]`. Без маркера запись остаётся открытой и является единственным материалом операторского review; текст (проза) маркером не считается. Владельцы те же, что у `deviation-verdict`.
 - `deviation-verdict <D-id> <accepted|rework|rolled-back>` переводит ровно одну существующую Decision Log запись из `pending-operator` в terminal verdict (повтор того же terminal — byte-no-op; другой terminal не переписывает историю); sidecar/новую запись не создаёт. Владельцы: ticket `DECISION_LOG`, module-spec `MODULE_DECISION_LOG`, canonical `specs/3-tasks.md` или `specs/<scope>/<module...>/<name>.3-tasks.md` с `## Decision Log (project task level|scope task level|module-task level)`. Audit/review receipt фиксирует уже полученный реальный verdict до финального deviation review, а окончательное закрытие группы блокирует `sdd-check --all`, пока остаётся `SDD_DEVIATION_VERDICT_MISSING`.
+- ticket `decision` принимает то же file-backed JSON с одним опциональным ключом `category: technical|product`. `technical` (bookkeeping: File Mapping, `@file/@spec`-заголовки, форматирование, тексты, dependency hygiene) сразу пишется как `accepted` с provenance `[category: technical] [auto-closed: technical]` — операторская deviation-карточка не создаётся; `product`/поле отсутствует остаются `pending-operator`. `technical` никогда не выбирается догадкой по тексту и не может быть задан для semantic/product-изменения.
 - `decision` для implementation module `*.spec.md` принимает file-backed JSON без `--phase`: семь полей
   решения плюс `lintExemption: {file, checks}` (`where=file`, checks только `dbc/inventory`). Под тем же
   artifact lease создаёт canonical `MODULE_DECISION_LOG` proposal со статусом `pending-operator`;
@@ -434,6 +436,30 @@ cli/cmd/sdd-log/
 - **Why:** `sdd-verify` корректно и атомарно записывал доказательство, но статус фазы, DONE и Handoff оставались ручными независимыми правками. В живом прогоне receipt P1 существовал, однако P1 оставался `[ ]`, поэтому общий dependency preflight законно блокировал P2. `sdd-log complete` не совмещён с verifier: receipt остаётся отдельным наблюдаемым результатом реальных гейтов. Следующий вызов лишь проверяет этот receipt и одним fail-closed переходом закрывает три CLI-owned точки фазы.
 - **Rejected:** автоматически отмечать фазу внутри `sdd-verify` — это смешивает механическое доказательство с семантическим Handoff, которого verifier не знает.
 - **Risk accepted:** два CLI-вызова остаются, но между ними фаза честно остаётся незавершённой; второй вызов не может частично закрыть её.
+
+### D-SL007 — Technical deviations авто-принимаются по явному `category: technical`, без карточки оператору (P2)
+
+- **Status:** active
+- **Why:** в живом прогоне оператор выбирал `accepted/rework/rolled-back` для bookkeeping-записи (File Mapping и `@file/@spec`-заголовки). Это не решение о продукте: выбор восстанавливается из гейта и спеки, а оператор не должен тратить вердикт на механику. Явный маркер в payload — единственная надёжная классификация: прозу (`где:`, тип правки) нельзя угадывать, иначе semantic-изменение может тихо проскочить.
+- **Decision:** опциональный ключ payload `category: technical|product` (см. `EXECUTION_DECISION_KEYS` + `DECISION_CATEGORY_KEY`). `technical` пишет запись сразу `accepted` с `[category: technical] [auto-closed: technical]`; Handoff-ссылка и freshness-нормализация продолжают работать, потому что `verify: …` остаётся последним полем перед маркером. `product`/отсутствие поля сохраняют текущий `pending-operator`. В authoring-логе тот же маркер ставится человеком/агентом в тексте и закрывается D-SL008.
+- **Rejected:** эвристика по типу правки/тексту (`File Mapping` в `where`, слова «форматирование») — ненадёжна и может авто-принять semantic-изменение; отдельный новый verdict-токен для technical — ломает закрытый словарь и Handoff-контракт.
+- **Risk accepted:** автор может ошибочно поставить `technical` на semantic-изменение; маркер остаётся в Decision Log, поэтому ошибка видна в аудите, а не молча принята. `deviation-auto-close` бесплатно закрывает только уже помеченные записи.
+
+### D-SL008 — Mechanical auto-close superseded/obsolete/technical `pending-operator` (P3)
+
+- **Status:** active
+- **Why:** висящие `pending-operator` от устаревших/технических записей (IB-DL-15 superseded, IB-DL-16 политика покрытия) закрывал оператор вручную, хотя статус выводится из истории решений: запись либо заменена более поздней, либо это bookkeeping. Требование «не угадывать по тексту» выполняется явными маркерами.
+- **Decision:** режим `deviation-auto-close` закрывает `pending-operator` записи с маркером `[category: technical]` → `accepted`, `[superseded: <D-id>]`/`[superseded-by: <D-id>]`/`[obsolete]` → `rolled-back`, добавляя `[auto-closed: <reason>]`; владельцы логики — ticket/module/tasks-index, как у `deviation-verdict`. Приоритет при нескольких маркерах: superseded → obsolete → technical. `sdd-check` для такой открытой записи печатает `SDD_DEVIATION_VERDICT_MISSING` с точной командой `deviation-auto-close` (severity по-прежнему ERROR у DONE, пока механический шаг не выполнен).
+- **Rejected:** авто-закрытие по прозе («устарело», «заменено») — ровно тот класс догадок, который запрещён; закрытие при парсинге/чтении (без явного CLI-перехода) — скрытая мутация без наблюдаемого шага и без provenance.
+- **Risk accepted:** маркер может быть поставлен ошибочно; provenance `[auto-closed: …]` и исходный текст сохраняются, поэтому аудит видит причину закрытия. Повторный вызов byte-idempotent.
+
+### D-SL009 — Известный tool-gap даёт PASS-ссылку, а не операторский `PASS_RISK` (P5)
+
+- **Status:** active
+- **Why:** `PASS_RISK` за известное ограничение инструмента (N6, обратная опись Rust) заставлял оператора подписывать риск заказчика, хотя это tool fact с уже заведённой задачей. Процесс должен сам связать аудит с задачей на инструмент, а не просить владельца продукта.
+- **Decision:** проект ведёт tracked-реестр `gennady.tool-gaps.json` (`{version:1, gaps:[{id,title,status,tracking}]}`). Audit-verdict `PASS_RISK`/`ENVIRONMENT_GATE_UNAVAILABLE` с явным `[tool-gap: <id>]` при зарегистрированном `open|tracked` gap нормализуется в `PASS [tool-gap: <id>]`; `tracking` попадает в receipt-вывод, а durable link — сам receipt на владеющей спеке. Незарегистрированный/`resolved` id и malformed реестр отклоняются без записи (риск остаётся операторским), а verdict без маркера пишется как раньше — это и есть единственный путь «оператор подтверждает риск». Реестр читается fail-closed в `shared/sdd/tool-gap.ts`.
+- **Rejected:** операторская подпись для любого `PASS_RISK` — воспроизводит P5; автоматически заводить issue в трекере — у CLI нет авторитетного трекера, а `tracking` в реестре и есть durable-ссылка на задачу; угадывать gap по тексту — запрещено, нужен явный id.
+- **Risk accepted:** проект может зарегистрировать gap, который на деле уже закрыт, и получить ложный PASS — поэтому `status: resolved` отклоняется, а реальность gap проверяется аудитом (реестр — декларация, не доказательство). Receipt остаётся видимым в Decision Log/аудите как `[tool-gap: …]`.
 
 </details>
 <!--/SECTION:MODULE_DECISION_LOG-->
