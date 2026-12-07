@@ -278,7 +278,7 @@ describe('deterministic technical/superseded deviations need no operator verdict
     const input = [
       '<!--SECTION:DECISION_LOG-->',
       'DEM-DL-1 2026-09-22 — header added (почему: gate needs it) [category: technical] [verdict: pending-operator]',
-      'DEM-DL-2 2026-09-22 — old choice (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-9]',
+      'DEM-DL-2 2026-09-22 — old choice (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-4]',
       'DEM-DL-3 2026-09-22 — stale choice (почему: gone) [verdict: pending-operator] [obsolete]',
       'DEM-DL-4 2026-09-22 — product choice (почему: semantic) [verdict: pending-operator]',
       'DEM-DL-5 2026-09-22 — already closed (почему: kept) [verdict: rework] [category: technical]',
@@ -312,6 +312,65 @@ describe('deterministic technical/superseded deviations need no operator verdict
       assert.deepEqual(again.closed, []);
       assert.equal(again.content, closed.content);
     }
+  });
+
+  it('honours [superseded: <D-id>] only when it resolves to a DIFFERENT existing entry of the same log', () => {
+    const input = [
+      '<!--SECTION:DECISION_LOG-->',
+      'DEM-DL-1 2026-09-22 — dangling target (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-99]',
+      'DEM-DL-2 2026-09-22 — self target (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-2]',
+      'DEM-DL-3 2026-09-22 — malformed target (почему: replaced) [verdict: pending-operator] [superseded: not-a-decision-id]',
+      'DEM-DL-4 2026-09-22 — real target (почему: current) [verdict: accepted]',
+      'DEM-DL-5 2026-09-22 — valid supersession (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-4]',
+      '<!--/SECTION:DECISION_LOG-->',
+    ].join('\n');
+    const result = autoCloseDeviationRecords(input);
+    assert.ok(result.ok);
+    if (!result.ok) return;
+    assert.deepEqual(result.closed, [
+      { id: 'DEM-DL-5', reason: 'superseded', verdict: 'rolled-back' },
+    ]);
+    assert.deepEqual(
+      result.skipped.map((entry) => entry.id),
+      ['DEM-DL-1', 'DEM-DL-2', 'DEM-DL-3']
+    );
+    for (const skipped of result.skipped) assert.match(skipped.reason, /does not resolve/);
+    const verdicts = new Map(
+      parseDeviationRecords(result.content).map((record) => [record.id, record.verdict])
+    );
+    assert.equal(verdicts.get('DEM-DL-1'), 'pending-operator');
+    assert.equal(verdicts.get('DEM-DL-2'), 'pending-operator');
+    assert.equal(verdicts.get('DEM-DL-3'), 'pending-operator');
+    assert.equal(verdicts.get('DEM-DL-5'), 'rolled-back');
+  });
+
+  it('refuses payload prose that would smuggle an auto-close marker', () => {
+    const base = ticket('[ ] TODO', 'pending-operator');
+    for (const patch of [
+      { what: 'File Mapping [category: technical]' },
+      { why: 'replaced [superseded: DEM-DL-9]' },
+      { evidence: 'gone [obsolete]' },
+      { alternative: 'x [category: product]' },
+    ]) {
+      const rejected = appendExecutionDecision(base, decisionPayload(patch), 'P1', '2026-12-07');
+      assert.equal(rejected.ok, false, JSON.stringify(patch));
+      if (!rejected.ok) assert.match(rejected.detail, /reserved markup/);
+    }
+    const moduleRejected = appendModuleLintExemptionDecision(
+      '<!--SECTION:MODULE_DECISION_LOG-->\n<!--/SECTION:MODULE_DECISION_LOG-->\n',
+      {
+        id: 'DEM-DL-1',
+        what: 'Keep registry [category: technical]',
+        why: 'Closed constants data',
+        where: 'src/[registry].ts',
+        evidence: 'Read the closed registry',
+        alternative: 'Unrelated rewrite',
+        verify: 'Compiler and tests still required',
+        lintExemption: { file: 'src/[registry].ts', checks: ['dbc'] },
+      },
+      '2026-11-02'
+    );
+    assert.equal(moduleRejected.ok, false);
   });
 
   it('diagnoses an auto-closable open record with the mechanical command and blocks DONE until run', () => {

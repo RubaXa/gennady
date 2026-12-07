@@ -29,15 +29,90 @@ type ToolGapAuditClassification =
   | { kind: 'not-tool-gap' }
   | { kind: 'known'; gap: KnownToolGap; normalizedVerdict: string }
   | { kind: 'unknown'; gapId: string }
-  | { kind: 'resolved'; gapId: string };
+  | { kind: 'resolved'; gapId: string }
+  | { kind: 'malformed'; detail: string }
+  | { kind: 'invalid-context'; detail: string }
+  | { kind: 'residual-risk'; gapId: string; detail: string };
 
-/** @purpose Audited verdict prefixes that a known tool-gap may legitimately explain. */
-const TOOL_GAP_VERDICT_PREFIXES = ['PASS_RISK', 'ENVIRONMENT_GATE_UNAVAILABLE'] as const;
-/** @purpose Bracketed marker an audit verdict carries when a registered gap caused the risk. */
-const TOOL_GAP_BRACKET_RE = /\[tool-gap:\s*([A-Za-z][A-Za-z0-9._-]*)\]/i;
-/** @purpose Bare marker form (`tool-gap: N6`) with an exact token boundary. */
-const TOOL_GAP_BARE_RE = /(?:^|[\s(])tool-gap:\s*([A-Za-z][A-Za-z0-9._-]*)(?=$|[\s,;:.()\]])/i;
+/** @purpose Audited verdict prefixes a known tool-gap may legitimately explain as a gate risk. */
+export const TOOL_GAP_VERDICT_PREFIXES = ['PASS_RISK', 'ENVIRONMENT_GATE_UNAVAILABLE'] as const;
 const TOOL_GAP_ID_RE = /^[A-Za-z][A-Za-z0-9._-]*$/;
+const TOOL_GAP_TOKEN_RE = /tool-gap:/i;
+
+/** @purpose Where a parsed `tool-gap:` marker occurs and what id it carries. */
+type ParsedToolGapMarker =
+  | { status: 'absent' }
+  | { status: 'malformed'; detail: string }
+  | { status: 'ok'; id: string; start: number; end: number };
+
+/**
+ * @purpose Parse the explicit tool-gap marker out of an audit verdict without trusting it.
+ * @invariant A marker-shaped token that does not yield one canonical id is `malformed`, never absent:
+ *   fail-open on a broken marker would let an unknown risk masquerade as a known gap.
+ * @param text Trimmed audit verdict.
+ * @returns Absent, malformed, or the exact id span for residual-risk accounting.
+ */
+function parseToolGapMarker(text: string): ParsedToolGapMarker {
+  const bracket = /\[tool-gap:\s*([^\]\r\n]*)\]/i.exec(text);
+  if (bracket) {
+    const id = (bracket[1] ?? '').trim();
+    if (!TOOL_GAP_ID_RE.test(id))
+      return {
+        status: 'malformed',
+        detail: `tool-gap marker must be [tool-gap: <id>] with one canonical gap id, got "${id}"`,
+      };
+    return { status: 'ok', id, start: bracket.index, end: bracket.index + bracket[0].length };
+  }
+  const bare = /(?:^|[\s(])(tool-gap:\s*([A-Za-z0-9._-]+))(?=$|[\s,;:.()\]])/i.exec(text);
+  if (bare) {
+    const id = bare[2] ?? '';
+    if (!TOOL_GAP_ID_RE.test(id))
+      return {
+        status: 'malformed',
+        detail: `tool-gap marker needs one canonical gap id, got "${id}"`,
+      };
+    const markerText = bare[1] ?? '';
+    const start = text.indexOf(markerText, bare.index);
+    return { status: 'ok', id, start, end: start + markerText.length };
+  }
+  if (TOOL_GAP_TOKEN_RE.test(text))
+    return {
+      status: 'malformed',
+      detail: 'tool-gap marker must be [tool-gap: <id>] with one canonical gap id',
+    };
+  return { status: 'absent' };
+}
+
+/**
+ * @purpose Whether a verdict is one of the gate-risk outcomes a known tool-gap can explain.
+ * @param verdict Candidate audit verdict.
+ * @returns True for an exact `PASS_RISK`/`ENVIRONMENT_GATE_UNAVAILABLE` prefix (never clean PASS/FAIL).
+ */
+export function isGateRiskVerdict(verdict: string): boolean {
+  const trimmed = verdict.trim();
+  return TOOL_GAP_VERDICT_PREFIXES.some((prefix) =>
+    new RegExp(`^${prefix}(?:$|[\\s:\\[_])`, 'i').test(trimmed)
+  );
+}
+
+/**
+ * @purpose Remove the marker and the verdict prefix from a verdict to find any residual risk text.
+ * @invariant Residual means "something the operator might need to acknowledge beyond the known gap";
+ *   it must never be silently dropped by normalisation.
+ * @param verdict Trimmed verdict.
+ * @param marker Parsed marker span.
+ * @returns Remaining text, or '' when the verdict is exactly `<prefix> [tool-gap: <id>]`.
+ */
+function residualRiskText(
+  verdict: string,
+  marker: Extract<ParsedToolGapMarker, { status: 'ok' }>
+): string {
+  const withoutMarker = `${verdict.slice(0, marker.start)} ${verdict.slice(marker.end)}`;
+  return withoutMarker
+    .replace(/^(?:PASS_RISK|ENVIRONMENT_GATE_UNAVAILABLE|PASS)\b/i, '')
+    .replace(/^[\s:;,.]+/, '')
+    .trim();
+}
 
 /**
  * @purpose Validate one parsed registry entry without trusting the file.
@@ -111,12 +186,11 @@ export function readToolGapRegistry(
 }
 
 /**
- * @purpose Decide whether a `PASS_RISK`/`ENVIRONMENT_GATE_UNAVAILABLE` verdict is explained by a
- *   project-registered known tool-gap, without asking the operator to sign the tool's limitation.
- * @invariant Requires BOTH a gate-risk verdict prefix and an explicit `[tool-gap: <id>]` marker; prose
- *   is never guessed. A registered open gap with a tracking reference yields a deterministic PASS.
+ * @purpose Decide how one audit verdict relates to the project-registered known tool-gaps.
+ * @invariant Every marker is validated in ANY verdict (including PASS); unknown/resolved/malformed/
+ *   residual never becomes a silent tool-gap PASS, and prose is never classified.
  * @param verdict Verdict text the audit worker returned.
- * @param gaps Gaps declared by the project registry.
+ * @param gaps Gaps declared by the project registry (ignored when the verdict has no marker).
  * @returns Classification plus the exact normalized verdict for a known gap.
  */
 export function classifyToolGapAuditVerdict(
@@ -124,19 +198,26 @@ export function classifyToolGapAuditVerdict(
   gaps: readonly KnownToolGap[]
 ): ToolGapAuditClassification {
   const trimmed = verdict.trim();
-  const prefixMatches = TOOL_GAP_VERDICT_PREFIXES.some((prefix) =>
-    new RegExp(`^${prefix}(?:$|[\\s:\\[_])`, 'i').test(trimmed)
-  );
-  if (!prefixMatches) return { kind: 'not-tool-gap' };
-  // A bracketed marker must be well formed as a whole; only when no bracket is present is the bare
-  // form accepted, so `[tool-gap: not a valid id]` can never be truncated into a bogus id.
-  const gapId = /\[tool-gap:/i.test(trimmed)
-    ? TOOL_GAP_BRACKET_RE.exec(trimmed)?.[1]
-    : TOOL_GAP_BARE_RE.exec(trimmed)?.[1];
-  if (!gapId) return { kind: 'not-tool-gap' };
-  const gap = gaps.find((candidate) => candidate.id === gapId);
-  if (!gap) return { kind: 'unknown', gapId };
-  if (gap.status === 'resolved') return { kind: 'resolved', gapId };
-  const normalized = `PASS [tool-gap: ${gap.id}]`;
-  return { kind: 'known', gap, normalizedVerdict: normalized };
+  const marker = parseToolGapMarker(trimmed);
+  if (marker.status === 'absent') return { kind: 'not-tool-gap' };
+  if (marker.status === 'malformed') return { kind: 'malformed', detail: marker.detail };
+  const gateRisk = isGateRiskVerdict(trimmed);
+  const cleanPass = /^PASS(?:$|[\s:])/i.test(trimmed);
+  if (!gateRisk && !cleanPass)
+    return {
+      kind: 'invalid-context',
+      detail:
+        'a [tool-gap: <id>] marker is only valid on PASS, PASS_RISK or ENVIRONMENT_GATE_UNAVAILABLE',
+    };
+  const residual = residualRiskText(trimmed, marker);
+  if (residual !== '')
+    return {
+      kind: 'residual-risk',
+      gapId: marker.id,
+      detail: `verdict carries residual risk "${residual}" beyond known tool-gap "${marker.id}"; record it without a tool-gap marker so the operator can acknowledge it`,
+    };
+  const gap = gaps.find((candidate) => candidate.id === marker.id);
+  if (!gap) return { kind: 'unknown', gapId: marker.id };
+  if (gap.status === 'resolved') return { kind: 'resolved', gapId: marker.id };
+  return { kind: 'known', gap, normalizedVerdict: `PASS [tool-gap: ${gap.id}]` };
 }

@@ -5,7 +5,10 @@
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { sandboxExecTestOptions } from '../../../shared/common/sandbox-exec-capability.ts';
+import {
+  sandboxExecCapability,
+  sandboxExecTestOptions,
+} from '../../../shared/common/sandbox-exec-capability.ts';
 
 /** @purpose Materialize a host-owned shell boundary outside worker write zones; not a general OS sandbox framework.
  * @param options Exact host-owned paths and a minimal executable search path, never provider credentials.
@@ -41,6 +44,11 @@ export function createExecutionShellCarrier(options: {
   const sandbox = sandboxExecTestOptions();
   if (sandbox.skip !== false)
     throw new Error(`A real nested sandbox is required but ${String(sandbox.skip)}`);
+  // A probe `failure` (not EPERM) is not an excusable test skip: abort instead of materializing a
+  // wrapper whose every invocation would die.
+  const capability = sandboxExecCapability();
+  if (!capability.available)
+    throw new Error(`A real nested sandbox is required but ${capability.reason}`);
   mkdirSync(options.directory, { recursive: true, mode: 0o700 });
   const home = realpathSync(options.hostHome);
   const reads = [...new Set(options.allowedReadRoots.map((root) => realpathSync(root)))];

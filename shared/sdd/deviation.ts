@@ -58,6 +58,15 @@ const EXECUTION_DECISION_KEYS = [
 ] as const;
 /** @purpose Optional payload selector making a deterministic bookkeeping choice, never a verdict. */
 const DECISION_CATEGORY_KEY = 'category';
+/**
+ * @purpose Reserved Decision Log markup a free-text payload field may never carry.
+ * @invariant Payload prose cannot inject a verdict or an auto-close marker: only the CLI owns those
+ *   tokens, so `what/why/...` containing `[category:`/`[superseded`/`[obsolete` is rejected.
+ */
+const RESERVED_DECISION_MARKUP_RE =
+  /[\x00-\x1f\x7f\u2028\u2029]|\[verdict:|\[category:|\[superseded(?:-by)?:|\[obsolete|<!--|-->/i;
+const RESERVED_DECISION_MARKUP_DETAIL =
+  'non-empty single line without reserved markup (verdict/category/superseded/obsolete markers are CLI-owned)';
 
 /**
  * @purpose Resolve exactly one canonical Decision Log record, counting even untyped same-ID entries.
@@ -150,15 +159,8 @@ export function appendExecutionDecision(
     return { ok: false, detail: 'decision category must be exactly technical | product' };
   for (const key of EXECUTION_DECISION_KEYS) {
     const field = value[key];
-    if (
-      typeof field !== 'string' ||
-      !field.trim() ||
-      /[\x00-\x1f\x7f\u2028\u2029]|\[verdict:|<!--|-->/i.test(field)
-    )
-      return {
-        ok: false,
-        detail: `decision ${key} must be a non-empty single line without reserved markup`,
-      };
+    if (typeof field !== 'string' || !field.trim() || RESERVED_DECISION_MARKUP_RE.test(field))
+      return { ok: false, detail: `decision ${key} must be a ${RESERVED_DECISION_MARKUP_DETAIL}` };
   }
   const decision = value as ExecutionDecision;
   if (
@@ -261,11 +263,7 @@ function moduleLintDecision(raw: unknown): ModuleLintDecision | null {
     return null;
   for (const key of EXECUTION_DECISION_KEYS) {
     const field = value[key];
-    if (
-      typeof field !== 'string' ||
-      !field.trim() ||
-      /[\x00-\x1f\x7f\u2028\u2029]|\[verdict:|<!--|-->/i.test(field)
-    )
+    if (typeof field !== 'string' || !field.trim() || RESERVED_DECISION_MARKUP_RE.test(field))
       return null;
   }
   if (
@@ -479,26 +477,63 @@ export type AutoClosedDeviation = {
   verdict: DeviationVerdict;
 };
 
+/** @purpose One deterministic marker that could not authorise a close, kept pending for the operator. */
+export type AutoCloseSkippedDeviation = {
+  /** @purpose Canonical Decision Log entry ID that stays `pending-operator`. */
+  id: string;
+  /** @purpose Why the marker did not authorise a mechanical close. */
+  reason: string;
+};
+
 /**
  * @purpose Mechanically close every deterministically closable pending deviation in one owner log.
- * @invariant Only explicit markers authorise a write; the edit changes just the verdict token and adds
- *   the `[auto-closed: <reason>]` provenance marker. A record with no marker stays untouched and open.
+ * @invariant Only explicit markers write; a superseded target must resolve to a different entry of
+ *   the same log, otherwise the record stays pending and is reported as skipped.
  * @param content Full owner markdown (ticket, module spec or tasks index).
  * @param [target] Explicit log owner; tickets stay the default.
- * @returns Updated bytes plus the closed records, or a fail-closed ambiguity diagnostic.
+ * @returns Updated bytes plus closed/skipped records, or a fail-closed ambiguity diagnostic.
  */
 export function autoCloseDeviationRecords(
   content: string,
   target: DeviationLogTarget = 'ticket'
-): { ok: true; content: string; closed: AutoClosedDeviation[] } | { ok: false; detail: string } {
+):
+  | {
+      ok: true;
+      content: string;
+      closed: AutoClosedDeviation[];
+      skipped: AutoCloseSkippedDeviation[];
+    }
+  | { ok: false; detail: string } {
   const selected = decisionLines(content, target);
   if (!selected)
     return { ok: false, detail: `deviation log for ${target} is missing or ambiguous` };
+  const logEntryIds = new Set(
+    selected
+      .map(({ text }) => DECISION_LOG_LINE_ID_RE.exec(text)?.[1])
+      .filter((id): id is string => id !== undefined && DL_ID_GRAMMAR.test(id))
+  );
   const records = parseDeviationRecords(content, target).filter(deviationIsAutoCloseable);
   const lines = content.split('\n');
   const closed: AutoClosedDeviation[] = [];
+  const skipped: AutoCloseSkippedDeviation[] = [];
   for (const record of records) {
-    const verdict = autoCloseVerdict(record.autoCloseReason as DeviationAutoCloseReason);
+    const reason = record.autoCloseReason as DeviationAutoCloseReason;
+    if (reason === 'superseded') {
+      const targetId = record.supersededBy;
+      const resolves =
+        targetId !== undefined &&
+        DL_ID_GRAMMAR.test(targetId) &&
+        targetId !== record.id &&
+        logEntryIds.has(targetId);
+      if (!resolves) {
+        skipped.push({
+          id: record.id,
+          reason: `superseded target ${targetId ?? '(missing)'} does not resolve to a different Decision Log entry in this log`,
+        });
+        continue;
+      }
+    }
+    const verdict = autoCloseVerdict(reason);
     const verdictTokens = record.text.match(/\[verdict:/g)?.length ?? 0;
     const lineEntries = selected.filter(
       ({ text }) => DECISION_LOG_LINE_ID_RE.exec(text)?.[1] === record.id
@@ -514,13 +549,14 @@ export function autoCloseDeviationRecords(
       /\[verdict:\s*[^\]\r\n]+\]/,
       `${marker}[verdict: ${verdict}]`
     );
-    closed.push({
-      id: record.id,
-      reason: record.autoCloseReason as DeviationAutoCloseReason,
-      verdict,
-    });
+    closed.push({ id: record.id, reason, verdict });
   }
-  return { ok: true, content: closed.length ? lines.join('\n') : content, closed };
+  return {
+    ok: true,
+    content: closed.length ? lines.join('\n') : content,
+    closed,
+    skipped,
+  };
 }
 
 /**

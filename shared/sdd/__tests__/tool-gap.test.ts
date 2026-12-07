@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import {
   classifyToolGapAuditVerdict,
+  isGateRiskVerdict,
   readToolGapRegistry,
   TOOL_GAP_REGISTRY_FILE,
   type KnownToolGap,
@@ -33,6 +34,7 @@ describe('known tool-gap registry', () => {
     writeFileSync(join(dir, TOOL_GAP_REGISTRY_FILE), JSON.stringify(value), 'utf8');
 
   it('treats an absent registry as an empty declaration', () => {
+    rmSync(join(dir, TOOL_GAP_REGISTRY_FILE), { force: true });
     const result = readToolGapRegistry(dir);
     assert.deepEqual(result, { ok: true, gaps: [], present: false });
   });
@@ -64,11 +66,19 @@ describe('known tool-gap registry', () => {
 });
 
 describe('audit verdict classification against known tool-gaps', () => {
-  it('normalizes a gate-risk verdict from a registered open gap to an explicit PASS link', () => {
+  it('recognises only exact gate-risk prefixes', () => {
+    for (const verdict of ['PASS_RISK', 'PASS_RISK [tool-gap: N6]', 'ENVIRONMENT_GATE_UNAVAILABLE'])
+      assert.equal(isGateRiskVerdict(verdict), true, verdict);
+    for (const verdict of ['PASS', 'PASS [tool-gap: N6]', 'FAIL', 'PASS_WITH_ACKNOWLEDGED_RISKS'])
+      assert.equal(isGateRiskVerdict(verdict), false, verdict);
+  });
+
+  it('normalizes a registered open gap in gate-risk AND clean PASS verdicts', () => {
     for (const verdict of [
       'PASS_RISK [tool-gap: N6]',
       'ENVIRONMENT_GATE_UNAVAILABLE [tool-gap: N6]',
-      'PASS_RISK tool-gap: N6: reverse inventory missing',
+      'PASS [tool-gap: N6]',
+      'PASS_RISK tool-gap: N6',
     ]) {
       const classification = classifyToolGapAuditVerdict(verdict, [open]);
       assert.equal(classification.kind, 'known', verdict);
@@ -79,23 +89,59 @@ describe('audit verdict classification against known tool-gaps', () => {
     }
   });
 
-  it('keeps an unregistered or already-resolved id in the operator decision path', () => {
-    assert.deepEqual(classifyToolGapAuditVerdict('PASS_RISK [tool-gap: N9]', [open]), {
+  it('validates the marker in a clean PASS, not only in gate-risk verdicts (fail-open regression)', () => {
+    // A1/A2: PASS [tool-gap: <unknown>] and PASS [tool-gap: <resolved>] must never pass silently.
+    assert.deepEqual(classifyToolGapAuditVerdict('PASS [tool-gap: N9]', [open]), {
       kind: 'unknown',
       gapId: 'N9',
     });
     assert.deepEqual(
-      classifyToolGapAuditVerdict('PASS_RISK [tool-gap: N6]', [{ ...open, status: 'resolved' }]),
+      classifyToolGapAuditVerdict('PASS [tool-gap: N6]', [{ ...open, status: 'resolved' }]),
       { kind: 'resolved', gapId: 'N6' }
     );
   });
 
-  it('never guesses a gap from prose or from a non-risk verdict', () => {
+  it('fails closed on a malformed marker or an invalid marker context', () => {
+    for (const verdict of [
+      'PASS [tool-gap: not a valid id]',
+      'PASS_RISK [tool-gap: ]',
+      'PASS_RISK tool-gap:',
+      'PASS tool-gap: N6 and more words',
+    ]) {
+      const classification = classifyToolGapAuditVerdict(verdict, [open]);
+      assert.ok(
+        classification.kind === 'malformed' || classification.kind === 'residual-risk',
+        `${verdict} => ${classification.kind}`
+      );
+    }
+    const fail = classifyToolGapAuditVerdict('FAIL [tool-gap: N6]', [open]);
+    assert.equal(fail.kind, 'invalid-context');
+  });
+
+  it('never drops residual risk beyond a known gap', () => {
+    for (const verdict of [
+      'PASS_RISK [tool-gap: N6] also unreachable test runner',
+      'ENVIRONMENT_GATE_UNAVAILABLE [tool-gap: N6]; network still down',
+      'PASS [tool-gap: N6] with an unrelated open risk',
+    ]) {
+      const classification = classifyToolGapAuditVerdict(verdict, [open]);
+      assert.equal(classification.kind, 'residual-risk', verdict);
+      if (classification.kind === 'residual-risk')
+        assert.match(classification.detail, /residual risk/);
+    }
+    assert.equal(
+      classifyToolGapAuditVerdict('PASS_RISK [tool-gap: N6].', [open]).kind,
+      'known',
+      'trailing punctuation is not residual risk'
+    );
+  });
+
+  it('never guesses a gap from prose or a marker-free verdict', () => {
     for (const verdict of [
       'PASS',
-      'FAIL missing Rust adapter (known gap N6)',
       'PASS_RISK reviewer accepted residual risk',
-      'PASS_RISK [tool-gap: not a valid id]',
+      'FAIL missing Rust adapter (known gap N6)',
+      'ENVIRONMENT_GATE_UNAVAILABLE network down',
     ]) {
       assert.deepEqual(classifyToolGapAuditVerdict(verdict, [open]), { kind: 'not-tool-gap' });
     }

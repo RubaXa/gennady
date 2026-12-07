@@ -33,6 +33,7 @@ import {
 import { prepareTechnicalReplan } from '../../../shared/sdd/technical-replan.ts';
 import {
   classifyToolGapAuditVerdict,
+  isGateRiskVerdict,
   readToolGapRegistry,
   TOOL_GAP_REGISTRY_FILE,
   type KnownToolGap,
@@ -390,11 +391,10 @@ async function runCommand(
     if (!GROUP_VERDICT_RE.test(verdict)) {
       return badInvocation('verdict must be a single line of at most 120 characters');
     }
-    // #region START_TOOL_GAP — a risk explained by a project-registered known tool-gap is a
-    // deterministic tool fact, not an operator signature: normalize it to PASS with an explicit
-    // link. An unregistered or resolved marker keeps the operator in the loop (fail closed).
+    // #region START_TOOL_GAP — validate the marker in ANY verdict; unknown/resolved/malformed/
+    // residual stays operator-owned, and a clean PASS without a marker never reads the registry.
     let linkedToolGap: KnownToolGap | null = null;
-    if (kind === 'audit') {
+    if (kind === 'audit' && (isGateRiskVerdict(verdict) || /tool-gap:/i.test(verdict))) {
       const registry = readToolGapRegistry(root);
       if (!registry.ok) {
         return groupReceiptError(
@@ -412,6 +412,18 @@ async function runCommand(
       } else if (classification.kind === 'resolved') {
         return groupReceiptError(
           `audit verdict cites tool-gap "${classification.gapId}", but ${TOOL_GAP_REGISTRY_FILE} marks it resolved. A resolved capability gap cannot excuse a red gate; re-audit and record the real verdict, or reopen the gap if it is still open.`
+        );
+      } else if (classification.kind === 'malformed') {
+        return groupReceiptError(
+          `audit verdict has an unusable tool-gap marker: ${classification.detail}`
+        );
+      } else if (classification.kind === 'invalid-context') {
+        return groupReceiptError(
+          `audit verdict cannot carry a known tool-gap: ${classification.detail}`
+        );
+      } else if (classification.kind === 'residual-risk') {
+        return groupReceiptError(
+          `audit verdict is not a known-gap-only pass: ${classification.detail}`
         );
       }
     }
@@ -528,22 +540,33 @@ async function runCommand(
     const path = resolved.identity.relative.split(sep).join('/');
     const autoClosed = autoCloseDeviationRecords(content, deviationLogTarget(path, content));
     if (!autoClosed.ok) return badInvocation(autoClosed.detail);
-    if (autoClosed.closed.length === 0) {
+    if (autoClosed.closed.length === 0 && autoClosed.skipped.length === 0) {
       return {
         ok: true,
         text: `[sdd-log] no auto-closable deviations in ${displayPath} (no pending record carries an explicit technical/superseded/obsolete marker); no operator verdict is needed for such records.`,
       };
     }
-    const written = writeProvenRepoFile(resolved.identity, autoClosed.content);
-    if (!written.ok) return fileError(displayPath);
-    const lines = autoClosed.closed.map(
+    if (autoClosed.closed.length > 0) {
+      const written = writeProvenRepoFile(resolved.identity, autoClosed.content);
+      if (!written.ok) return fileError(displayPath);
+    }
+    const closedLines = autoClosed.closed.map(
       (closed) => `  ${closed.id} → ${closed.verdict} (${closed.reason})`
+    );
+    const skippedLines = autoClosed.skipped.map(
+      (skipped) => `  NOT closed: ${skipped.id} — ${skipped.reason}; it stays pending-operator`
     );
     return {
       ok: true,
       text: [
-        `[sdd-log] auto-closed ${autoClosed.closed.length} deterministic deviation(s) in ${displayPath}; no operator verdict was recorded:`,
-        ...lines,
+        `[sdd-log] auto-closed ${autoClosed.closed.length} deterministic deviation(s) in ${displayPath}; no operator verdict was recorded for them:`,
+        ...closedLines,
+        ...(autoClosed.skipped.length > 0
+          ? [
+              `[sdd-log] ${autoClosed.skipped.length} marker(s) did not resolve and stay pending-operator (an operator verdict card remains):`,
+              ...skippedLines,
+            ]
+          : []),
       ].join('\n'),
     };
   }
