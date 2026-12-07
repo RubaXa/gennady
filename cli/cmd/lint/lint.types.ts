@@ -212,3 +212,6 @@ export const ERR_CLI_LINT_RUST_TOOLCHAIN = 'ERR_CLI_LINT_RUST_TOOLCHAIN' as cons
 
 /** @purpose A selected `.rs` file belongs to no Cargo package/workspace, so it cannot be observed. */
 export const ERR_CLI_LINT_RUST_MANIFEST = 'ERR_CLI_LINT_RUST_MANIFEST' as const;
+
+/** @purpose A selected `.rs` file exists but no crate module graph reaches it, so clippy never compiles it. */
+export const ERR_CLI_LINT_RUST_MODULE_GRAPH = 'ERR_CLI_LINT_RUST_MODULE_GRAPH' as const;

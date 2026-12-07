@@ -913,6 +913,9 @@ function removeCheckpoint(checkpoint: Checkpoint): void {
   fs.rmSync(checkpoint.directory, { recursive: true, force: true });
 }
 
+const CHECKPOINT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @purpose Parse a durable guard lock, rejecting any value that cannot be rendered safely. */
 function parseLock(lockPath: string): WorkspaceLock | null {
   try {
     const value = JSON.parse(fs.readFileSync(lockPath, 'utf-8')) as Partial<WorkspaceLock>;
@@ -921,6 +924,9 @@ function parseLock(lockPath: string): WorkspaceLock | null {
       typeof value.pid !== 'number' ||
       typeof value.root !== 'string' ||
       typeof value.checkpointId !== 'string' ||
+      // The checkpoint id becomes a path segment in the operator-facing cleanup command; a crafted
+      // value such as `../..` must make the lock unreadable instead of rendering `rm -rf` traversal.
+      !CHECKPOINT_ID.test(value.checkpointId) ||
       (value.mode !== undefined &&
         value.mode !== 'workspace' &&
         value.mode !== 'staged-candidate') ||
@@ -1351,7 +1357,7 @@ export function acquireWorkspaceGuard(
       kind: 'error',
       error: problem(
         'VERIFY_WORKSPACE_NOT_GIT',
-        `workspace guard requires a git repository: ${String(error)}`
+        `workspace guard requires a git repository: ${sanitizeErrorText(requestedRoot, requestedRoot, error)}`
       ),
     };
   }
@@ -1406,7 +1412,7 @@ export function acquireWorkspaceGuard(
     } catch (error) {
       return problem(
         'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
-        `cannot prove staged candidate identity: ${String(error)}`
+        `cannot prove staged candidate identity: ${sanitizeErrorText(root, gitDirectory, error)}`
       );
     }
   };
@@ -1495,7 +1501,7 @@ export function acquireWorkspaceGuard(
     } catch (error) {
       return problem(
         'VERIFY_WORKSPACE_RESTORE_FAILED',
-        `checkpoint integrity failed before restore; workspace and index were not touched, lock retained for retry: ${String(error)}`
+        `checkpoint integrity failed before restore; workspace and index were not touched, lock retained for retry: ${sanitizeErrorText(root, gitDirectory, error)}`
       );
     }
     try {
@@ -1528,7 +1534,7 @@ export function acquireWorkspaceGuard(
     } catch (error) {
       return problem(
         'VERIFY_WORKSPACE_REPOSITORY_MUTATION',
-        `cannot prove repository refs/HEAD identity; workspace and index were not touched, lock/checkpoint retained for operator recovery: ${String(error)}`
+        `cannot prove repository refs/HEAD identity; workspace and index were not touched, lock/checkpoint retained for operator recovery: ${sanitizeErrorText(root, gitDirectory, error)}`
       );
     }
     try {
@@ -1544,7 +1550,7 @@ export function acquireWorkspaceGuard(
     } catch (error) {
       return problem(
         'VERIFY_WORKSPACE_RESTORE_FAILED',
-        `failed to restore exact workspace checkpoint; lock retained for retry: ${String(error)}`
+        `failed to restore exact workspace checkpoint; lock retained for retry: ${sanitizeErrorText(root, gitDirectory, error)}`
       );
     }
   };
@@ -1581,7 +1587,7 @@ export function acquireWorkspaceGuard(
           kind: 'error',
           error: problem(
             'VERIFY_WRITE_BOUNDARY_UNSAFE',
-            `unsafe write boundary for ${step.id}: ${String(error)}`
+            `unsafe write boundary for ${step.id}: ${sanitizeErrorText(root, gitDirectory, error)}`
           ),
         };
       }
@@ -1614,7 +1620,7 @@ export function acquireWorkspaceGuard(
           kind: 'error',
           error: problem(
             'VERIFY_WORKSPACE_REPOSITORY_MUTATION',
-            `cannot capture repository refs before step ${step.id}: ${String(error)}`
+            `cannot capture repository refs before step ${step.id}: ${sanitizeErrorText(root, gitDirectory, error)}`
           ),
         };
       }
@@ -1652,7 +1658,7 @@ export function acquireWorkspaceGuard(
           mutations: [],
           error: problem(
             'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
-            `cannot inspect step mutations: ${String(error)}`
+            `cannot inspect step mutations: ${sanitizeErrorText(root, gitDirectory, error)}`
           ),
           restored: true,
         };
@@ -1752,7 +1758,7 @@ export function acquireWorkspaceGuard(
       kind: 'error',
       error: problem(
         'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
-        `cannot capture the initial workspace checkpoint: ${String(error)}`
+        `cannot capture the initial workspace checkpoint: ${sanitizeErrorText(root, gitDirectory, error)}`
       ),
     };
   }

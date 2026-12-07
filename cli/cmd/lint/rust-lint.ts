@@ -11,6 +11,7 @@ import {
   ERR_CLI_LINT_RUSTFMT,
   ERR_CLI_LINT_RUST_CLIPPY,
   ERR_CLI_LINT_RUST_MANIFEST,
+  ERR_CLI_LINT_RUST_MODULE_GRAPH,
   ERR_CLI_LINT_RUST_TOOLCHAIN,
   type LintError,
 } from './lint.types.ts';
@@ -109,11 +110,16 @@ type CargoContext =
     }
   | { readonly error: string };
 
+type CargoMetadataTarget = {
+  readonly src_path?: string;
+};
+
 type CargoMetadataPackage = {
   readonly name?: string;
   readonly edition?: string;
   readonly id?: string;
   readonly manifest_path?: string;
+  readonly targets?: readonly CargoMetadataTarget[];
 };
 
 type CargoMetadata = {
@@ -385,21 +391,28 @@ export function cargoContextFor(
 
 /**
  * @purpose Pick the formatted text of one file from `rustfmt --emit stdout` sectioned output.
- * @invariant Each emitted section starts with an absolute `<path>:` header; only the section whose
- *   canonical path equals the selected file is written back, never another module's text.
+ * @invariant A header is the selected or an existing path; header-shaped content stays content.
+ *   Only the selected section is written; a missing/foreign section yields null (typed error), never truncation.
  * @param stdout Captured `--emit stdout` output.
  * @param file Selected absolute Rust file.
- * @returns Formatted text with a trailing newline, or null when the section is absent.
+ * @returns Formatted text with a trailing newline, or null when the single section is absent/foreign.
  */
 function selectFormattedSection(stdout: string, file: string): string | null {
+  const lines = stdout.split('\n');
   const sections: { path: string; lines: string[] }[] = [];
   let current: { path: string; lines: string[] } | null = null;
-  for (const line of stdout.split('\n')) {
+  for (const line of lines) {
     const header = /^(\/.*):$/.exec(line.trim());
     if (header !== null) {
-      current = { path: normalizePath(header[1]!), lines: [] };
-      sections.push(current);
-      continue;
+      const candidate = normalizePath(header[1]!);
+      // A real emitted header names the selected file or an existing source file (a child module
+      // rustfmt printed despite skip_children). A doc/comment line such as `/// Returns the answer:`
+      // trims to a header shape too, but its path does not exist — it is content, never a boundary.
+      if (candidate === file || existsSync(candidate)) {
+        current = { path: candidate, lines: [] };
+        sections.push(current);
+        continue;
+      }
     }
     if (current !== null) {
       if (current.lines.length === 0 && line === '') continue;
@@ -678,6 +691,113 @@ function clippyArgs(
 }
 
 /**
+ * @purpose Collect the crate-root files of one Cargo package.
+ * @invariant Prefers `cargo metadata` targets; falls back to conventional layout so a metadata
+ *   failure never invents a graph and never reports a reachable file as orphaned.
+ * @param context Owning Cargo package facts.
+ * @param executor Process port used for `cargo metadata`.
+ * @param metadataCache Per-run metadata memo.
+ * @returns Canonical module-graph root files (empty when the layout cannot be proven).
+ */
+function packageModuleRoots(
+  context: Extract<CargoContext, { workspaceRoot: string }>,
+  executor: RustLintExecutor,
+  metadataCache: CargoMetadataCache
+): string[] {
+  const manifestPath = join(context.packageRoot, 'Cargo.toml');
+  const key = normalizePath(manifestPath);
+  let metadata = metadataCache.get(key);
+  if (metadata === undefined) {
+    metadata = readCargoMetadata(executor, manifestPath, context.workspaceRoot);
+    metadataCache.set(key, metadata);
+  }
+  const canonical = normalizePath(manifestPath);
+  const own =
+    metadata?.packages?.find(
+      (entry) =>
+        entry.manifest_path !== undefined && normalizePath(entry.manifest_path) === canonical
+    ) ?? metadata?.packages?.[0];
+  const targets = (own?.targets ?? [])
+    .map((target) => target.src_path)
+    .filter((path): path is string => typeof path === 'string' && path !== '')
+    .map((path) => normalizePath(path));
+  if (targets.length > 0) return targets;
+  const roots: string[] = [];
+  for (const conventional of ['src/lib.rs', 'src/main.rs', 'build.rs']) {
+    const path = join(context.packageRoot, conventional);
+    if (existsSync(path)) roots.push(normalizePath(path));
+  }
+  for (const directory of ['src/bin', 'tests', 'examples', 'benches']) {
+    const path = join(context.packageRoot, directory);
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(path, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.endsWith('.rs')) {
+        roots.push(normalizePath(join(path, entry.name)));
+      } else if (entry.isDirectory() && existsSync(join(path, entry.name, 'main.rs'))) {
+        roots.push(normalizePath(join(path, entry.name, 'main.rs')));
+      }
+    }
+  }
+  return roots;
+}
+
+/**
+ * @purpose Walk `mod` declarations from the crate roots and return every reachable source file.
+ * @invariant Follows `mod name;` to `<dir>/name.rs` or `<dir>/name/mod.rs` and honours a preceding
+ *   `#[path = "..."]`. Inline `mod name { ... }` bodies live in the already-reachable file.
+ * @param roots Canonical crate-root files.
+ * @returns Canonical files reachable from at least one root.
+ */
+function reachableRustModules(roots: readonly string[]): Set<string> {
+  const reachable = new Set<string>();
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const file = normalizePath(queue.pop()!);
+    if (reachable.has(file) || !existsSync(file)) continue;
+    reachable.add(file);
+    let text: string;
+    try {
+      text = readFileSync(file, 'utf-8');
+    } catch {
+      continue;
+    }
+    const directory = dirname(file);
+    let pathAttribute: string | null = null;
+    for (const rawLine of text.split('\n')) {
+      const line = rawLine.trim();
+      if (line.startsWith('//')) continue;
+      const attribute = /^#\[path\s*=\s*"([^"]+)"\]$/.exec(line);
+      if (attribute !== null) {
+        pathAttribute = resolve(directory, attribute[1]!);
+        continue;
+      }
+      const declaration =
+        /^(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;\s*$/.exec(line);
+      if (declaration !== null) {
+        if (pathAttribute !== null) {
+          queue.push(pathAttribute);
+          pathAttribute = null;
+          continue;
+        }
+        const name = declaration[1]!;
+        const flat = join(directory, `${name}.rs`);
+        const nested = join(directory, name, 'mod.rs');
+        if (existsSync(flat)) queue.push(flat);
+        else if (existsSync(nested)) queue.push(nested);
+        continue;
+      }
+      if (!line.startsWith('#[')) pathAttribute = null;
+    }
+  }
+  return reachable;
+}
+
+/**
  * @purpose Observe (and optionally repair first) the selected Rust sources.
  * @invariant Repairs precede the only observation pass: rustfmt rewrites exactly the selected
  *   files from `--emit stdout`, package-scoped clippy --fix stays out of staged mode, and no
@@ -710,6 +830,24 @@ export function lintRustFiles(files: readonly string[], options: RustLintOptions
     groups.set(context.packageRoot, group);
   }
   const orderedGroups = [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
+  // A selected `.rs` that no crate module graph reaches is never compiled by clippy: without an
+  // explicit diagnostic only rustfmt would observe it and the run could claim clean.
+  for (const [, group] of orderedGroups) {
+    const roots = packageModuleRoots(group.context, executor, metadataCache);
+    if (roots.length === 0) continue;
+    const reachable = reachableRustModules(roots);
+    for (const file of [...group.selected].sort()) {
+      if (reachable.has(file)) continue;
+      errors.push({
+        file: displayPath(file, cwd),
+        line: 0,
+        col: 0,
+        severity: 'error',
+        code: ERR_CLI_LINT_RUST_MODULE_GRAPH,
+        message: `selected file is not part of the crate module graph of \`${displayPath(group.context.packageRoot, cwd)}\`: no \`mod\` declaration reaches it, so cargo clippy never compiles it and only formatting was observed. Declare the module from the crate root or lint it through the target that owns it; a file outside the module graph is never reported clean.`,
+      });
+    }
+  }
   if (options.autofix) {
     const repairSnapshot = new Map<string, Map<string, string | null>>();
     for (const [packageRoot] of orderedGroups) {

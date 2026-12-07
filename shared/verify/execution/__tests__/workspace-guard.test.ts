@@ -1279,6 +1279,60 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
     });
   });
 
+  it('keeps host-absolute paths out of linked-worktree restore problems', () => {
+    withRepo((root) => {
+      const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-guard-linked-'));
+      fs.rmSync(linked, { recursive: true, force: true });
+      git(root, 'worktree', 'add', '-q', '-b', 'side-path-safe', linked);
+      try {
+        fs.writeFileSync(path.join(linked, 'tracked.txt'), 'side staged\n');
+        git(linked, 'add', 'tracked.txt');
+        const acquired = acquireWorkspaceGuard(linked, {
+          signalHandlers: false,
+          stagedCandidate: true,
+        });
+        assert.equal(
+          acquired.kind,
+          'guard',
+          acquired.kind === 'error' ? acquired.error.message : undefined
+        );
+        if (acquired.kind !== 'guard') return;
+        const guard = acquired.guard;
+        const linkedGitDir = git(linked, 'rev-parse', '--absolute-git-dir');
+        const checkpoints = path.join(linkedGitDir, 'gennady-workspace-checkpoints');
+        const ids = fs.readdirSync(checkpoints);
+        assert.equal(ids.length, 1);
+        const directory = path.join(checkpoints, ids[0]!);
+        const manifest = JSON.parse(
+          fs.readFileSync(path.join(directory, 'manifest.json'), 'utf-8')
+        ) as { entries: Record<string, { kind: string; blob?: string }> };
+        const entry = manifest.entries['tracked.txt'];
+        assert.equal(entry?.kind, 'file');
+        guard.beginStep(step(linked, 'observe'));
+        // A vanished checkpoint makes the OS error mention its absolute host path; the problem
+        // text must still be path-safe.
+        fs.rmSync(directory, { recursive: true, force: true });
+
+        const cancelled = guard.cancel('SIGTERM');
+        assert.equal(cancelled.kind, 'error');
+        if (cancelled.kind === 'error') {
+          assert.equal(cancelled.error.code, 'VERIFY_WORKSPACE_RESTORE_FAILED');
+          const message = cancelled.error.message;
+          assert.ok(!message.includes(linkedGitDir), `git dir leaked: ${message}`);
+          assert.ok(!message.includes(fs.realpathSync(linked)), `root leaked: ${message}`);
+          assert.ok(!/\/private\/|\/var\/folders\//.test(message), `host path leaked: ${message}`);
+          assert.match(message, /<git-dir>/);
+        }
+      } finally {
+        try {
+          git(root, 'worktree', 'remove', '--force', linked);
+        } catch {
+          fs.rmSync(linked, { recursive: true, force: true });
+        }
+      }
+    });
+  });
+
   it('recovers the lock left by a SIGKILLed staged-candidate run on the next acquisition', async () => {
     const root = createRepo();
     try {
@@ -1712,7 +1766,7 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
           kind: 'workspace-guard-v1',
           pid: process.pid,
           root,
-          checkpointId: 'invalid-started-at',
+          checkpointId: '11111111-1111-4111-8111-111111111111',
           phase: 'ready',
           mode: 'workspace',
           host: os.hostname(),
@@ -1733,6 +1787,32 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
     });
   });
 
+  it('rejects a lock whose checkpointId would escape the checkpoint root', () => {
+    withRepo((root) => {
+      fs.writeFileSync(
+        lockPath(root),
+        JSON.stringify({
+          kind: 'workspace-guard-v1',
+          pid: 999_999_999,
+          root,
+          checkpointId: '../../etc',
+          phase: 'ready',
+          mode: 'workspace',
+          host: os.hostname(),
+          startedAt: new Date().toISOString(),
+        })
+      );
+      const result = acquireWorkspaceGuard(root, { signalHandlers: false });
+      assert.equal(result.kind, 'error');
+      if (result.kind === 'error') {
+        assert.equal(result.error.code, 'VERIFY_WORKSPACE_LOCKED');
+        assert.match(result.error.message, /unreadable or incomplete/);
+        assert.doesNotMatch(result.error.message, /rm -rf/);
+        assert.doesNotMatch(result.error.message, /\.\.\//);
+      }
+    });
+  });
+
   it('reports a typed lock error when a foreign pid cannot be probed instead of waiting forever', () => {
     withRepo((root) => {
       fs.writeFileSync(
@@ -1741,7 +1821,7 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
           kind: 'workspace-guard-v1',
           pid: process.pid,
           root,
-          checkpointId: 'unproven-owner',
+          checkpointId: '22222222-2222-4222-8222-222222222222',
           phase: 'ready',
           mode: 'workspace',
           host: os.hostname(),
