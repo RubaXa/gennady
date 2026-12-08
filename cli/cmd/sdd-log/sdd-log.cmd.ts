@@ -33,6 +33,7 @@ import {
 import { prepareTechnicalReplan } from '../../../shared/sdd/technical-replan.ts';
 import {
   classifyToolGapAuditVerdict,
+  hasToolGapMarkerToken,
   isGateRiskVerdict,
   readToolGapRegistry,
   TOOL_GAP_REGISTRY_FILE,
@@ -391,10 +392,16 @@ async function runCommand(
     if (!GROUP_VERDICT_RE.test(verdict)) {
       return badInvocation('verdict must be a single line of at most 120 characters');
     }
-    // #region START_TOOL_GAP — validate the marker in ANY verdict; unknown/resolved/malformed/
-    // residual stays operator-owned, and a clean PASS without a marker never reads the registry.
+    // #region START_TOOL_GAP — validate the marker in ANY audit verdict; unknown/resolved/
+    // malformed/residual stays operator-owned, review verdicts may not carry one, and a clean
+    // PASS without a marker never reads the registry.
     let linkedToolGap: KnownToolGap | null = null;
-    if (kind === 'audit' && (isGateRiskVerdict(verdict) || /tool-gap:/i.test(verdict))) {
+    if (kind === 'review' && hasToolGapMarkerToken(verdict)) {
+      return groupReceiptError(
+        'a tool-gap marker applies only to audit-receipt: a code-review verdict cannot cite a known tool-gap (a review cannot be excused by the tool limitation). Record the review verdict without the marker.'
+      );
+    }
+    if (kind === 'audit' && (isGateRiskVerdict(verdict) || hasToolGapMarkerToken(verdict))) {
       const registry = readToolGapRegistry(root);
       if (!registry.ok) {
         return groupReceiptError(

@@ -323,6 +323,26 @@ describe('sdd-log group-completion receipt', () => {
       );
     });
 
+    it('review-receipt cannot persist a tool-gap marker (audit-only); malformed shapes are rejected too', async () => {
+      writeGroup(true, true);
+      writeRegistry([]);
+      const specFile = join(specDir, 'core.spec.md');
+      const before = readFileSync(specFile, 'utf8');
+      for (const verdict of [
+        'PASS [tool-gap: N9]',
+        'PASS_RISK [tool-gap: N6]',
+        'PASS [toolgap: N6]',
+        'PASS [tool-gap : N6]',
+      ]) {
+        const outcome = await mod.run(argv('CORE-b', 'review-receipt', verdict), CLOCK, dir);
+        assert.equal(outcome.ok, false, verdict);
+        if (!outcome.ok) assert.match(outcome.message, /audit-receipt/);
+        assert.equal(readFileSync(specFile, 'utf8'), before);
+      }
+      const clean = await mod.run(argv('CORE-b', 'review-receipt', 'PASS'), CLOCK, dir);
+      assert.equal(clean.ok, true, clean.ok ? '' : clean.message);
+    });
+
     it('a clean PASS without a tool-gap marker is not blocked by a malformed registry', async () => {
       writeGroup(true, true);
       writeFileSync(join(dir, 'gennady.tool-gaps.json'), '{ not json', 'utf-8');

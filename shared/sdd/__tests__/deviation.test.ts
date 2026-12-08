@@ -334,7 +334,7 @@ describe('deterministic technical/superseded deviations need no operator verdict
       result.skipped.map((entry) => entry.id),
       ['DEM-DL-1', 'DEM-DL-2', 'DEM-DL-3']
     );
-    for (const skipped of result.skipped) assert.match(skipped.reason, /does not resolve/);
+    for (const skipped of result.skipped) assert.match(skipped.reason, /resolve/);
     const verdicts = new Map(
       parseDeviationRecords(result.content).map((record) => [record.id, record.verdict])
     );
@@ -385,6 +385,23 @@ describe('deterministic technical/superseded deviations need no operator verdict
     assert.equal(findings[0]?.severity, 'error');
     assert.match(findings[0]?.message ?? '', /auto-closable \(technical\)/);
     assert.match(findings[0]?.message ?? '', /deviation-auto-close/);
+  });
+
+  it('does not recommend deviation-auto-close for a dangling/self superseded target', () => {
+    for (const marker of ['[superseded: DEM-DL-99]', '[superseded: DEM-DL-1]']) {
+      const dangling = ticket('[x] DONE', 'pending-operator').replace(
+        '(почему: bounded)',
+        `(почему: bounded) ${marker}`
+      );
+      const findings = checkTicket('ticket.md', dangling).filter(
+        (finding) => finding.code === 'SDD_DEVIATION_VERDICT_MISSING'
+      );
+      assert.equal(findings.length, 1, marker);
+      const message = findings[0]?.message ?? '';
+      assert.match(message, /cannot auto-close/);
+      assert.doesNotMatch(message, /deviation-auto-close/, marker);
+      assert.match(message, /deviation-verdict/);
+    }
   });
 });
 

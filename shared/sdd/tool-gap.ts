@@ -37,7 +37,18 @@ type ToolGapAuditClassification =
 /** @purpose Audited verdict prefixes a known tool-gap may legitimately explain as a gate risk. */
 export const TOOL_GAP_VERDICT_PREFIXES = ['PASS_RISK', 'ENVIRONMENT_GATE_UNAVAILABLE'] as const;
 const TOOL_GAP_ID_RE = /^[A-Za-z][A-Za-z0-9._-]*$/;
-const TOOL_GAP_TOKEN_RE = /tool-gap:/i;
+const TOOL_GAP_TOKEN_RE = /tool[\s_-]*gap\s*:/i;
+
+/**
+ * @purpose Whether a verdict contains a marker-shaped token that may be a (possibly misspelled) tool-gap marker.
+ * @invariant Tolerates spacing/underscore typo variants so a malformed marker is REJECTED by the
+ *   classifier; it can never slip through as "absent" and be persisted verbatim.
+ * @param verdict Candidate audit verdict.
+ * @returns True for `tool-gap:`, `tool_gap:`, `tool gap :`, `toolgap:` and similar shapes.
+ */
+export function hasToolGapMarkerToken(verdict: string): boolean {
+  return TOOL_GAP_TOKEN_RE.test(verdict);
+}
 
 /** @purpose Where a parsed `tool-gap:` marker occurs and what id it carries. */
 type ParsedToolGapMarker =
@@ -75,7 +86,7 @@ function parseToolGapMarker(text: string): ParsedToolGapMarker {
     const start = text.indexOf(markerText, bare.index);
     return { status: 'ok', id, start, end: start + markerText.length };
   }
-  if (TOOL_GAP_TOKEN_RE.test(text))
+  if (hasToolGapMarkerToken(text))
     return {
       status: 'malformed',
       detail: 'tool-gap marker must be [tool-gap: <id>] with one canonical gap id',

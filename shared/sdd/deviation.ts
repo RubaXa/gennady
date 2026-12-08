@@ -486,6 +486,52 @@ export type AutoCloseSkippedDeviation = {
 };
 
 /**
+ * @purpose Collect the canonical Decision Log entry ids of one owner log (the superseded-target scope).
+ * @param content Full owner markdown.
+ * @param [target] Explicit log owner; tickets stay the default.
+ * @returns The id set, or null when the log is missing/ambiguous.
+ */
+export function decisionLogEntryIds(
+  content: string,
+  target: DeviationLogTarget = 'ticket'
+): ReadonlySet<string> | null {
+  const selected = decisionLines(content, target);
+  if (!selected) return null;
+  return new Set(
+    selected
+      .map(({ text }) => DECISION_LOG_LINE_ID_RE.exec(text)?.[1])
+      .filter((id): id is string => id !== undefined && DL_ID_GRAMMAR.test(id))
+  );
+}
+
+/**
+ * @purpose Explain why one deterministic marker cannot authorise a mechanical close.
+ * @invariant Shared by CLI auto-close and `sdd-check`, so the checker never recommends a step that
+ *   cannot close; a superseded target must resolve to a different entry of the same log.
+ * @param record Parsed deterministic record.
+ * @param logEntryIds Canonical entry ids of the same log.
+ * @returns Null when the record is closable, otherwise the actionable reason it stays open.
+ */
+export function deviationAutoCloseIssue(
+  record: DeviationRecord,
+  logEntryIds: ReadonlySet<string>
+): string | null {
+  if (record.verdict !== 'pending-operator' || record.autoCloseReason === undefined)
+    return 'record is not a pending deterministic deviation';
+  if (record.autoCloseReason !== 'superseded') return null;
+  const targetId = record.supersededBy;
+  if (targetId === undefined)
+    return 'superseded target is missing; it must resolve to a different Decision Log entry in the same log';
+  if (!DL_ID_GRAMMAR.test(targetId))
+    return `superseded target "${targetId}" is not a canonical Decision Log id; it must resolve to a different entry in the same log`;
+  if (targetId === record.id)
+    return 'superseded target must resolve to a different Decision Log entry in the same log, not the record itself';
+  if (!logEntryIds.has(targetId))
+    return `superseded target ${targetId} does not resolve to a different Decision Log entry in the same log`;
+  return null;
+}
+
+/**
  * @purpose Mechanically close every deterministically closable pending deviation in one owner log.
  * @invariant Only explicit markers write; a superseded target must resolve to a different entry of
  *   the same log, otherwise the record stays pending and is reported as skipped.
@@ -507,31 +553,19 @@ export function autoCloseDeviationRecords(
   const selected = decisionLines(content, target);
   if (!selected)
     return { ok: false, detail: `deviation log for ${target} is missing or ambiguous` };
-  const logEntryIds = new Set(
-    selected
-      .map(({ text }) => DECISION_LOG_LINE_ID_RE.exec(text)?.[1])
-      .filter((id): id is string => id !== undefined && DL_ID_GRAMMAR.test(id))
-  );
+  const logEntryIds = decisionLogEntryIds(content, target);
+  if (!logEntryIds)
+    return { ok: false, detail: `deviation log for ${target} is missing or ambiguous` };
   const records = parseDeviationRecords(content, target).filter(deviationIsAutoCloseable);
   const lines = content.split('\n');
   const closed: AutoClosedDeviation[] = [];
   const skipped: AutoCloseSkippedDeviation[] = [];
   for (const record of records) {
     const reason = record.autoCloseReason as DeviationAutoCloseReason;
-    if (reason === 'superseded') {
-      const targetId = record.supersededBy;
-      const resolves =
-        targetId !== undefined &&
-        DL_ID_GRAMMAR.test(targetId) &&
-        targetId !== record.id &&
-        logEntryIds.has(targetId);
-      if (!resolves) {
-        skipped.push({
-          id: record.id,
-          reason: `superseded target ${targetId ?? '(missing)'} does not resolve to a different Decision Log entry in this log`,
-        });
-        continue;
-      }
+    const issue = deviationAutoCloseIssue(record, logEntryIds);
+    if (issue) {
+      skipped.push({ id: record.id, reason: issue });
+      continue;
     }
     const verdict = autoCloseVerdict(reason);
     const verdictTokens = record.text.match(/\[verdict:/g)?.length ?? 0;

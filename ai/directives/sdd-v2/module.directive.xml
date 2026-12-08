@@ -75,7 +75,9 @@
       (artifact = ticket, module spec, or canonical tasks index): it closes only `pending-operator`
       records that carry an EXPLICIT marker — `[category: technical]` → `accepted`,
       `[superseded: <D-id>]` / `[obsolete]` → `rolled-back` — and adds `[auto-closed: <reason>]`
-      provenance. The marker is the authorisation; prose never is. Everything without a marker stays
+      provenance. A `[superseded: <D-id>]` target must resolve to a DIFFERENT existing entry of the same
+      log; a dangling/self/non-canonical target is never auto-closed and stays a real operator decision.
+      The marker is the authorisation; prose never is. Everything without a marker stays
       `pending-operator` and is the only material the deviation review actually asks the operator about.
     </Contract>
   </Contracts>

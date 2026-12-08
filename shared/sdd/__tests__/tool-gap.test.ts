@@ -107,6 +107,11 @@ describe('audit verdict classification against known tool-gaps', () => {
       'PASS_RISK [tool-gap: ]',
       'PASS_RISK tool-gap:',
       'PASS tool-gap: N6 and more words',
+      'PASS [tool-gap : N6]',
+      'PASS [toolgap: N6]',
+      'PASS [tool_gap: N6]',
+      'PASS [tool-gap\t: N6]',
+      'PASS [tool gap: N6]',
     ]) {
       const classification = classifyToolGapAuditVerdict(verdict, [open]);
       assert.ok(
