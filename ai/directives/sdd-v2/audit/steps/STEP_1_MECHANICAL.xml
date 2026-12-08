@@ -46,6 +46,11 @@
         real network outage misclassified as `FAIL`. Route per `AX_FINDING_ROUTING` — operator
         escalation, never a phase fix and never something audit or the worker repairs itself.
 
+        **Known tool-gap carve-out:** a registered gap in `gennady.tool-gaps.json` explaining case (b)
+        is a tool fact, not an operator risk — cite `[tool-gap: <id>]` and follow
+        `AX_FINDING_ROUTING` (PASS link, no acknowledge question). Unregistered/resolved ids stay
+        operator escalation.
+
         Then iterate `AuditContext.tickets` in its printed order and run exactly one
         ticketCheck ToolCall below per item (one item in per-task mode) — separate
         tool calls, never a shell loop — then integrityCheck ToolCall below and

@@ -383,9 +383,14 @@ const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           'audit-receipt',
           'review-receipt',
           'deviation-verdict',
+          'deviation-auto-close',
         ].includes(op!)
       )
         return 'unknown log operation';
+      if (op === 'deviation-auto-close')
+        return p.length === 2 && f.size === 0
+          ? null
+          : 'deviation-auto-close takes only the artifact path';
       if (op === 'deviation-verdict')
         return p.length === 4 && f.size === 0
           ? null

@@ -24,6 +24,11 @@
         any other unresolved `MAJOR`. Compute and return:
         - `PASS` — zero unresolved `BLOCKER` findings AND zero `📂 open` `MAJOR` findings (regardless
           of `⚠️ operator-acknowledged` ones).
+        - `PASS` with a known tool-gap link — an otherwise-passing group whose only residual risk is
+          fully explained by a gap registered in `gennady.tool-gaps.json` (per the STEP_1 carve-out).
+          Return `PASS [tool-gap: <id>]`: it is a mechanical tool fact with a tracking reference, not
+          an operator risk signature, so it must NOT become `PASS_RISK` and must NOT ask the operator
+          to acknowledge anything.
         - `status=PASS_RISK` (`PASS_WITH_ACKNOWLEDGED_RISKS`) — same as `PASS` above, but at least one
           `⚠️ operator-acknowledged` `MAJOR` finding backed the pass (only reachable this way — never
           on a first-look finding with no Decision Log entry yet).

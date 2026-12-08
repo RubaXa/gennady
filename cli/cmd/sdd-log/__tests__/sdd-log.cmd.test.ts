@@ -451,6 +451,82 @@ describe('SddLogCommand', () => {
     }
   });
 
+  it('P2: a category: technical decision is auto-accepted and never opens an operator card', () => {
+    const original = `${completableTicket()}\n<!--SECTION:DECISION_LOG-->\n<!--/SECTION:DECISION_LOG-->\n`;
+    writeFileSync(ticket, original);
+    const scratchPath = '.claude/tmp/technical.json';
+    mkdirSync(join(dir, '.claude/tmp'), { recursive: true });
+    const payload = {
+      id: 'DEM-DL-2',
+      what: 'File Mapping header added',
+      why: 'Ownership marker is machine-readable',
+      where: 'src/registry.ts',
+      evidence: 'sdd-verify P1 PASS',
+      alternative: 'No File Mapping blocks the phase gate',
+      verify: 'Re-run sdd-verify for P1',
+      category: 'technical',
+    };
+    writeFileSync(join(dir, scratchPath), JSON.stringify(payload));
+    const recorded = runCli(
+      ['sdd-log', TICKET_REL, 'decision', '--phase', 'P1', '--payload-file', scratchPath],
+      dir
+    );
+    assert.equal(recorded.exitCode, 0, recorded.stdout + recorded.stderr);
+    assert.match(recorded.stdout, /auto-accepted deterministic bookkeeping/);
+    const persisted = readFileSync(ticket, 'utf8');
+    const records = parseDeviationRecords(persisted);
+    assert.equal(records[0]?.verdict, 'accepted');
+    assert.equal(records[0]?.autoCloseReason, 'technical');
+    assert.match(
+      persisted,
+      /\[category: technical\] \[auto-closed: technical\] \[verdict: accepted\]/
+    );
+    // Idempotent retry, and the accepted bookkeeping deviation keeps the group gate green.
+    writeFileSync(join(dir, scratchPath), JSON.stringify(payload));
+    const retry = runCli(
+      ['sdd-log', TICKET_REL, 'decision', '--phase', 'P1', '--payload-file', scratchPath],
+      dir
+    );
+    assert.equal(retry.exitCode, 0, retry.stdout + retry.stderr);
+    assert.equal(readFileSync(ticket, 'utf8'), persisted);
+  });
+
+  it('P2/P3: deviation-auto-close closes only explicit technical/superseded/obsolete pending records', async () => {
+    const original = [
+      BASE,
+      '<!--SECTION:DECISION_LOG-->',
+      'DEM-DL-1 2026-09-22 — header added (почему: ownership marker) [category: technical] [verdict: pending-operator]',
+      'DEM-DL-2 2026-09-22 — old choice (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-3]',
+      'DEM-DL-3 2026-09-22 — prose only (почему: устарело и заменено) [verdict: pending-operator]',
+      'DEM-DL-4 2026-09-22 — dangling target (почему: replaced) [verdict: pending-operator] [superseded: DEM-DL-99]',
+      '<!--/SECTION:DECISION_LOG-->',
+    ].join('\n');
+    writeFileSync(ticket, original, 'utf8');
+    const outcome = await mod.run(argv(ticket, 'deviation-auto-close'), CLOCK);
+    assert.strictEqual(outcome.ok, true, outcome.ok ? '' : outcome.message);
+    if (!outcome.ok) return;
+    assert.match(outcome.text, /auto-closed 2 deterministic deviation/);
+    assert.match(outcome.text, /DEM-DL-1 → accepted \(technical\)/);
+    assert.match(outcome.text, /DEM-DL-2 → rolled-back \(superseded\)/);
+    assert.match(outcome.text, /NOT closed: DEM-DL-4 .*does not resolve/);
+    const records = parseDeviationRecords(readFileSync(ticket, 'utf8'));
+    assert.deepEqual(
+      records.map((record) => [record.id, record.verdict]),
+      [
+        ['DEM-DL-1', 'accepted'],
+        ['DEM-DL-2', 'rolled-back'],
+        ['DEM-DL-3', 'pending-operator'],
+        ['DEM-DL-4', 'pending-operator'],
+      ]
+    );
+    const replay = await mod.run(argv(ticket, 'deviation-auto-close'), CLOCK);
+    assert.strictEqual(replay.ok, true);
+    if (replay.ok) {
+      assert.match(replay.text, /auto-closed 0 deterministic deviation/);
+      assert.match(replay.text, /NOT closed: DEM-DL-4/);
+    }
+  });
+
   it('V14-2b refuses unknown verdicts and duplicate deviation ids without changing bytes', async () => {
     const line = 'DEM-DL-1 2026-09-22 — retry cap 3 (почему: bounded) [verdict: pending-operator]';
     const original = [

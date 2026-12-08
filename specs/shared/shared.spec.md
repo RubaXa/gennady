@@ -251,6 +251,22 @@ shared/
 - **Why:** `execSyncSafe` логировал `logger.error` со стеком на любой ненулевой код выхода, включая штатные (grep «не найдено» = 1, `git show HEAD:<новый файл>` = 128). Опциональный параметр `expectedExitCodes` подавляет лог именно для этих кодов, не меняя поведение по умолчанию для остальных вызывающих (`git-core`, `resolve-conflicts-context-git-build.logic`).
 - **Risk accepted:** Низкий — параметр опциональный, старое поведение по умолчанию сохранено.
 
+### D-008 — Один кешируемый capability-probe для вложенного `sandbox-exec` (P7)
+
+- **Status:** active
+- **Why:** skip вложенного `sandbox-exec` был реализован точечно только в coverage-benchmark; остальные тесты/хелперы падали с EPERM (`sandbox_apply: Operation not permitted`), а живые скрипты — молча деградировали бы до запуска без границы. Причина всегда одна: агентская/хостерская песочница запрещает вложенный `sandbox_apply`, это факт окружения, а не провал проверки.
+- **Decision:** `shared/common/sandbox-exec-capability.ts` — process-cached probe (`sandboxExecCapability`), `sandboxExecTestOptions()` для видимого skip с actionable reason в `node:test`, `requireSandboxExec()` — fail-fast для живых хелперов/скриптов. Применён к coverage-benchmark тесту, execution shell carrier и live-скриптам (`coverage-benchmark-live`, `brownfield-benchmark-live`), которые спавнят `sandbox-exec`. Рабочий sandbox → тест выполняется; EPERM/non-darwin → видимый skip, а не тихий обход; spawn-error или неожиданный non-zero exit (не `sandbox_apply`/EPERM) → `cause: failure`: тест НЕ skip-ается (запускается и падает), живой helper abort-ит — реальный дефект окружения не маскируется skip'ом.
+- **Rejected:** `skip: process.platform !== 'darwin'` — на macOS под песочницей тест падал EPERM; прогонять команду без sandbox при недоступности — ослабляет security-intent; `try/catch` вокруг assert — превращает реальные падения в skip.
+- **Risk accepted:** probe — point-in-time evidence: если sandbox появится/исчезнет в середине процесса, кеш этого не заметит. Сброса кеша в публичном API нет намеренно: тесты подставляют исход пробы через опциональный аргумент (`sandboxExecCapability(probe)`), production-путь остаётся процессно-кешированным.
+
+### D-009 — Реестр известных tool-gap'ов как проектное данные, fail-closed классификация аудита (P5)
+
+- **Status:** active
+- **Why:** известное ограничение инструмента (например, отсутствие Rust-адаптера обратной описи) не должно требовать подписи заказчика, но и «угадать по тексту» его нельзя: неизвестный риск обязан остаться операторским.
+- **Decision:** `shared/sdd/tool-gap.ts` читает tracked-файл проекта `gennady.tool-gaps.json` (`version:1`, `gaps[{id,title,status,tracking}]`; отсутствие файла = «известных gap'ов нет»). Классификатор валидирует явный `[tool-gap: <id>]` в ЛЮБОМ verdict, включая чистый `PASS` (иначе prescribed формой `PASS [tool-gap: <id>]` проходил бы без проверки реестра): зарегистрированный `open|tracked` gap даёт детерминированный `PASS [tool-gap: <id>]` (tracking — durable задача на инструмент); `resolved`/незарегистрированный id, malformed marker, неверный verdict-контекст и остаточный риск сверх известного gap отклоняются без записи. Реестр читается только когда verdict может нести tool-gap-факт (gate-risk префикс или `tool-gap:` в тексте), поэтому битый реестр не блокирует честный PASS без marker. Решение о записи принимает `sdd-log audit-receipt`.
+- **Rejected:** авто-создание issue во внешнем трекере из CLI — нет авторитетного API/авторизации; доверять прозе («known gap N6») — недетерминированно; считать любой `PASS_RISK` известным — возвращает P5.
+- **Risk accepted:** реестр — декларация проекта, её актуальность проверяет аудит; `resolved` status не даёт ложного PASS. Receipt с `[tool-gap: <id>]` остаётся видимым durable-фактом на владеющей спеке.
+
 ### `ExecSyncSafeOptions`
 
 - **Usage Waiver:** Тип параметра публичной сигнатуры `execSyncSafe`; каждый вызывающий передаёт объект структурно, имя типа при этом не упоминается — единственное явное упоминание неизбежно.

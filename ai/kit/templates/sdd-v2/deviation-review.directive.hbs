@@ -15,13 +15,29 @@
   </Contracts>
 
   <ExecutionPlan>
+    <Step id="STEP_0_AUTO_CLOSE">
+      <Goal>Close every deterministic record mechanically, before asking the operator anything.</Goal>
+      <Action>
+        For each completed artifact whose Decision Log is in scope, run
+        <ToolCall owner="this-step" result="autoClose">npx gennady sdd-log &lt;artifact&gt; deviation-auto-close</ToolCall>
+        Inputs &lt;artifact&gt;: exact ticket, module spec, or canonical tasks index that owns the log.
+        Use autoClose.
+        It closes only `pending-operator` records carrying an EXPLICIT marker — `[category: technical]`
+        to `accepted`, `[superseded: &lt;D-id&gt;]` / `[obsolete]` to `rolled-back` — adding
+        `[auto-closed: &lt;reason&gt;]` provenance. These are bookkeeping mechanics, not product
+        decisions: do NOT list them under `Questions` and do NOT ask the operator to confirm them.
+        A record with no marker stays open and is the only deviation material reviewed next.
+      </Action>
+    </Step>
+
     <Step id="STEP_1_COLLECT">
       <Goal>Build the bounded final review set.</Goal>
       <Action>
-        From the completed batch's exact artifact paths, collect only its Decision Log entries and
-        Execution Log Handoff deviations recorded per `DEVIATION_RECORD_FORMAT`. Add the audit findings
-        returned for this batch. Per `AX_STATELESS_FLOW`, do not search unrelated history or
-        reconstruct transcript memory.
+        From the completed batch's exact artifact paths, collect only its still-open Decision Log
+        entries and Execution Log Handoff deviations recorded per `DEVIATION_RECORD_FORMAT`. Add the
+        audit findings returned for this batch. Per `AX_STATELESS_FLOW`, do not search unrelated
+        history or reconstruct transcript memory. Auto-closed records are resolved facts, not
+        questions; never reopen them here.
       </Action>
     </Step>
 
@@ -31,8 +47,10 @@
         Present three compact lists: `Deviations` (what, why, where, source), `Audit findings`
         (severity, evidence, owner), and `Questions` (one concrete accept/correct question for each
         unresolved item). If all three are empty, say so and finish without a ceremony. Otherwise ask
-        once for the operator's decisions. Route corrections to their existing artifact owner and
-        invalidate the applicable approval marker; never patch code from this review directive.
+        once for the operator's decisions. Technical/deterministic bookkeeping is never a question:
+        if a deviation is bookkeeping, mark it `[category: technical]` and let STEP_0 close it rather
+        than asking. Route corrections to their existing artifact owner and invalidate the applicable
+        approval marker; never patch code from this review directive.
       </Action>
     </Step>
     <Step id="STEP_3_PERSIST">

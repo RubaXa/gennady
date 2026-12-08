@@ -164,4 +164,232 @@ describe('sdd-log group-completion receipt', () => {
     const outcome = await mod.run(argv('CORE-a', 'audit-receipt'), CLOCK, dir);
     assert.equal(outcome.ok, false);
   });
+
+  describe('P5 known tool-gap must not ask the operator to sign the risk', () => {
+    function writeRegistry(gaps: unknown[], version: unknown = 1): void {
+      writeFileSync(
+        join(dir, 'gennady.tool-gaps.json'),
+        JSON.stringify({ version, gaps }),
+        'utf-8'
+      );
+    }
+
+    it('a registered open gap normalizes PASS_RISK to an explicit PASS link and never asks the operator', async () => {
+      writeGroup(true, true);
+      writeRegistry([
+        {
+          id: 'N6',
+          title: 'reverse inventory has no Rust adapter',
+          status: 'open',
+          tracking: 'gennady#137',
+        },
+      ]);
+      const outcome = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS_RISK [tool-gap: N6]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.message);
+      if (!outcome.ok) return;
+      assert.match(outcome.text, /operator signature not required/);
+      assert.match(outcome.text, /tracking: gennady#137/);
+      assert.match(outcome.text, /tool-gap: N6 \(known, open\)/);
+      const receipt = readReceipt(readFileSync(join(specDir, 'core.spec.md'), 'utf8'), 'audit');
+      assert.equal(receipt?.verdict, 'PASS [tool-gap: N6]');
+      assert.doesNotMatch(receipt?.verdict ?? '', /PASS_RISK/);
+    });
+
+    it('an ENVIRONMENT_GATE_UNAVAILABLE verdict from a registered gap also becomes PASS', async () => {
+      writeGroup(true, true);
+      writeRegistry([
+        {
+          id: 'N6',
+          title: 'reverse inventory has no Rust adapter',
+          status: 'tracked',
+          tracking: 'gennady#137',
+        },
+      ]);
+      const outcome = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'ENVIRONMENT_GATE_UNAVAILABLE [tool-gap: N6]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.message);
+      assert.equal(
+        readReceipt(readFileSync(join(specDir, 'core.spec.md'), 'utf8'), 'audit')?.verdict,
+        'PASS [tool-gap: N6]'
+      );
+    });
+
+    it('an unregistered gap id stays an operator decision and writes nothing', async () => {
+      writeGroup(true, true);
+      writeRegistry([]);
+      const specFile = join(specDir, 'core.spec.md');
+      const before = readFileSync(specFile, 'utf8');
+      const outcome = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS_RISK [tool-gap: N9]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(outcome.ok, false);
+      if (!outcome.ok) {
+        assert.match(outcome.message, /does not register it/);
+        assert.match(outcome.message, /operator decision/);
+      }
+      assert.equal(readFileSync(specFile, 'utf8'), before);
+    });
+
+    it('a resolved gap cannot excuse a red gate and a malformed registry fails closed', async () => {
+      writeGroup(true, true);
+      writeRegistry([
+        {
+          id: 'N6',
+          title: 'reverse inventory has no Rust adapter',
+          status: 'resolved',
+          tracking: 'gennady#137',
+        },
+      ]);
+      const resolved = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS_RISK [tool-gap: N6]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(resolved.ok, false);
+      if (!resolved.ok) assert.match(resolved.message, /marks it resolved/);
+      writeFileSync(join(dir, 'gennady.tool-gaps.json'), '{ not json', 'utf-8');
+      const malformed = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS_RISK [tool-gap: N6]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(malformed.ok, false);
+      if (!malformed.ok) assert.match(malformed.message, /not valid JSON/);
+    });
+
+    it('A1/A2: PASS [tool-gap: <unknown|resolved>] is validated, not written as a silent PASS', async () => {
+      writeGroup(true, true);
+      const specFile = join(specDir, 'core.spec.md');
+      writeRegistry([]);
+      const before = readFileSync(specFile, 'utf8');
+      const unknown = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS [tool-gap: N9]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(unknown.ok, false);
+      if (!unknown.ok) assert.match(unknown.message, /does not register it/);
+      assert.equal(readFileSync(specFile, 'utf8'), before);
+      writeRegistry([
+        {
+          id: 'N6',
+          title: 'reverse inventory has no Rust adapter',
+          status: 'resolved',
+          tracking: 'gennady#137',
+        },
+      ]);
+      const resolved = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS [tool-gap: N6]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(resolved.ok, false);
+      if (!resolved.ok) assert.match(resolved.message, /marks it resolved/);
+      assert.equal(readFileSync(specFile, 'utf8'), before);
+    });
+
+    it('PASS [tool-gap: <open>] from the audit directive records PASS plus the tracking link', async () => {
+      writeGroup(true, true);
+      writeRegistry([
+        {
+          id: 'N6',
+          title: 'reverse inventory has no Rust adapter',
+          status: 'open',
+          tracking: 'gennady#137',
+        },
+      ]);
+      const outcome = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS [tool-gap: N6]'),
+        CLOCK,
+        dir
+      );
+      assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.message);
+      if (outcome.ok) {
+        assert.match(outcome.text, /operator signature not required/);
+        assert.match(outcome.text, /tracking: gennady#137/);
+      }
+      assert.equal(
+        readReceipt(readFileSync(join(specDir, 'core.spec.md'), 'utf8'), 'audit')?.verdict,
+        'PASS [tool-gap: N6]'
+      );
+    });
+
+    it('review-receipt cannot persist a tool-gap marker (audit-only); malformed shapes are rejected too', async () => {
+      writeGroup(true, true);
+      writeRegistry([]);
+      const specFile = join(specDir, 'core.spec.md');
+      const before = readFileSync(specFile, 'utf8');
+      for (const verdict of [
+        'PASS [tool-gap: N9]',
+        'PASS_RISK [tool-gap: N6]',
+        'PASS [toolgap: N6]',
+        'PASS [tool-gap : N6]',
+      ]) {
+        const outcome = await mod.run(argv('CORE-b', 'review-receipt', verdict), CLOCK, dir);
+        assert.equal(outcome.ok, false, verdict);
+        if (!outcome.ok) assert.match(outcome.message, /audit-receipt/);
+        assert.equal(readFileSync(specFile, 'utf8'), before);
+      }
+      const clean = await mod.run(argv('CORE-b', 'review-receipt', 'PASS'), CLOCK, dir);
+      assert.equal(clean.ok, true, clean.ok ? '' : clean.message);
+    });
+
+    it('a clean PASS without a tool-gap marker is not blocked by a malformed registry', async () => {
+      writeGroup(true, true);
+      writeFileSync(join(dir, 'gennady.tool-gaps.json'), '{ not json', 'utf-8');
+      const outcome = await mod.run(argv('CORE-a', 'audit-receipt', 'PASS'), CLOCK, dir);
+      assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.message);
+      assert.equal(
+        readReceipt(readFileSync(join(specDir, 'core.spec.md'), 'utf8'), 'audit')?.verdict,
+        'PASS'
+      );
+    });
+
+    it('refuses to normalize a known gap when residual acknowledged risk would be dropped', async () => {
+      writeGroup(true, true);
+      writeRegistry([
+        {
+          id: 'N6',
+          title: 'reverse inventory has no Rust adapter',
+          status: 'open',
+          tracking: 'gennady#137',
+        },
+      ]);
+      const specFile = join(specDir, 'core.spec.md');
+      const before = readFileSync(specFile, 'utf8');
+      for (const verdict of [
+        'PASS_RISK [tool-gap: N6] also unreachable test runner',
+        'ENVIRONMENT_GATE_UNAVAILABLE [tool-gap: N6] network still down',
+      ]) {
+        const outcome = await mod.run(argv('CORE-a', 'audit-receipt', verdict), CLOCK, dir);
+        assert.equal(outcome.ok, false, verdict);
+        if (!outcome.ok) assert.match(outcome.message, /residual risk/);
+        assert.equal(readFileSync(specFile, 'utf8'), before);
+      }
+    });
+
+    it('a PASS_RISK without a tool-gap marker is still recorded as the operator-acknowledged risk', async () => {
+      writeGroup(true, true);
+      writeRegistry([]);
+      const outcome = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS_RISK reviewer accepted the residual risk'),
+        CLOCK,
+        dir
+      );
+      assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.message);
+      assert.equal(
+        readReceipt(readFileSync(join(specDir, 'core.spec.md'), 'utf8'), 'audit')?.verdict,
+        'PASS_RISK reviewer accepted the residual risk'
+      );
+    });
+  });
 });

@@ -55,6 +55,7 @@ import {
   startEvalDependencyLeaseHeartbeat,
 } from '../dependency-store.ts';
 import { createExecutionShellCarrier } from './execution-autonomy-shell-carrier.ts';
+import { requireSandboxExec } from '../../../shared/common/sandbox-exec-capability.ts';
 import {
   assessConsentOrder,
   findHostConsentApproval,
@@ -173,6 +174,7 @@ function snapshot(dest: string, source: string) {
 function command(cwd: string, args: string[], profile?: string) {
   const bin = join(cwd, 'node_modules/.bin/gennady');
   const argv = profile ? ['-f', profile, bin, ...args] : args;
+  if (profile) requireSandboxExec();
   const r = spawnSync(profile ? '/usr/bin/sandbox-exec' : bin, argv, {
     cwd,
     encoding: 'utf8',
@@ -195,6 +197,7 @@ function command(cwd: string, args: string[], profile?: string) {
 }
 /** @purpose Run independent functional assertions without trusting worker-declared success. */
 function nodeCommand(cwd: string, args: string[], profile?: string) {
+  if (profile) requireSandboxExec();
   const r = spawnSync(
     profile ? '/usr/bin/sandbox-exec' : process.execPath,
     profile ? ['-f', profile, process.execPath, ...args] : args,

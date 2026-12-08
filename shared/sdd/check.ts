@@ -51,7 +51,14 @@ import {
   matchingTestPhaseIds,
   parseTestCoverage,
 } from './bdd-coverage.ts';
-import { decisionReferenceIssue, deviationIsOpen, parseDeviationRecords } from './deviation.ts';
+import {
+  decisionLogEntryIds,
+  decisionReferenceIssue,
+  deviationAutoCloseIssue,
+  deviationIsAutoCloseable,
+  deviationIsOpen,
+  parseDeviationRecords,
+} from './deviation.ts';
 import { nextMarkdownFence, type MarkdownFence } from './markdown-fence.ts';
 
 /**
@@ -406,11 +413,24 @@ export function checkTicket(
           });
       }
     }
-    for (const deviation of parseDeviationRecords(content).filter(deviationIsOpen)) {
+    const openDeviations = parseDeviationRecords(content).filter(deviationIsOpen);
+    const decisionIds = openDeviations.length > 0 ? decisionLogEntryIds(content) : null;
+    for (const deviation of openDeviations) {
+      const autoCloseReason = deviationIsAutoCloseable(deviation)
+        ? deviation.autoCloseReason
+        : undefined;
+      const closeIssue =
+        autoCloseReason && decisionIds
+          ? deviationAutoCloseIssue(deviation, decisionIds)
+          : undefined;
       const message =
         deviation.verdict === 'invalid'
           ? `Decision Log deviation ${deviation.id} has unsupported verdict "${deviation.rawVerdict}"; use pending-operator, accepted, rework, or rolled-back.`
-          : `Decision Log deviation ${deviation.id} is still pending-operator; resolve it before closing the ticket group.`;
+          : closeIssue
+            ? `Decision Log deviation ${deviation.id} carries a deterministic ${autoCloseReason} marker but cannot auto-close (${closeIssue}); fix the marker or resolve it with npx gennady sdd-log <ticket> deviation-verdict ${deviation.id} <verdict> before closing the ticket group.`
+            : autoCloseReason
+              ? `Decision Log deviation ${deviation.id} is deterministically auto-closable (${autoCloseReason}) and needs no operator verdict; run: npx gennady sdd-log <ticket> deviation-auto-close`
+              : `Decision Log deviation ${deviation.id} is still pending-operator; resolve it before closing the ticket group.`;
       const finding = {
         severity: isDone ? ('error' as const) : ('warn' as const),
         code: 'SDD_DEVIATION_VERDICT_MISSING',
