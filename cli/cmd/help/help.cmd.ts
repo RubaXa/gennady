@@ -60,7 +60,7 @@ console.info(
 );
 console.info('  run               Run a task via an AI agent engine (opencode)');
 console.info(
-  '  testcov           Visual test coverage tree (vitest/jest/node:test auto-detection)'
+  '  testcov           Visual test coverage tree (JS/TS, Swift/xccov, Rust/llvm-cov auto-detection)'
 );
 console.info(
   '  yagni             Flag added/changed symbols with fewer than 2 production-code usages'

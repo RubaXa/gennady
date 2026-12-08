@@ -23,6 +23,13 @@ type CoverageProducerCapability =
       message: string;
       expect: string;
       fix: string;
+      /**
+       * @purpose Classify the blocker for fail-closed registry selection.
+       * @invariant `project` means the repository lacks a precondition (e.g. committed lockfile,
+       *   result bundle) and its diagnostic beats ambiguity; `environment` means platform
+       *   tooling/dependencies are missing, so another match may own the project.
+       */
+      scope: 'project' | 'environment';
     };
 
 /** @purpose Adapter-neutral raw hit/total counters used by tree and threshold aggregation. */
@@ -79,6 +86,13 @@ export type CoveragePathResolution =
   | { kind: 'ambiguous'; keys: string[] };
 
 /**
+ * @purpose How `--min` treats a production source the selected report does not instrument.
+ * @invariant `require-all` keeps the strict closed-world gate; `report-known` gates only
+ *   report-covered sources and surfaces the rest as warnings.
+ */
+export type CoverageGateSourcePolicy = 'require-all' | 'report-known';
+
+/**
  * @purpose Complete platform boundary behind testcov's shared threshold orchestration.
  * @invariant The orchestration never adds platform extensions, parses reports, or guesses paths.
  */
@@ -119,6 +133,12 @@ export interface CoverageAdapter {
    * @returns Available argv-safe producers or one teaching capability diagnostic.
    */
   producerCapability(root: string): CoverageProducerCapability;
+  /**
+   * @purpose Declare whether `--min` demands a report identity for every production file.
+   * @returns `require-all` for platforms that instrument their whole source set; `report-known`
+   *   for platforms whose compiler drops some declared sources (gated files must not red the gate).
+   */
+  gateSourcePolicy(): CoverageGateSourcePolicy;
   /**
    * @purpose Recognize one production source path.
    * @param path Source candidate.

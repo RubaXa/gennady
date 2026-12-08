@@ -519,6 +519,16 @@ if (RUN_TESTS) {
     );
     process.exit(1);
   }
+  // Adapter-owned writable trees must exist before the producer runs: a platform build can redirect
+  // its generated tree (e.g. Cargo `[build] target-dir` / CARGO_TARGET_DIR) and still has to write
+  // the adapter-owned report there. The shared boundary owns containment/no-symlink proof.
+  const prepared = coverageBoundary.prepareProducerDirectories();
+  if (!prepared.ok) {
+    process.stderr.write(
+      `[testcov] ERR_CLI_TESTCOV_ARTIFACT_PATH\n  problem: cannot materialise the adapter-owned writable artifact directory: ${prepared.detail}\n  fix: replace symlink/special/unreadable generated-tree components with a normal repo-local directory and retry; the producer was not started.\n`
+    );
+    process.exit(1);
+  }
   const invocation = runner.invocation(RESULTS_TMP);
   const result = spawnSync(invocation.command, invocation.args, {
     stdio: ['ignore', 'inherit', 'inherit'],
@@ -557,13 +567,14 @@ if (!reportRead.ok) {
 let coverageReport: CoverageReport;
 try {
   coverageReport = coverageAdapter.parseReport(reportRead.content);
-} catch {
+} catch (cause) {
+  const detail = cause instanceof Error ? cause.message : String(cause);
   printDiagnostics(
     [
       {
         level: 'error',
         code: 'COVERAGE_FILE_PARSE_ERROR',
-        message: `${coverageAdapter.reportFormat} report is not valid`,
+        message: `${coverageAdapter.reportFormat} report is not valid: ${detail}`,
         expect: `Valid ${coverageAdapter.reportFormat} coverage report at: ${COVERAGE_FILE}`,
         fix: 'Delete the file and re-run: npx gennady testcov --run',
       },
@@ -1026,32 +1037,53 @@ if (MIN_COVERAGE !== undefined) {
     process.exit(coverageFailureExitCode());
   }
 
+  // Platform adapter declares whether every production file must be instrumented (`require-all`)
+  // or whether the compiler legitimately drops some declared sources (`report-known`, e.g. Rust
+  // `#[cfg]-gated` modules absent from LCOV). Missing sources never silently vanish: `report-known`
+  // prints them as warnings and excludes them from the aggregate; ambiguous identity stays red.
+  const gateSourcePolicy = coverageAdapter.gateSourcePolicy();
   const resolvedSources = selectedFiles.map((file) => ({
     file,
     resolution: coverageAdapter.resolveSource(ROOT, coverageReport, file),
   }));
-  const unresolved = resolvedSources.filter(({ resolution }) => resolution.kind !== 'found');
-  if (unresolved.length > 0) {
-    for (const { file, resolution } of unresolved) {
-      const target = relative(ROOT, file);
-      if (resolution.kind === 'ambiguous') {
-        console.error(
-          `testcov: неоднозначная coverage identity для ${target}; полному repo-relative пути соответствуют несколько записей: ${resolution.keys.join(', ')}`
-        );
-      } else {
-        console.error(
-          `testcov: coverage identity не найдена для ${target}; каждый production-файл в полном source-set должен иметь единственную запись по точному или полному repo-relative пути (basename-only запрещён)`
-        );
-      }
+  const foundSources = resolvedSources.filter(
+    (entry): entry is { file: string; resolution: { kind: 'found'; key: string } } =>
+      entry.resolution.kind === 'found'
+  );
+  const ambiguous = resolvedSources.filter(({ resolution }) => resolution.kind === 'ambiguous');
+  const missing = resolvedSources.filter(({ resolution }) => resolution.kind === 'missing');
+  if (ambiguous.length > 0 || (missing.length > 0 && gateSourcePolicy === 'require-all')) {
+    for (const { file, resolution } of ambiguous) {
+      console.error(
+        `testcov: неоднозначная coverage identity для ${relative(ROOT, file)}; полному repo-relative пути соответствуют несколько записей: ${resolution.kind === 'ambiguous' ? resolution.keys.join(', ') : ''}`
+      );
+    }
+    for (const { file } of missing) {
+      console.error(
+        `testcov: coverage identity не найдена для ${relative(ROOT, file)}; каждый production-файл в полном source-set должен иметь единственную запись по точному или полному repo-relative пути (basename-only запрещён)`
+      );
     }
     process.exit(coverageFailureExitCode());
   }
+  if (missing.length > 0) {
+    const NOT_INSTRUMENTED_LIMIT = 10;
+    const listed = missing.slice(0, NOT_INSTRUMENTED_LIMIT).map(({ file }) => relative(ROOT, file));
+    const suffix =
+      missing.length > NOT_INSTRUMENTED_LIMIT
+        ? ` (+${missing.length - NOT_INSTRUMENTED_LIMIT} more)`
+        : '';
+    console.error(
+      `testcov: warning: ${missing.length} production source(s) are not instrumented in ${relative(ROOT, COVERAGE_FILE)} and are excluded from the gate: ${listed.join(', ')}${suffix}` +
+        ' — likely not built or instrumented platform source (for example a Rust #[cfg]-gated module); this is not a coverage failure by itself.'
+    );
+  }
 
-  // Freshness is checked for the very same complete set whose unique identities form the aggregate.
-  // A directory mtime cannot stand in for nested source bytes.
+  // Freshness is checked for the very same report-known set whose unique identities form the
+  // aggregate. A directory mtime cannot stand in for nested source bytes.
+  const freshCandidates = foundSources.map(({ file }) => file);
   let stale: string[];
   try {
-    stale = coverageAdapter.staleSources(reportRead.mtimeMs, selectedFiles);
+    stale = coverageAdapter.staleSources(reportRead.mtimeMs, freshCandidates);
   } catch (cause) {
     traversalFailure(cause, 'coverage source freshness');
   }
@@ -1064,10 +1096,7 @@ if (MIN_COVERAGE !== undefined) {
     process.exit(coverageFailureExitCode());
   }
 
-  const buckets = resolvedSources.map(({ resolution }) => {
-    if (resolution.kind !== 'found') throw new Error('unreachable unresolved coverage identity');
-    return covRaw[resolution.key] as FileCovRaw;
-  });
+  const buckets = foundSources.map(({ resolution }) => covRaw[resolution.key] as FileCovRaw);
   const totals = aggregateLineCoverage(buckets);
   const { message, ok } = describeCoverageGate(totals, MIN_COVERAGE);
   console.log(message);

@@ -326,6 +326,7 @@ export const istanbulCoverageAdapter: CoverageAdapter = {
       return {
         kind: 'unsupported',
         code: 'NO_PACKAGE_JSON',
+        scope: 'project',
         message: 'package.json not found or malformed at project root',
         expect: `readable package.json at ${root}`,
         fix: 'Run from the project root and repair package.json',
@@ -386,6 +387,7 @@ export const istanbulCoverageAdapter: CoverageAdapter = {
       return {
         kind: 'unsupported',
         code: 'NATIVE_COVERAGE_UNSUPPORTED',
+        scope: 'environment',
         message: `native node coverage found in script "${native[0]}" but it does not produce Istanbul JSON`,
         expect: 'c8 with a node --test npm script',
         fix: `native node coverage found; install c8 for testcov integration — npm install -D c8, then wrap the script: npx c8 --reporter=json npm run ${native[0]}`,
@@ -394,11 +396,13 @@ export const istanbulCoverageAdapter: CoverageAdapter = {
     return {
       kind: 'unsupported',
       code: 'NO_RUNNER',
+      scope: 'environment',
       message: 'No Istanbul-compatible coverage producer detected in package.json',
       expect: 'vitest, jest, or c8 with a node --test npm script',
       fix: 'Install a producer supported by the selected istanbul-js adapter',
     };
   },
+  gateSourcePolicy: () => 'require-all',
   isProductionSource,
   isTestSource,
   shouldSkipDirectory: (name) => SKIP_DIRECTORIES.has(name),

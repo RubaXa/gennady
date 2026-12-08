@@ -62,7 +62,7 @@ describe('selectCoverageAdapter', () => {
 
     assert.deepStrictEqual(selection, {
       kind: 'unsupported',
-      available: ['istanbul-js', 'xccov-swift'],
+      available: ['istanbul-js', 'xccov-swift', 'llvm-cov-rust'],
     });
   });
 
