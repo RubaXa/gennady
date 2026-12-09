@@ -201,17 +201,17 @@
     </Axiom>
 
     <Axiom id="AX_MR_ICON_BY_MEANING">
-      The icon depicts the SUBJECT of the change — what was actually done, in the product's own
-      vocabulary. Ask first «что здесь сделали?» and draw that: folders → 📁, code block → ⌨️, gallery
-      → 🖼, pinning → 📌, attachments → 📎, search → 🔎, threads → 🧵, notifications → 🔔, drafts → 📝,
-      permissions → 🔐, send order → 🚚. The icon is unique to the substance: two MRs about different
-      things MUST get different pictures, and the same picture is reused only when the subjects truly
-      coincide. It is NOT derived from the commit prefix and NOT a fixed set — `fix`/`feat` say how the
-      change is labelled, not what it does; a bug icon on a folder MR is wrong even if the commit says
-      `fix`. Fall back to a generic type icon only when no object of the change can be pictured at all,
-      and say in one word what it shows. The same icon is used in the DM summary, the chat header, the
-      report header and the closing line of the MR body — one MR, one picture. A check icon (🔀, 🚦)
-      never becomes the identity: it reports a check, not the work.
+      The icon is invented for THIS MR, from its substance, at the first contact — and then locked.
+      Do not read it from a table and do not derive it from the commit prefix: ask «что здесь
+      сделали?» and pick one pictogram that depicts exactly that thing — a folder MR gets 📁, a
+      code-block MR ⌨️, a gallery MR 🖼, a send-order MR 🚚. There is no canonical list; the choice is
+      yours. The only requirements: the picture matches the subject, it is recognisably different from
+      the other MRs in the session, and it is not a check icon (🔀, 🚦) nor the label of a change type
+      (🐛 on every fix). Record it once in the MR report — `HISTORY.md` header line
+      `**Значок MR:** <emoji> <одно слово>` — and from then on reuse exactly that icon everywhere: the
+      DM summary, the chat header, the report header, the closing line of the MR body. Never
+      re-invent it on a later visit: read it from the report and keep it stable, so the operator
+      recognises the MR by its picture.
     </Axiom>
 
     <Axiom id="AX_MR_BODY_NO_STATIC_DIFFSTAT">
@@ -716,9 +716,9 @@
           <что сделал для этого человека — 1–3 строки>
           <webUrl>
           ```
-          `<icon>` — по `AX_MR_ICON_BY_MEANING`: изображает предмет работы (папки → 📁, блок
-          кода → ⌨️, галерея → 🖼, закреп → 📌), а не тип коммита и не фиксированный 🔀/💡; тот же
-          значок, что в описании MR и в шапке отчёта этой сессии. Разные MR — разные значки.
+          `<icon>` — тот самый значок, что зафиксирован в отчёте MR (`AX_MR_ICON_BY_MEANING`): он
+          изображает предмет работы, а не тип коммита; тот же значок в описании MR, в шапке отчёта и
+          в шапке чата этой сессии.
           Ожидание >2 дней → строка `⏳ ждём ответа N дн. (с DD.MM)`. Стиль — `writing-style.directive.xml`.
 
         - **ONE Ask** (`AskUserQuestion` `multiSelect`, ≤4 + Other). Each checkbox shows
