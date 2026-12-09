@@ -705,24 +705,24 @@
           `author` (my MR) → each reviewer whose threads I addressed (resolved, replied to,
           or reacted to). No candidates → skip to Step 11.
 
-        - **Summary text** — mechanical extraction of what we already did, 2–4 lines in
-          Russian. For the author: verdict (approve/not) + count of non-blocking comments
-          posted + count of threads replied to. For a reviewer on my MR: which of their
-          threads were resolved/replied-to and the outcome. Plain text only — VK Teams
-          does NOT render markdown (no `[text](url)`, no `**bold**`). Format:
+        - **Summary text — personal, one line per thing, no counts.** Every line names a concrete item
+          that THIS person raised or will act on, and what we did with it. The test before sending:
+          could the reviewer learn this line from the MR page himself? Then delete it — it carries
+          nothing. Forbidden: «все замечания закрыты», «исправлены три обсуждения», «пайплайн
+          зелёный», «MR обновлён», «N тредов» — counts and statuses give him nothing: he does not
+          remember how many he wrote, and he sees CI himself.
+          Plain text only — VK Teams does NOT render markdown. Format:
           ```
           🤖 <icon by meaning> <abs webUrl>
-          — зачем пишем этому человеку (1 строка)
-          — что сделано по его части / что от него ждём (1–2 пункта)
+          — «<его замечание его словами>»: <что сделали — где и как> / <почему не правим: доказательство>
+          — «<его вопрос>»: <прямой ответ>
+          — <действие, которое реально нужно от него, и зачем>
           ```
-          **Первая строка — ровно `🤖 <icon> <abs webUrl>`**: адрес абсолютный и в той же строке
-          (VK Teams сам сделает его ссылкой), без «сути изменения» перед ним. Ниже, с новой строки —
-          короткие пункты: зачем пишем, что сделано, что ждём; по факту то же, что и раньше, только
-          короче. `<icon>` — зафиксированный в отчёте MR значок (`AX_MR_ICON_BY_MEANING`), изображает
-          предмет работы, а не тип коммита; тот же значок в описании MR, в шапке отчёта и в шапке
-          чата этой сессии.
-          Ожидание >2 дней → строка `⏳ ждём ответа N дн. (с DD.MM)`. Стиль — `writing-style.directive.xml`.
-
+          **First line — exactly `🤖 <icon> <abs webUrl>`**: the absolute address in that line (VK Teams
+          links it itself), no tagline before it. Below — one line per his item, substance only. If this
+          person raised nothing and nothing is needed from him — do not send a summary at all: there is
+          nothing personal to say. `<icon>` — the icon fixed in the MR report (`AX_MR_ICON_BY_MEANING`),
+          the same one used in the MR body, the report header and the chat header.
         - **ONE Ask** (`AskUserQuestion` `multiSelect`, ≤4 + Other). Each checkbox shows
           name + role + the ready summary text — the operator sees exactly what will be sent.
           Include an explicit **📨 Пропустить — не отправлять сводку** option at the top
