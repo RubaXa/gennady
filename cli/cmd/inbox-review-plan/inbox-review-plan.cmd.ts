@@ -1103,185 +1103,6 @@ export async function scaffoldReviewReports(
 
 // #endregion END_SCAFFOLD_BUILDER
 
-// #region START_VALIDATE
-
-/** @purpose One schema violation found while validating a report dir; points at the offending file. */
-export type ValidateError = {
-  /** @purpose Path of the offending file */
-  file: string;
-  /** @purpose Human-readable violation description */
-  error: string;
-};
-
-const VALID_KINDS = new Set([
-  'new-line-comment',
-  'reply-to-thread',
-  'correction-reply',
-  'awaiting-my-reply',
-  'suggestion',
-]);
-
-const VALID_AXES = new Set([
-  'A',
-  'B',
-  'C',
-  'D',
-  'E',
-  'F',
-  'G',
-  'NAT',
-  'IDIOM',
-  'LIT',
-  'DEP',
-  'GLOBAL',
-  'TEST',
-  'SEC',
-  'BIZ',
-  'TYPO',
-  'DUP',
-  'SLOC',
-  'ORPHAN',
-  'SPEC',
-  'CAUSE',
-  'LAYER',
-  'CHURN',
-  'FIGHT',
-  'RIPPLE',
-  'INPUT',
-  'PATH',
-  'AUTHZ',
-  'SECRET',
-  'SUPPLY',
-  'BLAST',
-  'INJ',
-]);
-
-/** @purpose Root-cause triage verdicts (arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE) — machine vocabulary, English tokens. */
-const VALID_TRIAGE = new Set(['point-fix', 'arch-suspect', 'undecided']);
-
-/** @purpose Defect-proof verdicts (arch-interrogation STEP_4_DEFECT_PROOF) — machine vocabulary, English tokens. */
-const VALID_PROOF = new Set(['proven', 'plausible', 'refuted']);
-
-/** @purpose Candidate severity vocabulary. */
-const VALID_SEVERITY = new Set(['blocker', 'major', 'minor', 'trivial']);
-
-/** @purpose Reachability table columns (test-interrogation AX_TEST_REACHABILITY, Check 5). */
-const REACHABILITY_COLUMNS = [
-  'Тест',
-  'Узел графа',
-  'Класс входа',
-  'Наблюдаемый результат',
-  'Вердикт',
-];
-const REACHABILITY_HEADER = `| ${REACHABILITY_COLUMNS.join(' | ')} |`;
-const REACHABILITY_SEPARATOR = `| ${REACHABILITY_COLUMNS.map(() => '---').join(' | ')} |`;
-
-/** @purpose Entry classes a real actor can reach; `synthetic` means no actor can reach it. */
-const VALID_ENTRY_CLASSES = new Set(['user', 'app', 'backend', 'timer', 'system', 'synthetic']);
-
-/** @purpose Reachability verdicts: reachable by a real actor, or synthetic weight. */
-const VALID_REACHABILITY_VERDICTS = new Set(['reachable', 'synthetic']);
-
-function validateSectionFilled(
-  taskPath: string,
-  body: string,
-  heading: string,
-  errors: ValidateError[]
-): void {
-  const section = extractSection(body, heading) ?? '';
-  if (!section || /^<!--\s*FILL:/.test(section)) {
-    errors.push({ file: taskPath, error: `## ${heading} is empty` });
-    return;
-  }
-  if (/^n\/a\b/i.test(section) && !/^n\/a\s*[—-]\s*\S/i.test(section)) {
-    errors.push({ file: taskPath, error: `## ${heading} has 'n/a' without a reason` });
-  }
-}
-
-function validateCandidatesTable(taskPath: string, body: string, errors: ValidateError[]): void {
-  const section = extractSection(body, 'Кандидаты') ?? '';
-  const rows = section
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith('|'));
-
-  if (rows.length === 0) {
-    errors.push({ file: taskPath, error: 'Candidates table header missing' });
-    return;
-  }
-
-  const header = rows[0]
-    .split('|')
-    .slice(1, -1)
-    .map((c) => c.trim());
-  if (header.join('|') !== CANDIDATES_COLUMNS.join('|')) {
-    errors.push({
-      file: taskPath,
-      error: `Candidates header mismatch: expected [${CANDIDATES_COLUMNS.join(', ')}]`,
-    });
-    return;
-  }
-
-  // A dash/blank cell means "not applicable" — a no-candidate placeholder row is allowed.
-  const isEmptyCell = (c: string) => c === '' || c === '—' || c === '-' || c === '–';
-  const proofs = extractSection(body, 'Доказательства') ?? '';
-
-  for (const row of rows.slice(2)) {
-    const cells = row
-      .split('|')
-      .slice(1, -1)
-      .map((c) => c.trim());
-    if (cells.every(isEmptyCell)) continue;
-    const [id, , , , axis, kind, severity, triage, locus, proof] = cells;
-    if (id && !isEmptyCell(id)) {
-      const bareId = id.replace(/^\[|\]$/g, '').trim();
-      if (bareId && !proofs.includes(`[${bareId}]`)) {
-        errors.push({
-          file: taskPath,
-          error: `Доказательства missing a block for ${id} (expected «[${bareId}]» in ## Доказательства)`,
-        });
-      }
-    }
-    if (kind && !isEmptyCell(kind) && !VALID_KINDS.has(kind)) {
-      errors.push({ file: taskPath, error: `invalid Kind token: ${kind}` });
-    }
-    if (axis && !isEmptyCell(axis) && !VALID_AXES.has(axis)) {
-      errors.push({ file: taskPath, error: `invalid Ось token: ${axis}` });
-    }
-    if (severity === undefined || isEmptyCell(severity)) {
-      errors.push({ file: taskPath, error: 'Важность is required for every candidate row' });
-    } else if (!VALID_SEVERITY.has(severity)) {
-      errors.push({ file: taskPath, error: `invalid Важность token: ${severity}` });
-    }
-    if (triage === undefined || isEmptyCell(triage)) {
-      errors.push({ file: taskPath, error: 'Разбор is required for every candidate row' });
-    } else if (!VALID_TRIAGE.has(triage)) {
-      errors.push({ file: taskPath, error: `invalid Разбор token: ${triage}` });
-    }
-    if (triage === 'arch-suspect' && (locus === undefined || isEmptyCell(locus))) {
-      errors.push({
-        file: taskPath,
-        error: 'Разбор arch-suspect requires a non-empty Локус',
-      });
-    }
-    if (proof === undefined || isEmptyCell(proof)) {
-      errors.push({ file: taskPath, error: 'Доказательство is required for every candidate row' });
-    } else if (!VALID_PROOF.has(proof)) {
-      errors.push({ file: taskPath, error: `invalid Доказательство token: ${proof}` });
-    } else if (proof === 'refuted') {
-      errors.push({
-        file: taskPath,
-        error: 'refuted finding must not be a candidate — move it to «Отозвано при проверке»',
-      });
-    } else if (severity === 'blocker' && proof !== 'proven') {
-      errors.push({
-        file: taskPath,
-        error: 'blocker requires Доказательство=proven',
-      });
-    }
-  }
-}
-
 /**
  * @purpose Collect stable node IDs from the docs scenario graph for the reachability gate.
  * @param docsBody Completed `docs.task.md` body.
@@ -1393,6 +1214,182 @@ function validateReachabilityTable(
   }
 }
 
+// #region START_VALIDATE
+
+/** @purpose One schema violation found while validating a report dir; points at the offending file. */
+export type ValidateError = {
+  /** @purpose Path of the offending file */
+  file: string;
+  /** @purpose Human-readable violation description */
+  error: string;
+};
+
+const VALID_KINDS = new Set([
+  'new-line-comment',
+  'reply-to-thread',
+  'correction-reply',
+  'awaiting-my-reply',
+  'suggestion',
+]);
+
+const VALID_AXES = new Set([
+  'A',
+  'B',
+  'C',
+  'D',
+  'E',
+  'F',
+  'G',
+  'NAT',
+  'IDIOM',
+  'LIT',
+  'DEP',
+  'GLOBAL',
+  'TEST',
+  'SEC',
+  'BIZ',
+  'TYPO',
+  'DUP',
+  'SLOC',
+  'ORPHAN',
+  'SPEC',
+  'CAUSE',
+  'LAYER',
+  'CHURN',
+  'FIGHT',
+  'RIPPLE',
+  'INPUT',
+  'PATH',
+  'AUTHZ',
+  'SECRET',
+  'SUPPLY',
+  'BLAST',
+  'INJ',
+]);
+
+/** @purpose Root-cause triage verdicts (arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE) — machine vocabulary, English tokens. */
+const VALID_TRIAGE = new Set(['point-fix', 'arch-suspect', 'undecided']);
+
+/** @purpose Defect-proof verdicts (arch-interrogation STEP_4_DEFECT_PROOF) — machine vocabulary, English tokens. */
+const VALID_PROOF = new Set(['proven', 'plausible', 'refuted']);
+
+/** @purpose Candidate severity vocabulary. */
+const VALID_SEVERITY = new Set(['blocker', 'major', 'minor', 'trivial']);
+
+const REACHABILITY_COLUMNS = [
+  'Тест',
+  'Узел графа',
+  'Класс входа',
+  'Наблюдаемый результат',
+  'Вердикт',
+];
+const REACHABILITY_HEADER = `| ${REACHABILITY_COLUMNS.join(' | ')} |`;
+const REACHABILITY_SEPARATOR = `| ${REACHABILITY_COLUMNS.map(() => '---').join(' | ')} |`;
+
+const VALID_ENTRY_CLASSES = new Set(['user', 'app', 'backend', 'timer', 'system', 'synthetic']);
+
+const VALID_REACHABILITY_VERDICTS = new Set(['reachable', 'synthetic']);
+
+function validateSectionFilled(
+  taskPath: string,
+  body: string,
+  heading: string,
+  errors: ValidateError[]
+): void {
+  const section = extractSection(body, heading) ?? '';
+  if (!section || /^<!--\s*FILL:/.test(section)) {
+    errors.push({ file: taskPath, error: `## ${heading} is empty` });
+    return;
+  }
+  if (/^n\/a\b/i.test(section) && !/^n\/a\s*[—-]\s*\S/i.test(section)) {
+    errors.push({ file: taskPath, error: `## ${heading} has 'n/a' without a reason` });
+  }
+}
+
+function validateCandidatesTable(taskPath: string, body: string, errors: ValidateError[]): void {
+  const section = extractSection(body, 'Кандидаты') ?? '';
+  const rows = section
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|'));
+
+  if (rows.length === 0) {
+    errors.push({ file: taskPath, error: 'Candidates table header missing' });
+    return;
+  }
+
+  const header = rows[0]
+    .split('|')
+    .slice(1, -1)
+    .map((c) => c.trim());
+  if (header.join('|') !== CANDIDATES_COLUMNS.join('|')) {
+    errors.push({
+      file: taskPath,
+      error: `Candidates header mismatch: expected [${CANDIDATES_COLUMNS.join(', ')}]`,
+    });
+    return;
+  }
+
+  // A dash/blank cell means "not applicable" — a no-candidate placeholder row is allowed.
+  const isEmptyCell = (c: string) => c === '' || c === '—' || c === '-' || c === '–';
+  const proofs = extractSection(body, 'Доказательства') ?? '';
+
+  for (const row of rows.slice(2)) {
+    const cells = row
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
+    if (cells.every(isEmptyCell)) continue;
+    const [id, , , , axis, kind, severity, triage, locus, proof] = cells;
+    if (id && !isEmptyCell(id)) {
+      const bareId = id.replace(/^\[|\]$/g, '').trim();
+      if (bareId && !proofs.includes(`[${bareId}]`)) {
+        errors.push({
+          file: taskPath,
+          error: `Доказательства missing a block for ${id} (expected «[${bareId}]» in ## Доказательства)`,
+        });
+      }
+    }
+    if (kind && !isEmptyCell(kind) && !VALID_KINDS.has(kind)) {
+      errors.push({ file: taskPath, error: `invalid Kind token: ${kind}` });
+    }
+    if (axis && !isEmptyCell(axis) && !VALID_AXES.has(axis)) {
+      errors.push({ file: taskPath, error: `invalid Ось token: ${axis}` });
+    }
+    if (severity === undefined || isEmptyCell(severity)) {
+      errors.push({ file: taskPath, error: 'Важность is required for every candidate row' });
+    } else if (!VALID_SEVERITY.has(severity)) {
+      errors.push({ file: taskPath, error: `invalid Важность token: ${severity}` });
+    }
+    if (triage === undefined || isEmptyCell(triage)) {
+      errors.push({ file: taskPath, error: 'Разбор is required for every candidate row' });
+    } else if (!VALID_TRIAGE.has(triage)) {
+      errors.push({ file: taskPath, error: `invalid Разбор token: ${triage}` });
+    }
+    if (triage === 'arch-suspect' && (locus === undefined || isEmptyCell(locus))) {
+      errors.push({
+        file: taskPath,
+        error: 'Разбор arch-suspect requires a non-empty Локус',
+      });
+    }
+    if (proof === undefined || isEmptyCell(proof)) {
+      errors.push({ file: taskPath, error: 'Доказательство is required for every candidate row' });
+    } else if (!VALID_PROOF.has(proof)) {
+      errors.push({ file: taskPath, error: `invalid Доказательство token: ${proof}` });
+    } else if (proof === 'refuted') {
+      errors.push({
+        file: taskPath,
+        error: 'refuted finding must not be a candidate — move it to «Отозвано при проверке»',
+      });
+    } else if (severity === 'blocker' && proof !== 'proven') {
+      errors.push({
+        file: taskPath,
+        error: 'blocker requires Доказательство=proven',
+      });
+    }
+  }
+}
+
 function validateTaskFile(
   taskPath: string,
   stage: 'enriched' | 'filled',
@@ -1437,7 +1434,6 @@ function validateTaskFile(
     }
   }
   // #endregion END_VALIDATE_DYNAMIC
-  // Gated only when the caller's network toggle is on (AX_ENRICH_WEB_RESEARCH_SECTION).
   if (stage === 'enriched' && requireWebResearch) {
     validateSectionFilled(taskPath, body, 'Веб-исследование', errors);
   }
@@ -1843,8 +1839,9 @@ export function assessReviewQuality(dir: string): QualityResult {
     hint: 'README: укажи reviewed head <sha> (diffRefs.head_sha)',
   });
 
+  // `.mjs`/`.cjs` count too — their findings still carry a file+line anchor.
   const anchorOk = rows.every(
-    (r) => /\.(?:ts|tsx|js|jsx|svelte|css|md|json)\b/.test(r) && /\d/.test(r)
+    (r) => /\.(?:[mc]?[jt]sx?|svelte|css|md|json)\b/.test(r) && /\d/.test(r)
   );
   checks.push({
     id: 'code-anchor',

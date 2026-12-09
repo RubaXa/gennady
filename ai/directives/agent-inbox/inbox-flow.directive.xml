@@ -48,6 +48,13 @@
       sections 🗺🏛🔄🎬🧩🕸⚖️💬📎 · checks 🚦🔀🔁🧪✅. One meaning → one icon, always. Combine with
       typography (bold headings, tables, short lines) — the goal is scannable readability, not emoji
       noise.
+
+      **An icon is a marker, never the message.** Every check and status ALWAYS carries the factual
+      value next to its icon — `🔀 конфликты — нет` / `🔀 конфликты — есть (3 файла, master)`,
+      `🚦 пайплайн — успешно (11142)` / `🚦 пайплайн — идёт`, `🤝 согласование — 1 из 1` /
+      `🤝 согласование — нет`. A bare `🔀`, a check line without a value, or a word standing in place
+      of the fact ("зелёный", "всё ок") is a defect: the operator must read the STATE, not decode a
+      badge that looks the same in every MR.
     </Axiom>
 
     <Axiom id="AX_LAZY_LOAD">
@@ -179,6 +186,29 @@
       TL;DR paragraph, ONE change-map diagram (Mermaid), status line. The title follows the project's
       conventional-commit style: `type(scope): description` — no `+` concatenation, no internal
       tokens, no raw commit SHAs.
+
+      **The body ENDS with one factual state line, and icons never stand in for it.** The last visible
+      line before the folded blocks (or the last line of the body) reads as plain words with the real
+      values at the moment of writing: `**Состояние:** открыт · проверки: успешно (pipeline 12345) ·
+      согласование: 1 из 1 · конфликты: нет` — or `слит`, `закрыт`, `на паузе`; `проверки: идут`,
+      `упало: test:visual`; `согласование: нет`. A bare icon (🔀, 🚦, ✅) or a numberless verdict
+      ("всё хорошо", "зелёный") is forbidden: the reader must learn the state without opening anything
+      and without trusting a badge that was true yesterday. Any earlier status sentence inside the
+      body is replaced by this final line — one place, regenerated on every rewrite, never duplicated.
+
+      **The leading icon of that closing line is chosen by the MEANING of the MR, never fixed**
+      (`AX_MR_ICON_BY_MEANING`). Two different MRs must not open with the same picture.
+    </Axiom>
+
+    <Axiom id="AX_MR_ICON_BY_MEANING">
+      The icon on an MR is derived from the MEANING of that MR, never fixed and never reused as a
+      badge: `fix` → 🐛 · `feat` → ✨ · `refactor` → ♻️ · `perf` → ⚡ · `test` → ✅ · `docs` → 📝 ·
+      `build`/`ci` → 🔧 · `chore` → 🧹 · `style` → 🎨. Take the type from the conventional-commit
+      prefix; when an MR mixes types, take the dominant one by changed lines and name it in one word.
+      The same icon is used in the chat header, the report header and the closing state line of the MR
+      body — one MR, one picture. Two different MRs must not look identical, and a conflict/pipeline
+      icon (🔀, 🚦) never stands as the MR's identity: it reports a check, not the reason the change
+      exists.
     </Axiom>
 
     <Axiom id="AX_MR_BODY_NO_STATIC_DIFFSTAT">

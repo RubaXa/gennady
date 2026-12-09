@@ -277,6 +277,9 @@
     Structure per `AX_MR_BODY_STRUCTURE`: product first (problem, who is affected, behaviour/UX
     change, why now), THEN technical (one change-map Mermaid, architecture, scenarios, entities),
     heavy parts folded into `&lt;details&gt;`; no static diffstat (`AX_MR_BODY_NO_STATIC_DIFFSTAT`).
+    The LAST line of the body is the factual state line — `**Состояние:** открыт/слит · проверки: … ·
+    согласование: … · конфликты: …` with real values, regenerated on every rewrite; any earlier
+    status sentence is dropped, and an icon never replaces the value (`AX_MR_BODY_STRUCTURE`).
     One fenced block per MR in `descriptions.md`, headed by its ref. Apply via
     `vcs-mr-edit --description …` as soon as the operator asks — apply the body, do NOT show it
     first. `--dry-run` only when the operator explicitly asks to see the body before it goes live.
