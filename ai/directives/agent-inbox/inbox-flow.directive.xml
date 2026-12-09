@@ -709,16 +709,18 @@
           Russian. For the author: verdict (approve/not) + count of non-blocking comments
           posted + count of threads replied to. For a reviewer on my MR: which of their
           threads were resolved/replied-to and the outcome. Plain text only — VK Teams
-          does NOT render markdown (no `[text](url)`, no `**bold**`). Emit the webUrl
-          bare on its own line (VK Teams auto-links it). Format:
+          does NOT render markdown (no `[text](url)`, no `**bold**`). Format:
           ```
-          🤖 <icon by meaning> <суть изменения в 3–6 словах>
-          <что сделал для этого человека — 1–3 строки>
-          <webUrl>
+          🤖 <icon by meaning> <abs webUrl>
+          — зачем пишем этому человеку (1 строка)
+          — что сделано по его части / что от него ждём (1–2 пункта)
           ```
-          `<icon>` — тот самый значок, что зафиксирован в отчёте MR (`AX_MR_ICON_BY_MEANING`): он
-          изображает предмет работы, а не тип коммита; тот же значок в описании MR, в шапке отчёта и
-          в шапке чата этой сессии.
+          **Первая строка — ровно `🤖 <icon> <abs webUrl>`**: адрес абсолютный и в той же строке
+          (VK Teams сам сделает его ссылкой), без «сути изменения» перед ним. Ниже, с новой строки —
+          короткие пункты: зачем пишем, что сделано, что ждём; по факту то же, что и раньше, только
+          короче. `<icon>` — зафиксированный в отчёте MR значок (`AX_MR_ICON_BY_MEANING`), изображает
+          предмет работы, а не тип коммита; тот же значок в описании MR, в шапке отчёта и в шапке
+          чата этой сессии.
           Ожидание >2 дней → строка `⏳ ждём ответа N дн. (с DD.MM)`. Стиль — `writing-style.directive.xml`.
 
         - **ONE Ask** (`AskUserQuestion` `multiSelect`, ≤4 + Other). Each checkbox shows
