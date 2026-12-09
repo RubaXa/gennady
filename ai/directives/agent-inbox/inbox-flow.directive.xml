@@ -705,24 +705,25 @@
           `author` (my MR) → each reviewer whose threads I addressed (resolved, replied to,
           or reacted to). No candidates → skip to Step 11.
 
-        - **Summary text — personal, one line per thing, no counts.** Every line names a concrete item
-          that THIS person raised or will act on, and what we did with it. The test before sending:
-          could the reviewer learn this line from the MR page himself? Then delete it — it carries
-          nothing. Forbidden: «все замечания закрыты», «исправлены три обсуждения», «пайплайн
-          зелёный», «MR обновлён», «N тредов» — counts and statuses give him nothing: he does not
-          remember how many he wrote, and he sees CI himself.
+        - **Summary text — short and about meaning, not quantity.** One to three lines after the link.
+          Generalise: if he left a hundred remarks, group them by meaning into one phrase and say what
+          changed in substance — never list them, never count them (a hundred lines is as meaningless as
+          a hundred remarks). The test: after reading, the person knows what state HIS request is in and
+          what, if anything, is asked of him. Anything he can see on the MR page is cut.
+          Forbidden: enumerating threads, counts («три обсуждения», «все замечания»), statuses
+          («пайплайн зелёный», «MR обновлён»).
           Plain text only — VK Teams does NOT render markdown. Format:
           ```
           🤖 <icon by meaning> <abs webUrl>
-          — «<его замечание его словами>»: <что сделали — где и как> / <почему не правим: доказательство>
-          — «<его вопрос>»: <прямой ответ>
-          — <действие, которое реально нужно от него, и зачем>
+          по твоим замечаниям к <область>: <что изменилось по сути — одной фразой, группами>
+          <что нужно от него — одной строкой, только если реально нужно>
           ```
           **First line — exactly `🤖 <icon> <abs webUrl>`**: the absolute address in that line (VK Teams
-          links it itself), no tagline before it. Below — one line per his item, substance only. If this
-          person raised nothing and nothing is needed from him — do not send a summary at all: there is
-          nothing personal to say. `<icon>` — the icon fixed in the MR report (`AX_MR_ICON_BY_MEANING`),
-          the same one used in the MR body, the report header and the chat header.
+          links it itself), no tagline before it. Below — at most three lines; `<область>` называет
+          предмет его замечаний (блок кода, отправка с вложениями, галерея), а не количество. Если
+          человек ничего не поднимал и от него ничего не нужно — сводку не отправлять: сказать нечего.
+          `<icon>` — значок, зафиксированный в отчёте MR (`AX_MR_ICON_BY_MEANING`); тот же в описании
+          MR, в шапке отчёта и в шапке чата.
         - **ONE Ask** (`AskUserQuestion` `multiSelect`, ≤4 + Other). Each checkbox shows
           name + role + the ready summary text — the operator sees exactly what will be sent.
           Include an explicit **📨 Пропустить — не отправлять сводку** option at the top
