@@ -711,7 +711,10 @@
           a hundred remarks). The test: after reading, the person knows what state HIS request is in and
           what, if anything, is asked of him. Anything he can see on the MR page is cut.
           Forbidden: enumerating threads, counts («три обсуждения», «все замечания»), statuses
-          («пайплайн зелёный», «MR обновлён»).
+          («пайплайн зелёный», «MR обновлён»), and any closing instruction to the reader —
+          «если согласен, закрой треды», «поставь апрув, пожалуйста», «посмотри» — plus explanations of
+          our own policy («чужие треды не резолвлю»). He knows his job better than we do; such a line is
+          pure noise. A real question or decision is the only thing worth a final line.
           Plain text only — VK Teams does NOT render markdown. Format:
           ```
           🤖 <icon by meaning> <abs webUrl>
