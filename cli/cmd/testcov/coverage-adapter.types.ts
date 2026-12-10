@@ -99,6 +99,8 @@ export type CoverageGateSourcePolicy = 'require-all' | 'report-known';
 export interface CoverageAdapter {
   /** @purpose Stable registry identity. */
   id: string;
+  /** @purpose Stack plugin id this adapter owns; declared stack.use disambiguates clashes. */
+  stackId?: 'node' | 'swift' | 'rust';
   /** @purpose Human-readable platform family. */
   platform: string;
   /** @purpose Human-readable report format. */

@@ -35,6 +35,8 @@ import type {
 } from './coverage-adapter.types.ts';
 import { createCoverageArtifactBoundary } from './coverage-artifact.ts';
 import { inspectRepoPath } from '../../../shared/common/repo-path.ts';
+import { loadStackConfig } from '../../../shared/verify/stack-config.ts';
+import { detectTargetStacks } from '../../../shared/verify/stack-detection.ts';
 import { CoverageTraversalError, readCoverageDirectory } from './coverage-traversal.ts';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -174,7 +176,21 @@ const INSPECTED_GATE_TARGETS =
       })
     : [];
 
-const adapterSelection = selectCoverageAdapter(ROOT);
+/**
+ * @purpose Declared/detected stacks order adapter selection; registry order never decides.
+ * @invariant Returns the resolved stack order, or an empty list when config is unreadable — the
+ *   selection then stays fail-closed ambiguous instead of guessing.
+ */
+function preferredCoverageStacks(): string[] {
+  try {
+    const stackLoad = loadStackConfig(ROOT, {});
+    return detectTargetStacks(ROOT, stackLoad.config).map((entry) => entry.plugin.id);
+  } catch {
+    return [];
+  }
+}
+
+const adapterSelection = selectCoverageAdapter(ROOT, undefined, preferredCoverageStacks());
 if (adapterSelection.kind !== 'selected') {
   const code =
     adapterSelection.kind === 'unsupported'
