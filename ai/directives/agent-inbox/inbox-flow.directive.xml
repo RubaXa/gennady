@@ -45,14 +45,14 @@
       heading, status line, list marker); never decorate prose or put an icon in every sentence. The
       canonical set and the report skeleton live in `golden-chat-output.example.md` ("Стандартные
       иконки"): verdicts ✅⚠️❌ · change type 🆕✏️🗑️↪️ · severity 🔴🟠🟡⚪ · risk 🎯🧪💥🖐🚀📊 ·
-      sections 🗺🏛🔄🎬🧩🕸⚖️💬📎 · checks 🚦🔀🔁🧪✅. One meaning → one icon, always. Combine with
+      sections 🗺🏛🔄🎬🧩🕸⚖️💬📎 · checks 🚦🔁🧪. One meaning → one icon, always. Combine with
       typography (bold headings, tables, short lines) — the goal is scannable readability, not emoji
       noise.
 
       **An icon is a marker, never the message.** Every check and status ALWAYS carries the factual
-      value next to its icon — `🔀 конфликты — нет` / `🔀 конфликты — есть (3 файла, master)`,
+      value next to its icon — `конфликты — нет` / `конфликты — есть (3 файла, master)`,
       `🚦 пайплайн — успешно (11142)` / `🚦 пайплайн — идёт`, `🤝 согласование — 1 из 1` /
-      `🤝 согласование — нет`. A bare `🔀`, a check line without a value, or a word standing in place
+      `🤝 согласование — нет`. A bare icon, a check line without a value, or a word standing in place
       of the fact ("зелёный", "всё ок") is a defect: the operator must read the STATE, not decode a
       badge that looks the same in every MR.
     </Axiom>
@@ -160,7 +160,7 @@
       are in play, WHY the conflict exists (semantic, not just textual), and the careful path — merge
       the target into the MR branch with understanding (or a reasoned rebase), never a blind
       "resolve conflicts". Confidence low → ask the author, do not guess. This is author-only; the
-      reviewer just reports the `🔀 конфликты` presence.
+      reviewer just reports the conflict presence in words.
     </Axiom>
     <Axiom id="AX_SYSTEM_NOTE_NOT_ANSWER">
       GitLab/GitHub system notes — "changed this line in version N of the diff", "added N commits",
@@ -210,7 +210,7 @@
       line before the folded blocks (or the last line of the body) reads as plain words with the real
       values at the moment of writing: `**Состояние:** открыт · проверки: успешно (pipeline 12345) ·
       согласование: 1 из 1 · конфликты: нет` — or `слит`, `закрыт`, `на паузе`; `проверки: идут`,
-      `упало: test:visual`; `согласование: нет`. A bare icon (🔀, 🚦, ✅) or a numberless verdict
+      `упало: test:visual`; `согласование: нет`. A bare icon (🚦, ✅) or a numberless verdict
       ("всё хорошо", "зелёный") is forbidden: the reader must learn the state without opening anything
       and without trusting a badge that was true yesterday. Any earlier status sentence inside the
       body is replaced by this final line — one place, regenerated on every rewrite, never duplicated.
@@ -220,17 +220,16 @@
     </Axiom>
 
     <Axiom id="AX_MR_ICON_BY_MEANING">
-      The icon is invented for THIS MR, from its substance, at the first contact — and then locked.
-      Do not read it from a table and do not derive it from the commit prefix: ask «что здесь
-      сделали?» and pick one pictogram that depicts exactly that thing — a folder MR gets 📁, a
-      code-block MR ⌨️, a gallery MR 🖼, a send-order MR 🚚. There is no canonical list; the choice is
-      yours. The only requirements: the picture matches the subject, it is recognisably different from
-      the other MRs in the session, and it is not a check icon (🔀, 🚦) nor the label of a change type
-      (🐛 on every fix). Record it once in the MR report — `HISTORY.md` header line
-      `**Значок MR:** <emoji> <одно слово>` — and from then on reuse exactly that icon everywhere: the
-      DM summary, the chat header, the report header, the closing line of the MR body. Never
-      re-invent it on a later visit: read it from the report and keep it stable, so the operator
-      recognises the MR by its picture.
+      The MR icon is an EMOJI — one character, no image generation and no drawing. It is chosen for
+      THIS MR from its substance at the first contact, then locked. Do not read it from a table and do
+      not derive it from the commit prefix: ask «что здесь сделали?» and pick the emoji that depicts
+      exactly that — folders → 📁, code block → ⌨️, gallery → 🖼, send order → 🚚. There is no canonical
+      list; the choice is yours. Requirements: it depicts the subject, it differs from the other MRs in
+      the session, and it is neither a check icon (🚦) nor a change-type label (🐛 on every fix).
+      Record it once in the MR report — `HISTORY.md` header line `**Значок MR:** <emoji> <одно слово>` —
+      and reuse exactly that emoji everywhere: the DM first line, the chat header, the report header,
+      the closing line of the MR body. Never re-invent it on a later visit: read it from the report so
+      the operator recognises the MR by its emoji.
     </Axiom>
 
     <Axiom id="AX_MR_BODY_NO_STATIC_DIFFSTAT">
@@ -467,7 +466,7 @@
     | Working copy | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-worktree --url <webUrl>` · `--cleanup <path>` (manual, not in flow) | read-only code + `diff_refs`. Reused across sessions, auto-GC by TTL (7 days from last `inbox-context`). The agent NEVER removes a worktree explicitly. |
     | Threads | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-discussions --url <webUrl> --all --json-file` · `--json` · `--my --with-drafts` | `--json-file` = PREFERRED: writes full threads to `<reportsDir>/discussions.json` AND prints a compact summary `{file, total, summary[]}` (each `summary[]` row = `shortId`/`resolved`/`author`/`body`/`file`/`line`/`mine`/**`lastActivityAt`**/**`lastNoteAt`**/**`lastNoteAuthor`**/**`edited`**) — read the file with `Read`, never parse stdout. `notes[]` carry both `createdAt` and `updatedAt`; compare `lastActivityAt` with the persisted `lastCheckedAt` before claiming «дельты нет». `--my` filters to my threads; `--my --with-drafts` adds my drafts |
     | CI | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-pipeline --url <webUrl> [--all] [--logs] [--json] [--status <s>]` · `vcs-job ... --action status\|play\|cancel\|retry` · `vcs-job-log ... [--raw]` | `--all --logs` = passed+failed+failed logs; `--status failed` default; jobs — restart/cancel; `--raw` — raw log |
-    | Merge / conflicts | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-mr-view --url <webUrl> --json` | `mergeStatus`, `hasConflicts`, `sourceBranch`→`targetBranch` — the `🔀 конфликты` gauge; author self-review explains it (`AX_AUTHOR_CONFLICT_ANALYSIS`) |
+    | Merge / conflicts | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-mr-view --url <webUrl> --json` | `mergeStatus`, `hasConflicts`, `sourceBranch`→`targetBranch` — the conflicts gauge; author self-review explains it (`AX_AUTHOR_CONFLICT_ANALYSIS`) |
     | Posting | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-reply --url <webUrl>` (JSON array on stdin) | replies/comments/threads/resolve/edit/suggestion |
     | React | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-react --url <webUrl> --comment <noteId> --emoji <name>` | emoji reaction on a note (👍 `thumbsup` · 🚀 `rocket` · ❤️ `heart` · 🎉 `hooray` · 👀 `eyes`). This is the ONLY way to react — never type an emoji into a comment body. `noteId` = `vcs-discussions --json` → `notes[].id` (a NOTE id, not `discussionId`) |
     | Drafts | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-draft-note --url <webUrl> [--list\|--create --body\|--update <id>\|--delete <id>\|--publish <id>\|--delete-all]` | drafts on the MR |
@@ -839,7 +838,7 @@
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.
-    - **Chat = проекция README:** виджет или ASCII; Mermaid в чат нельзя; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = 4 прибора (🚦 пайплайн · 🔀 конфликты · 🔁 jscpd · 🧪 тесты) + `DONE:`.
+    - **Chat = проекция README:** виджет или ASCII; Mermaid в чат нельзя; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = пайплайн 🚦, конфликты словами, дубли 🔁, тесты 🧪 + `DONE:`.
     - **H_CHAT_DIAGRAM_COUNT:** блоков схем в чате ≥ не-n/a mermaid в README (4 секции) + строка «Схемы в чате: …».
     - **Gates silent:** `--validate` не анонсировать; суржик «enriched пройдена» запрещён.
 
@@ -854,7 +853,7 @@
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |
-    | 4 схемы + manifest; `Проверки:` 🚦🔀🔁🧪 + `DONE:` | □ |
+    | 4 схемы + manifest; `Проверки:` 🚦🔁🧪 + конфликты словами + `DONE:` | □ |
     | header/footer `[ref](webUrl)`; Артефакты; только pushed head | □ |
     | нет неотвеченных `[DYN-*]` (каждый → ✅/❗/➖) | □ |
     | `--quality` ≥ 80 и `missing[]` пуст | □ |

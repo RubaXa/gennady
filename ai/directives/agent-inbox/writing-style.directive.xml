@@ -7,7 +7,7 @@
 
   <Envelope>
     Ссылку на MR ставим ТОЛЬКО в личке — в самом MR она избыточна.
-    - **DM (личка):** первая строка `🤖 🔀 https://…/-/merge_requests/<iid>` (голый URL).
+    - **DM (личка):** первая строка `🤖 <emoji-иконка MR> https://…/-/merge_requests/<iid>` (голый URL).
     - **Комментарий в MR:** первая строка `🤖 <статус/вердикт>` — маркер НЕ висит отдельно (в одной строке со статусом), БЕЗ ссылки на MR.
     - `!<IID>` без проекта запрещён. Чат-отчёт оператору — НЕ сообщение (свой скелет в golden-chat-output).
   </Envelope>
@@ -80,7 +80,7 @@
   <Examples>
     <Example id="dm-waiting">
       <After><![CDATA[
-🤖 🔀 https://gitlab.corp.mail.ru/mail/messenger/-/merge_requests/594
+🤖 📌 https://gitlab.corp.mail.ru/mail/messenger/-/merge_requests/594
 ⏳ ждём ревью 3 дн. (с 29.11) — аппрувнешь или что поправить?
       ]]></After>
     </Example>

@@ -232,7 +232,7 @@
     </Mission>
     <Procedure>
       1. **Detect.** `vcs-mr-view --url <webUrl> --json` → `mergeStatus`, `hasConflicts`,
-         `sourceBranch`, `targetBranch`. No conflicts → report `🔀 конфликты — нет` and stop here.
+         `sourceBranch`, `targetBranch`. No conflicts → report «конфликты — нет» in words and stop here.
       2. **Fetch the target.** `git -C <worktree> fetch origin <targetBranch>`; `base = git merge-base
          HEAD origin/<targetBranch>`.
       3. **Target delta.** `git log --oneline <base>..origin/<targetBranch>` and
@@ -250,7 +250,7 @@
          run `gennady resolve-conflicts` to build the confidence-aware resolution prompt.
     </Procedure>
     <Deliverable>
-      Write a `## 🔀 Конфликты с <targetBranch>` block: target commits in play (sha + subject),
+      Write a `## Конфликты с <targetBranch>` block: target commits in play (sha + subject),
       overlapping files, per-file WHY, and the recommended careful path. It goes into the author chat
       digest and the dev-facing response (so the dev reconciles with context). Confidence low → an
       explicit question to the author, never a guess. Conflict analysis is author-only; a reviewer

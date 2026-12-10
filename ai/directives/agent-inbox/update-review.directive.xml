@@ -139,7 +139,7 @@
         3. Report to operator (in chat, Russian), following the canonical skeleton + icons
            (`AX_CHAT_ICON_STANDARD`, `golden-chat-output.example.md` «Стандартные иконки»):
            - **Header:** `headChanged` summary: kind, N new commits, N changed files.
-           - **Проверки:** `🚦 пайплайн — <status>` · `🔀 конфликты — нет/есть (с <target>)` ·
+           - **Проверки:** `🚦 пайплайн — <status>` · `конфликты — нет/есть (с <target>)` ·
              `🔁 jscpd — прогнан (N файлов): новых дублей X, существующих Y` (или
              `🔁 jscpd — пропущен: нет logic-файлов`). Pipeline — `vcs-pipeline`; conflicts —
              `vcs-mr-view --json` (`hasConflicts`/`mergeStatus`); jscpd —
