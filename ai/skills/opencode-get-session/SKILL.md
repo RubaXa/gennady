@@ -1,6 +1,6 @@
 ---
 name: opencode-get-session
-description: Extract opencode session content by title (fuzzy) or by session ID (direct, instant). Two modes — DISCOVERY (find session by name, then dump) and TARGETED (skip search: session ID already known, optional content filter). Repeat calls are instant — pass session ID + optional grep/scope to narrow. Use when user says "найди сессию", "покажи сессию", "что обсуждали в сессии", "opencode get session", "opencode-get-session <имя>", "продолжи ту сессию", "в той же сессии найди про T2".
+description: "Extract opencode session content by title (fuzzy) or by session ID (direct, instant). Two modes — DISCOVERY (find session by name, then dump) and TARGETED (skip search: session ID already known, optional content filter). Repeat calls are instant — pass session ID + optional grep/scope to narrow. Use when user says \"найди сессию\", \"покажи сессию\", \"что обсуждали в сессии\", \"opencode get session\", \"opencode-get-session <имя>\", \"продолжи ту сессию\", \"в той же сессии найди про T2\"."
 license: MIT
 compatibility: opencode
 ---

@@ -1,6 +1,6 @@
 ---
 name: alt-opinion
-description: Multi-model alternative opinion via CLI (gennady alt-opinion). Runs 2+ models in parallel against a spec or session context, synthesizes via a third model. Use when user says "оцени", "мнение", "разбор", "audit", "проверь спецификацию", "alt-opinion", "alternative opinion". DEFAULT MODE (no args): auto-audits current conversation context.
+description: "Multi-model alternative opinion via CLI (gennady alt-opinion). Runs 2+ models in parallel against a spec or session context, synthesizes via a third model. Use when user says \"оцени\", \"мнение\", \"разбор\", \"audit\", \"проверь спецификацию\", \"alt-opinion\", \"alternative opinion\". DEFAULT MODE (no args): auto-audits current conversation context."
 license: MIT
 compatibility: opencode
 ---
