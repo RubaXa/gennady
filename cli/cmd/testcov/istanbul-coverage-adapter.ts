@@ -302,6 +302,7 @@ function resolveSource(
  */
 export const istanbulCoverageAdapter: CoverageAdapter = {
   id: 'istanbul-js',
+  stackId: 'node',
   platform: 'JavaScript / TypeScript / Vue / Svelte',
   reportFormat: 'Istanbul JSON',
   detect(root) {

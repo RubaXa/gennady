@@ -81,6 +81,34 @@ describe('selectCoverageAdapter', () => {
     });
   });
 
+  it('resolves an available-producer clash by the declared stack, never by registry order', () => {
+    const available = (id: string, stackId: 'node' | 'rust'): CoverageAdapter => ({
+      ...matchingAdapter(id, `${stackId}.report`),
+      stackId,
+      producerCapability: () => ({
+        kind: 'available',
+        producers: [
+          {
+            name: `${stackId}-runner`,
+            invocation: () => ({ command: `${stackId}-test`, args: [] }),
+          },
+        ],
+      }),
+    });
+    const adapters = [available('node-cover', 'node'), available('rust-cover', 'rust')];
+
+    const rust = selectCoverageAdapter(fixture(), adapters, ['rust']);
+    assert.strictEqual(rust.kind, 'selected');
+    if (rust.kind === 'selected') assert.strictEqual(rust.adapter.id, 'rust-cover');
+
+    const node = selectCoverageAdapter(fixture(), adapters, ['node']);
+    assert.strictEqual(node.kind, 'selected');
+    if (node.kind === 'selected') assert.strictEqual(node.adapter.id, 'node-cover');
+
+    assert.strictEqual(selectCoverageAdapter(fixture(), adapters, ['swift']).kind, 'ambiguous');
+    assert.strictEqual(selectCoverageAdapter(fixture(), adapters).kind, 'ambiguous');
+  });
+
   it('composes threshold, file detail, results, artifacts, and producer from one custom registry entry', () => {
     const root = fixture();
     mkdirSync(join(root, 'reports'), { recursive: true });

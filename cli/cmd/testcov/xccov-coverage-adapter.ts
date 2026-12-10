@@ -186,6 +186,7 @@ function resolveSource(
  */
 export const xccovCoverageAdapter: CoverageAdapter = {
   id: 'xccov-swift',
+  stackId: 'swift',
   platform: 'Swift / Xcode / Tuist',
   reportFormat: 'xccov JSON',
   detect(root) {

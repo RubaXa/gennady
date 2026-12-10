@@ -547,6 +547,21 @@ describe('llvmCovCoverageAdapter — registry selection', () => {
         ['istanbul-js', 'llvm-cov-rust']
       );
     }
+
+    // A declared stack is evidence: stack.use [rust] resolves the same clash deterministically.
+    const declaredRust = withPath(`${bin}:/usr/bin:/bin`, () =>
+      selectCoverageAdapter(root, undefined, ['rust'])
+    );
+    assert.strictEqual(declaredRust.kind, 'selected');
+    if (declaredRust.kind === 'selected')
+      assert.strictEqual(declaredRust.adapter.id, 'llvm-cov-rust');
+
+    const declaredNode = withPath(`${bin}:/usr/bin:/bin`, () =>
+      selectCoverageAdapter(root, undefined, ['node'])
+    );
+    assert.strictEqual(declaredNode.kind, 'selected');
+    if (declaredNode.kind === 'selected')
+      assert.strictEqual(declaredNode.adapter.id, 'istanbul-js');
   });
 
   function blockedAdapter(

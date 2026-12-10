@@ -482,6 +482,7 @@ function readCargoManifest(root: string): string | null {
  */
 export const llvmCovCoverageAdapter: CoverageAdapter = {
   id: 'llvm-cov-rust',
+  stackId: 'rust',
   platform: 'Rust / Cargo',
   reportFormat: 'LCOV (cargo llvm-cov)',
   detect(root) {
