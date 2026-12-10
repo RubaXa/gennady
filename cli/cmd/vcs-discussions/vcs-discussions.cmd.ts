@@ -34,6 +34,26 @@ function defaultDeps(): Deps {
 }
 
 /**
+ * @purpose Minimum `createdAt`→`updatedAt` gap treated as a real human edit.
+ * @invariant GitLab bumps `updated_at` by seconds on creation and resolution; real edits land hours
+ *   later, so one minute separates them.
+ */
+const EDITED_THRESHOLD_MS = 60_000;
+
+/**
+ * @purpose Decide whether a discussion note was really edited after creation.
+ * @param note Discussion note from the VCS.
+ * @returns True when `updatedAt` trails `createdAt` by more than the creation-time jitter.
+ */
+function isEditedNote(note: { created_at?: string; updated_at?: string }): boolean {
+  if (note.updated_at == null || note.created_at == null) return false;
+  const created = Date.parse(note.created_at);
+  const updated = Date.parse(note.updated_at);
+  if (Number.isNaN(created) || Number.isNaN(updated)) return false;
+  return updated - created > EDITED_THRESHOLD_MS;
+}
+
+/**
  * @purpose Show MR discussions — human-readable output of GitLab MR discussion threads.
  *   Thin wrapper over existing VcsClientMergeDiscussions.getAll().
  * @param rawArgs CLI arguments (process.argv).
@@ -239,9 +259,7 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
         }, '');
         const lastNoteAt = String(lastNote?.updated_at ?? lastNote?.created_at ?? '');
         const lastAuthor = lastNote?.author as { name?: string; username?: string } | undefined;
-        const edited = notes.some(
-          (n) => n.updated_at != null && n.created_at != null && n.updated_at !== n.created_at
-        );
+        const edited = notes.some((n) => isEditedNote(n));
         return {
           shortId,
           resolved,

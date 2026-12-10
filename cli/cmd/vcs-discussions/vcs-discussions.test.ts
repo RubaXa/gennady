@@ -489,4 +489,60 @@ describe('vcs-discussions run', () => {
 
     rmSync(stateDir, { recursive: true, force: true });
   });
+
+  it('edited means a real edit, not creation/resolution jitter (AX_THREAD_FRESHNESS)', async () => {
+    // #region START_EDITED_JITTER — a few-second bump is not an edit; an hours-later one is.
+    mockGetAllImpl = async () => [
+      {
+        id: 201,
+        notes: [
+          {
+            id: 11,
+            author: { username: 'other', name: 'Other' },
+            body: 'created and resolved within seconds',
+            created_at: '2025-02-01T10:00:00.000Z',
+            updated_at: '2025-02-01T10:00:06.300Z',
+            position: undefined,
+          },
+        ],
+        resolved: true,
+      },
+      {
+        id: 202,
+        notes: [
+          {
+            id: 12,
+            author: { username: 'other', name: 'Other' },
+            body: 'really edited later',
+            created_at: '2025-02-01T10:00:00.000Z',
+            updated_at: '2025-02-01T13:00:00.000Z',
+            position: undefined,
+          },
+        ],
+        resolved: false,
+      },
+    ];
+    mockGetCurrentUserImpl = async () => ({ ...ME });
+    const stateDir = mkdtempSync(join(tmpdir(), 'gennady-disc-edit-'));
+    const result = await captureRun(
+      [
+        ...BASE_ARGS,
+        '--url',
+        'https://gitlab.company.com/group/repo/-/merge_requests/42',
+        '--all',
+        '--json-file',
+        '--state-dir',
+        stateDir,
+      ],
+      () => DEFAULT_CONTEXT
+    );
+    // #endregion END_EDITED_JITTER
+
+    const parsed = JSON.parse(result.stdout);
+    assert.strictEqual(result.exitCode, 0);
+    assert.strictEqual(parsed.summary[0].edited, false, 'six-second bump is jitter, not an edit');
+    assert.strictEqual(parsed.summary[1].edited, true, 'three hours later is a real edit');
+
+    rmSync(stateDir, { recursive: true, force: true });
+  });
 });
