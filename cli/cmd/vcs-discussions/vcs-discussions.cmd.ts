@@ -232,6 +232,16 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
         const mine = myLogin
           ? notes.some((n) => (n.author as { username?: string } | undefined)?.username === myLogin)
           : false;
+        const lastNote = notes[notes.length - 1];
+        const lastActivityAt = notes.reduce((max, n) => {
+          const timestamp = String(n.updated_at ?? n.created_at ?? '');
+          return timestamp > max ? timestamp : max;
+        }, '');
+        const lastNoteAt = String(lastNote?.updated_at ?? lastNote?.created_at ?? '');
+        const lastAuthor = lastNote?.author as { name?: string; username?: string } | undefined;
+        const edited = notes.some(
+          (n) => n.updated_at != null && n.created_at != null && n.updated_at !== n.created_at
+        );
         return {
           shortId,
           resolved,
@@ -240,6 +250,10 @@ export async function run(rawArgs: string[], deps: Deps = defaultDeps()): Promis
           file,
           line,
           mine,
+          lastActivityAt,
+          lastNoteAt,
+          lastNoteAuthor: lastAuthor?.username ?? lastAuthor?.name ?? 'unknown',
+          edited,
         };
       });
 
@@ -346,6 +360,7 @@ function mapToJson(d: Record<string, unknown>) {
       username: (n.author as { username?: string })?.username ?? undefined,
       body: n.body ?? '',
       createdAt: n.created_at ?? '',
+      updatedAt: n.updated_at ?? n.created_at ?? '',
     })),
   };
 }

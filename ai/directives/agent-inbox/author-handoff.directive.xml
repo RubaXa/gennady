@@ -39,7 +39,7 @@
 
     ```
     # Handoff: <ref> — <title>
-    webUrl · source→target · head SHA at last round · updated <date> · myRole=author
+    webUrl · source→target · head SHA at last round · lastCheckedAt <ISO> · updated <date> · myRole=author
     Ответ разработчика: ./response.md (append a new round, never edit old rounds)
 
     > **Это находки, а не задание.** Каждый пункт ниже — гипотеза после второго прохода, а не приказ.
@@ -260,9 +260,9 @@
 
   <RoundProcedure>
     1. **Resume.** Previous round exists → read `findings.md` + `response.md`. New round's baseline =
-       last `head SHA`; delta = new/changed threads (`vcs-discussions --all`), new pipeline runs
-       (`vcs-pipeline --all --json` per related MR), and whether `response.md` answers check out
-       against the actual code and commits.
+       last `head SHA`; delta = threads with `lastActivityAt > lastCheckedAt` (new note, **edited note**,
+       resolved/reopened flip), new pipeline runs, new DM message, and whether `response.md` answers
+       check out against the actual code and commits.
     2. **Reconcile answers.** For every ID in the latest `response.md` round: `fixed` → verify in the
        REMOTE diff at the named head SHA (if that SHA is not the remote head, or the change is absent →
        §6 `unpushed`, never `closed`) → otherwise append §6 row `closed` or `reopened` (with reason:
@@ -325,6 +325,10 @@
     descriptions:  …/handoff/!241/descriptions.md
     ```
 
+    Whenever the digest says «дельты нет» / «всё закрыто», append the freshness stamp
+    `проверено до <ISO>; последняя активность в тредах <ISO>; личка <ISO>` — a claim without a
+    cutoff is invalid (`AX_THREAD_FRESHNESS`).
+
     **Микрозадание агенту разработки — ОБЯЗАТЕЛЬНЫЙ copyable fenced block.** This is exactly what the
     operator copies into the development-agent session. It is NOT an instruction manual and NOT a fix
     procedure, but it IS a delivery contract: it hands over the findings, states where the result is
@@ -383,9 +387,11 @@
 
   <HaltConditions>
     H_AUTHOR_NOTHING — no diff and no reviewer comments and no `response.md` → nothing to hand off.
-    H_NO_DELTA — same head SHA, no new threads/pipelines, and no new `response.md` round → «дельты нет».
-    A round that only agrees and carries neither a pushed commit nor a named blocker is NOT a delta: report
-    it as `invalid round` in one line instead of reconciling it.
+    H_NO_DELTA — same head SHA, **no thread with `lastActivityAt > lastCheckedAt` (including edited
+    notes and resolved/reopened flips)**, no new DM message from the reviewer after `lastCheckedAt`,
+    and no new `response.md` round → «дельты нет», with the freshness stamp. A round that only agrees
+    and carries neither a pushed commit nor a named blocker is NOT a delta: report it as `invalid round`
+    in one line instead of reconciling it.
     H_RELATED_MR_AMBIGUOUS — related MRs not named and not derivable (branch chain / links) → ONE Ask
     with a candidate checkbox list; never invent related MRs.
   </HaltConditions>
