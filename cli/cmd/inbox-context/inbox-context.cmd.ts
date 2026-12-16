@@ -301,6 +301,7 @@ async function run(): Promise<number> {
       diff_refs?: { base_sha?: string; start_sha?: string; head_sha?: string };
       author?: { username?: string };
       reviewers?: Array<{ username?: string }>;
+      assignees?: Array<{ username?: string }>;
     } | null;
 
     const title = mr?.title ?? '';
@@ -313,6 +314,7 @@ async function run(): Promise<number> {
     const mrDescription = mr?.description ?? '';
     const mrAuthorLogin = mr?.author?.username ?? '';
     const mrReviewerLogins = mr?.reviewers?.map((r) => r.username ?? '').filter(Boolean) ?? [];
+    const mrAssigneeLogins = (mr?.assignees ?? []).map((r) => r?.username ?? '').filter(Boolean);
 
     // #region START_WORKTREE
     let worktree: {
@@ -407,6 +409,14 @@ async function run(): Promise<number> {
 
     const isMrAuthor = mrAuthorLogin === myLogin;
     const isMrReviewer = mrReviewerLogins.includes(myLogin);
+    const isMrAssignee = mrAssigneeLogins.includes(myLogin);
+    const fallbackRole: VcsActionableRole = isMrAssignee
+      ? 'author'
+      : isMrAuthor && mrAssigneeLogins.length === 0
+        ? 'author'
+        : isMrReviewer || isMrAuthor
+          ? 'reviewer'
+          : 'mentioned';
 
     let myRole: VcsActionableRole | null = null;
     let author = mrAuthorLogin;
@@ -424,10 +434,10 @@ async function run(): Promise<number> {
         description = mrItem.description || description;
         approvedBy = mrItem.approvedBy ?? [];
       } else {
-        myRole = isMrAuthor ? 'author' : isMrReviewer ? 'reviewer' : null;
+        myRole = fallbackRole;
       }
     } catch {
-      myRole = isMrAuthor ? 'author' : isMrReviewer ? 'reviewer' : null;
+      myRole = fallbackRole;
     }
 
     let iEverApproved = false;
@@ -578,6 +588,7 @@ async function run(): Promise<number> {
       myRole,
       author,
       reviewers,
+      assignees: mrAssigneeLogins,
       description,
       approvedBy,
       headChanged,

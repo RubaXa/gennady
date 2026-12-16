@@ -1,0 +1,32 @@
+[
+  {
+    "file": "src/app/runtime/app-storage-engine.ts",
+    "line": 154,
+    "text": "<!-- cr:finding slug=trace-exception-changes-transaction-result path=src/app/runtime/app-storage-engine.ts v=1 -->\n🤖 **F1 🟠 P1 · Диагностика меняет исход транзакции**\n\n[app-storage-engine.ts:154](https://gitlab.corp.mail.ru/mail/messenger/-/blob/b9b8b67b1ca6cae5a2cbfff978ba9cea191496bc/src/app/runtime/app-storage-engine.ts#L154)\n\nПосле подтверждённого `service.commit` обёртка вызывает `logger.debug` внутри того же `try`, который формирует результат SQL-вызова. Если логгер выбрасывает исключение, запись остаётся в БД, а вызывающий код получает ошибку. Это воспроизводится заменой `logger.debug` "
+  },
+  {
+    "file": "src/app/runtime/app-storage-engine.ts",
+    "line": 59,
+    "text": "<!-- cr:finding slug=wide-sql-select-loses-table path=src/app/runtime/app-storage-engine.ts v=1 -->\n🤖 **F2 🟡 P2 · Широкий SELECT теряет таблицу**\n\n[app-storage-engine.ts:59](https://gitlab.corp.mail.ru/mail/messenger/-/blob/b9b8b67b1ca6cae5a2cbfff978ba9cea191496bc/src/app/runtime/app-storage-engine.ts#L59)\n\nКомпилятор ставит проекцию перед FROM, а трасса читает только первые 256 символов. Передать локальные метаданные компилятора."
+  },
+  {
+    "file": "src/app/runtime/app-storage-engine.ts",
+    "line": 120,
+    "text": "<!-- cr:finding slug=unlabeled-sql-trace-loses-mode path=src/app/runtime/app-storage-engine.ts v=1 -->\n🤖 **F3 🟡 P2 · SQL-трасса без тега теряет режим**\n\n[app-storage-engine.ts:120](https://gitlab.corp.mail.ru/mail/messenger/-/blob/b9b8b67b1ca6cae5a2cbfff978ba9cea191496bc/src/app/runtime/app-storage-engine.ts#L120)\n\nДаже со свежим `ref.id` транзакция без `label` теряет режим в строках `executeTx` и `commit`. `begin` выводит `(readonly)` или `(readwrite)`, но не запоминает режим, поскольку `tags.set` вызывается только для именованных транзакций. Сохраняйте режим при любом успешном `begin`, чтобы"
+  },
+  {
+    "file": "packages/tessell/data/storage-sql/port/data-sql-executor.ts",
+    "line": 35,
+    "text": "<!-- cr:arch slug=storage-label-crosses-sql-rpc path=packages/tessell/data/storage-sql/port/data-sql-executor.ts v=1 -->\n🤖 **ARCH1 🏛 🟡 P2 · Общий SQL-порт допускает отправку тега по RPC**\n\n[data-sql-executor.ts:33](https://gitlab.corp.mail.ru/mail/messenger/-/blob/b9b8b67b1ca6cae5a2cbfff978ba9cea191496bc/packages/tessell/data/storage-sql/port/data-sql-executor.ts#L33)\n\nЛокальный тег теперь входит в общий тип `DataSqlBeginInput`. SQL-клиент интеграционного стенда принимает этот тип и отправляет `input` целиком через `sendRequest`. При прямом использовании адаптера из интеграционного контура тег"
+  },
+  {
+    "file": "src/app/runtime/app-storage-engine.test.ts",
+    "line": 251,
+    "text": "<!-- cr:test slug=test-storage-trace-error-and-unlabeled-paths path=src/app/runtime/app-storage-engine.test.ts v=1 -->\n🤖 **TEST1 🧪 · Нет проверок ошибок диагностики и формата без тега**\n\n[app-storage-engine.test.ts:251](https://gitlab.corp.mail.ru/mail/messenger/-/blob/b9b8b67b1ca6cae5a2cbfff978ba9cea191496bc/src/app/runtime/app-storage-engine.test.ts#L251)\n\nДобавьте проверки двух случаев. Исключение из `logger.debug` после успешного `commit` сохраняет подтверждённый результат. У обычной явной SQL-транзакции без `label` строки `executeTx` и `commit` содержат режим. Текущая проверка `unlabeled`"
+  },
+  {
+    "file": "src/app/runtime/app-storage-engine.test.ts",
+    "line": 238,
+    "text": "<!-- cr:test slug=test-label-at-sql-transport-boundary path=src/app/runtime/app-storage-engine.test.ts v=1 -->\n🤖 **TEST2 🧪 · Нет проверки wire DTO с тегом на реальном RPC**\n\n[app-storage-engine.test.ts:238](https://gitlab.corp.mail.ru/mail/messenger/-/blob/b9b8b67b1ca6cae5a2cbfff978ba9cea191496bc/src/app/runtime/app-storage-engine.test.ts#L238)\n\nПроверить, что транзакция с label не отправляет тег через существующую RPC-границу."
+  }
+]

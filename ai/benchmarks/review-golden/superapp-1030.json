@@ -1,0 +1,72 @@
+[
+  {
+    "file": "templates/index.ejs",
+    "line": 17,
+    "text": "Зачем тут зашивка без css-переменных?\n\nВыглядит костылём, то что мы написали \"keep in sync\" очевидно ничего не гарантирует)"
+  },
+  {
+    "file": "src/index.tsx",
+    "line": 150,
+    "text": "<!-- cr:finding slug=theme-kill-switch-stale-omicron-value path=src/index.tsx v=1 -->\n🤖 **F1 🟠 P1 · Аварийный выключатель темы сохраняет прежнее значение Omicron**\n\n[index.tsx:150](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/57c8982cc083da0924101ffb2621697ee3942f30/src/index.tsx#L150)\n\n`disable-theme-main-first` должен менять схему запуска Electron со следующего старта. Сейчас `features.onUpdate` выполняется внутри `features.import`, а `initFeatures()` обновляет `FEATURE` позже. При включении флага зеркало может получить `false`, а при выключении — `true`. В результате перезапуск "
+  },
+  {
+    "file": "platforms/electron/preload/index.ts",
+    "line": 97,
+    "text": "<!-- cr:finding slug=theme-migration-replays-on-reload path=platforms/electron/preload/index.ts v=1 -->\n🤖 **F2 🟠 P1 · Обновление страницы после миграции перезаписывает выбранную тему**\n\n[index.ts:97](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/57c8982cc083da0924101ffb2621697ee3942f30/platforms/electron/preload/index.ts#L97)\n\nНа первом запуске после обновления импортируйте старую тёмную тему, выберите светлую и обновите страницу в том же окне. Аргумент миграции остаётся в настройках созданного окна. Preload заново читает старую настройку и вызывает обычный `set`, который сохраняет "
+  },
+  {
+    "file": "platforms/electron/preload/index.ts",
+    "line": 64,
+    "text": "<!-- cr:finding slug=theme-preload-reuses-window-snapshot path=platforms/electron/preload/index.ts v=1 -->\n🤖 **F3 🟠 P1 · После обновления страницы окно возвращается к прежней теме**\n\n[index.ts:64](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/57c8982cc083da0924101ffb2621697ee3942f30/platforms/electron/preload/index.ts#L64)\n\nОткройте приложение в светлой теме, переключитесь на тёмную и обновите страницу в том же окне. При повторном запуске preload берёт снимок, сделанный при создании окна. Main рассылает данные только при изменении темы, поэтому окно может остаться светлым до следующ"
+  },
+  {
+    "file": "platforms/__core__/theme/shell-theme.ts",
+    "line": 100,
+    "text": "<!-- cr:finding slug=theme-local-shell-path-encoding path=platforms/__core__/theme/shell-theme.ts v=1 -->\n🤖 **F4 🟡 P2 · Из локальной оболочки с пробелом в пути нельзя сменить тему**\n\n[shell-theme.ts:100](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/57c8982cc083da0924101ffb2621697ee3942f30/platforms/__core__/theme/shell-theme.ts#L100)\n\nВ режиме `ELECTRON_MAIN_MODE=file` путь упакованного macOS-приложения может содержать `VK WorkSpace2.app`. В URL пробел кодируется как `%20`, поэтому сравнение `candidate.pathname` с исходным путём отклоняет собственный документ. Эта проверка блокируе"
+  },
+  {
+    "file": "platforms/electron/preload/index.ts",
+    "line": 68,
+    "text": "Зачем-то свой ивент-эмиттер написан) Надо просто переиспользовать существующий"
+  },
+  {
+    "file": "src/services/theme-service/theme-store.ts",
+    "line": 85,
+    "text": "<!-- cr:finding slug=theme-reapplies-on-unrelated-storage-events path=src/services/theme-service/theme-store.ts v=1 -->\n🤖 **F5 ⚪ P3 · Любое изменение localStorage в другой вкладке повторно применяет тему**\n\n[theme-store.ts:85](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/57c8982cc083da0924101ffb2621697ee3942f30/src/services/theme-service/theme-store.ts#L85)\n\nОбработчик web-адаптера реагирует на все события storage. ThemeService повторно применяет тему и публикует change, который bridge рассылает подписанным мини-приложениям. Сохранить только необходимую синхронизацию темы либо филь"
+  },
+  {
+    "file": "platforms/electron/main/init/theme-bootstrap.ts",
+    "line": 178,
+    "text": "<!-- cr:arch slug=theme-repaints-window-owned-backgrounds path=platforms/electron/main/init/theme-bootstrap.ts v=1 -->\n🤖 **ARCH1 🏛 🟡 P2 · Контроллер темы оболочки перезаписывает фон служебных окон**\n\n[theme-bootstrap.ts:107](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/57c8982cc083da0924101ffb2621697ee3942f30/platforms/electron/main/init/theme-bootstrap.ts#L107)\n\nПараметры окна должны различать собственный фон и фон, унаследованный от оболочки. Activity Monitor и окно выбора источника демонстрации задают собственный фон. Общая тема должна выставлять и обновлять нативный фон только "
+  },
+  {
+    "file": "platforms/__core__/theme/shell-theme.ts",
+    "line": 90,
+    "text": "<!-- cr:arch slug=theme-duplicates-shell-document-check path=platforms/__core__/theme/shell-theme.ts v=1 -->\n🤖 **ARCH2 🏛 🟡 P2 · Тема дублирует проверку доверенного документа оболочки**\n\n[shell-theme.ts:90](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/57c8982cc083da0924101ffb2621697ee3942f30/platforms/__core__/theme/shell-theme.ts#L90)\n\nВ общем модуле темы появился второй компаратор URL; два обработчика темы повторяют извлечение URL и проверку top frame, хотя main уже использует isSameShellDocument и safeFrameUrl для IPC оболочки. Реализации разошлись в канонизации локального пути и"
+  },
+  {
+    "file": "platforms/electron/main/init/theme-bootstrap.ts",
+    "line": 178,
+    "text": "<!-- cr:arch slug=child-window-background-before-show path=platforms/electron/main/init/theme-bootstrap.ts v=1 -->\n🤖 **ARCH3 🏛 🟡 P2 · Фон дочернего окна должен быть задан до показа**\n\n[theme-bootstrap.ts:161](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/ffe7ab7f810974e2244b7a5205c66f702236ffac/platforms/electron/main/init/theme-bootstrap.ts#L161)\n\nОбёртки, открытые через `OpenWindow`, используют `show: 'immediately'`. Tessell передаёт `show: true` в `BrowserWindow`, но наследуемый фон оболочки для такого окна выставляется только в микрозадаче после регистрации у провайдера. При тём"
+  },
+  {
+    "file": "platforms/electron/main/init/theme-controller.ts",
+    "line": 86,
+    "text": "<!-- cr:arch slug=native-theme-operation-in-tessell-electron path=platforms/electron/main/init/theme-controller.ts v=1 -->\n🤖 **ARCH4 🏛 ⚪ P3 · Вынести работу с nativeTheme в Tessell Electron**\n\n[theme-controller.ts:86](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/ffe7ab7f810974e2244b7a5205c66f702236ffac/platforms/electron/main/init/theme-controller.ts#L86)\n\n`TessellElectronProvider` уже читает `nativeTheme` и переводит его событие `updated` в событие провайдера. Контроллер WSSA подписывается на тот же объект напрямую и сам выставляет `themeSource`. В результате две части кода взаимо"
+  },
+  {
+    "file": "platforms/electron/preload/index.ts",
+    "line": 76,
+    "text": "<!-- cr:question slug=is-boot-argv-fallback-required path=platforms/electron/preload/index.ts v=1 -->\n🤖 **Q1 ❓ · Для какого сценария нужен запасной путь загрузки темы через argv?**\n\n[index.ts:76](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/68fd8d6133439711439d6071aa94c4607d51852d/platforms/electron/preload/index.ts#L76)\n\nПосле фикса reload preload синхронно получает текущее состояние и `settingsExist` из main. `--wssa-boot-theme` остаётся запасным снимком, а `--wssa-theme-migrate` участвует в решении о запуске импорта. Есть ли поддерживаемый запуск, в котором preload не получает о"
+  },
+  {
+    "file": "platforms/electron/main/init/theme-bootstrap.test.ts",
+    "line": 192,
+    "text": "<!-- cr:nit slug=remove-unused-window-event-fixtures path=platforms/electron/main/init/theme-bootstrap.test.ts v=1 -->\n🤖 **NIT1 🔹 · Убрать остатки мока browser-window-created**\n\n[theme-bootstrap.test.ts:192](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/68fd8d6133439711439d6071aa94c4607d51852d/platforms/electron/main/init/theme-bootstrap.test.ts#L192)\n\nПосле удаления подписки часть тестов всё ещё обходит пустой список слушателей `browser-window-created` и подставляет `getBackgroundColor`, который код темы уже не читает. Предлагаю убрать эти остатки и отдельную проверку служебного ок"
+  },
+  {
+    "file": "platforms/electron/main/init/theme-controller.ts",
+    "line": 42,
+    "text": "<!-- cr:nit slug=trim-unused-theme-controller-api path=platforms/electron/main/init/theme-controller.ts v=1 -->\n🤖 **NIT2 🔹 · Сократить интерфейс контроллера темы**\n\n[theme-controller.ts:42](https://gitlab.corp.mail.ru/vk-workspace/superapp/-/blob/68fd8d6133439711439d6071aa94c4607d51852d/platforms/electron/main/init/theme-controller.ts#L42)\n\nУ `ThemeController.getMode()` нет вызовов, а режим уже доступен в `getState().mode`. Предлагаю удалить метод. У `setInheritedWindowBackground` также можно сузить аргумент до `string`: при выключенной фиче колбэк не вызывается и конфигурация окна изначально "
+  }
+]

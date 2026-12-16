@@ -1,0 +1,22 @@
+[
+  {
+    "file": "packages/tessell/core/shell/tessell-shell-impl.ts",
+    "line": 1601,
+    "text": "🤖 **F1 🟠 P1 · Контракт успешного открытия и восстановления окна**\n\nВ дополнение к [обсуждению навигации](#note_68844335) предлагаю уточнить общий контракт открытия окна.\n\nПосле пересоздания главного окна Shell запускает показ в фоне и возвращает `success(true)` до его завершения. В результате успешный ответ допускает ситуацию, когда окно ещё не готово к использованию или его показ впоследствии закончится ошибкой.\n\n```mermaid\nsequenceDiagram\n    participant C as Consumer\n    participant S as Shell\n    participant W as MainWindow\n    C->>S: revealMainWindow()\n    S->>W: createWindow()\n    W-->>S"
+  },
+  {
+    "file": "packages/tessell/core/shell/tessell-shell-impl.ts",
+    "line": 132,
+    "text": "🤖 **ARCH2 🟡 P2 · Дискриминированная модель состояния главного окна**\n\nСейчас состояние распределено между `_isReplacingMainWindow`, `_mainWindowRevealInFlight`, `_mainWindowRecoveryInFlight`, `_mainWindowCreationInFlight`, `_ownedMainWindow` и `_closeToTrayAttached`. Дополнительно на поведение влияют флаги завершения и инициализации Shell и готовность внутри адаптера.\n\nДопустимость комбинаций полей контролируется вручную в разных методах. Из типов неясно, когда можно использовать старый экземпляр, допустимо ли восстановление без принадлежащего Shell окна и какие операции разрешены во время зам"
+  },
+  {
+    "file": "packages/tessell/electron/window/electron-window-adapter.ts",
+    "line": 1531,
+    "text": "🤖 **ARCH3 🟡 P2 · Область применения автоматического recovery и порождённая сложность**\n\nВ дополнение к [обсуждению границ задачи](#note_68844341) предлагаю рассмотреть причину расширения скоупа.\n\nХотелось бы обсудить необходимость автоматической перезагрузки всех типов окон при вызове `show()`.\n\nМы решаем проблему доступности главного окна. Его единственный экземпляр должен оставаться доступным пользователю на протяжении всей жизни приложения. Пользователь не может самостоятельно создать другое главное окно.\n\nСейчас изменение семантики `show()` распространяется на весь ElectronWindowAdapter, в"
+  },
+  {
+    "file": "packages/tessell/core/shell/tessell-shell-impl.ts",
+    "line": 1347,
+    "text": "🤖 **ARCH4 🟠 P1 · Координация конкурентных запросов и shutdown**\n\nСейчас в Shell три механизма single-flight — `_mainWindowRevealInFlight`, `_mainWindowRecoveryInFlight` и `_mainWindowCreationInFlight`. Дополнительно адаптер координирует повторную загрузку через `_readyRecoveryPromise`, а WindowManager резервирует ID создаваемых окон.\n\nЗащита от конкурентного создания и восстановления нужна. Вопрос в количестве уровней, на которых мы вынуждены её обеспечивать. Сейчас разные потребители входят в процесс восстановления на разных уровнях.\n\n```mermaid\nflowchart TD\n    A[\"Tray / Activate / Second in"
+  }
+]

@@ -299,10 +299,16 @@ export class VcsInboxReal extends VcsInboxPort {
         const reviewers = ((mr.reviewers as Array<{ username?: string }> | null) ?? []).map(
           (r) => r.username ?? ''
         );
+        const assignees = ((mr.assignees as Array<{ username?: string }> | null) ?? [])
+          .map((r) => r.username ?? '')
+          .filter(Boolean);
 
-        if (myLogin === author) {
+        // Developer = assignee; a creator who delegated the work reviews instead of authoring.
+        if (assignees.includes(myLogin)) {
           myRole = 'author';
-        } else if (reviewers.includes(myLogin)) {
+        } else if (myLogin === author && assignees.length === 0) {
+          myRole = 'author';
+        } else if (reviewers.includes(myLogin) || myLogin === author) {
           myRole = 'reviewer';
         } else {
           myRole = 'mentioned';

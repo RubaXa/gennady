@@ -749,6 +749,10 @@ function renderTaskTemplate(
         CONFORMANCE_SEPARATOR +
         '\n'
       : '';
+  const thesisSections =
+    track === 'logic' || track === 'review'
+      ? '\n## Архитектурные тезисы\n\n<!-- FILL: agent — по одному тезису на корень: владелец/цикл, контракт результата, модель состояния, область общего механизма, компенсация и рост. Каждый тезис — с двумя схемами (как сейчас / как должно быть) и без патча. Нет архитектурных проблем → «n/a — ...». -->\n'
+      : '';
   const reachabilitySections =
     track === 'tests' || track === 'review'
       ? '\n## Достижимость тестов\n\n<!-- FILL: agent — одна строка на каждый новый или изменённый тест: кто может дойти до поведения в продукте. Класс входа ∈ user/app/backend/timer/system/synthetic; Вердикт ∈ reachable/synthetic. Тест без реального класса входа или построенный на невозможном состоянии → находка (ось TEST, major). Тестов нет → «n/a — тестовых файлов в MR нет». -->\n\n' +
@@ -797,6 +801,7 @@ ${contextMarkdown ?? '<!-- FILL: orchestrator — смысл, сущности, 
 ${jiraMarkdown ?? ''}
 ${specificationSections}
 ${duplicationSections}
+${thesisSections}
 ${conformanceSections}
 ${reachabilitySections}
 ${gapSections}
@@ -1646,6 +1651,7 @@ function validateTaskFile(
   }
   if (stage === 'filled' && (track === 'logic' || track === 'review')) {
     validateConformanceTable(taskPath, body, errors);
+    validateSectionFilled(taskPath, body, 'Архитектурные тезисы', errors);
   }
   if (stage === 'filled' && (track === 'tests' || track === 'review')) {
     validateReachabilityTable(taskPath, body, errors, docsNodeIds);
@@ -1758,6 +1764,7 @@ export function validateReviewReports(
       }
       validateSectionFilled(readmePath, readme, 'Поведение', errors);
       validateSectionFilled(readmePath, readme, 'Сценарии', errors);
+      validateSectionFilled(readmePath, readme, 'Рост радиуса', errors);
       pushStopWordErrors(readmePath, readme, errors);
     }
   }

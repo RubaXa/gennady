@@ -1,0 +1,22 @@
+[
+  {
+    "file": "packages/vkt-messenger/resources/attachment-download-pool.test.ts",
+    "line": 434,
+    "text": "<!-- cr:finding slug=separate-small-preview-admission path=packages/vkt-messenger/resources/attachment-download-pool.test.ts v=1 -->\n🤖 **F1 🟠 P1 · Малые превью задерживают стандартные кадры**\n\n[attachment-download-pool.test.ts:434](https://gitlab.corp.mail.ru/mail/messenger/-/blob/7d2041a03c452a638c2e2673947d4a6f2ae90908/packages/vkt-messenger/resources/attachment-download-pool.test.ts#L434)\n\nМалые и стандартные превью используют один сетевой пул. Тест на узком канале показывает, что первые два доступных разрешения получают малые кадры. Пока оба заняты, стандартный кадр ждёт освобождения разре"
+  },
+  {
+    "file": "src/stores/data/history-preview-prefetch.ts",
+    "line": 111,
+    "text": "<!-- cr:finding slug=prefetch-limit-one-edge-case path=src/stores/data/history-preview-prefetch.ts v=1 -->\n🤖 **F2 🟡 P2 · При лимите 1 видимый список теряет стандартное превью**\n\n[history-preview-prefetch.ts:111](https://gitlab.corp.mail.ru/mail/messenger/-/blob/7d2041a03c452a638c2e2673947d4a6f2ae90908/src/stores/data/history-preview-prefetch.ts#L111)\n\nПри допустимом prefetchLimit=1 первый видимый файл с включённой подложкой стоит две записи. Ранний выход возвращает пустой видимый список, хотя стандартное превью само помещается. Строка может загрузить его напрямую, но пул не получает видимый пр"
+  },
+  {
+    "file": "src/stores/data/history-preview-prefetch.ts",
+    "line": 68,
+    "text": "<!-- cr:finding slug=align-initial-preview-priority path=src/stores/data/history-preview-prefetch.ts v=1 -->\n🤖 **F3 🟡 P2 · Уточнить приоритет входящих и исходящих в первом прогреве**\n\n[history-preview-prefetch.ts:68](https://gitlab.corp.mail.ru/mail/messenger/-/blob/7d2041a03c452a638c2e2673947d4a6f2ae90908/src/stores/data/history-preview-prefetch.ts#L68)\n\nСпека описывает первый фоновый прогрев для входящих вложений. Здесь в него теперь попадают и исходящие, даже при выключенном флаге подложки. Если исходящее фото стоит первым, оно может занять последнее место в ограниченном списке, и входящее "
+  },
+  {
+    "file": "src/ui/messenger/message-media/message-media.test.ts",
+    "line": 354,
+    "text": "<!-- cr:test slug=verify-cold-history-preview-transition path=src/ui/messenger/message-media/message-media.test.ts v=1 -->\n🤖 **TEST1 🧪 · Проверить смену малого кадра на стандартный в холодной истории**\n\n[message-media.test.ts:354](https://gitlab.corp.mail.ru/mail/messenger/-/blob/7d2041a03c452a638c2e2673947d4a6f2ae90908/src/ui/messenger/message-media/message-media.test.ts#L354)\n\nДобавленные тесты подставляют готовые URL и проверяют DOM отдельных состояний. Сквозной переход от сетевого запроса до подложки и основного кадра на холодном кэше остаётся без автоматической проверки.\n\n**Рекомендация.*"
+  }
+]

@@ -1,0 +1,33 @@
+{
+  "description": "Golden-наборы находок ревьювера для inbox-review-plan --benchmark. Собраны из реальных обсуждений MR (y.golubev), файл/строка из треда или из тела.",
+  "variants": {
+    "superapp-1064": {
+      "mr": "vk-workspace/superapp-1064",
+      "reviewer": "y.golubev",
+      "findings": 4,
+      "what": "Архитектурная глубина: 5 тезисов Юры про владельца, контракт, состояние, область и конкурентность",
+      "file": "superapp-1064.json"
+    },
+    "messenger-902": {
+      "mr": "mail/messenger-902",
+      "reviewer": "y.golubev",
+      "findings": 6,
+      "what": "Находки ревьювера по хранилищу",
+      "file": "messenger-902.json"
+    },
+    "messenger-907": {
+      "mr": "mail/messenger-907",
+      "reviewer": "y.golubev",
+      "findings": 4,
+      "what": "Находки ревьювера по вложениям и предзагрузке",
+      "file": "messenger-907.json"
+    },
+    "superapp-1030": {
+      "mr": "vk-workspace/superapp-1030",
+      "reviewer": "y.golubev",
+      "findings": 14,
+      "what": "Крупное ревью темы и preload (14 находок)",
+      "file": "superapp-1030.json"
+    }
+  }
+}
