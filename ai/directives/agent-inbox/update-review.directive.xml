@@ -14,7 +14,7 @@
   </InputContract>
 
   <SpecificationInput>
-    Read the previously completed specification track (`docs.task.md`) before analyzing the delta. Run
+    Read the previously completed specification track (`spec.task.md`) before analyzing the delta. Run
     `specification-interrogation.directive.xml` first when that result is missing, or when the delta
     changes its graph, contract, or covered behavior. Verify the affected paths with
     `test-interrogation.directive.xml`. Keep approval unavailable while a proven specification, graph,

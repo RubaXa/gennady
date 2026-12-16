@@ -68,7 +68,7 @@
         `specification-interrogation.directive.xml` — recover behavior, scenario graph, invariants.
       - Review pass (arch/code) → `arch-interrogation` + `code-interrogation`.
       - Tests (even when the MR adds/changes no test files) → `test-interrogation.directive.xml`. Run
-        it inside the `tests` track when one exists, else inside `logic`/`review`.
+        it inside the `verification` track when one exists, else inside `architecture`/`review`.
       - Contract track (the plan emits it when the diff touched a JSDoc contract / `#region` /
         comment) → `contract-interrogation.directive.xml` — MANDATORY concentration audit across ALL
         changed contracts (spec-exists · no-bloat · no-changelog, judged against each file's own
@@ -89,11 +89,11 @@
     </Axiom>
     <Axiom id="AX_BOUNDED_WORKER_DAG">
       Analysis runs as a BARRIER + bounded parallel groups, not one serial worker:
-      - BARRIER `docs` — one worker completes the specification + graph FIRST; nothing else starts
-        until `docs.task.md` is `filled` and `--validate --stage enriched --require-spec` is green.
+      - BARRIER `spec` — one worker completes the specification + graph FIRST; nothing else starts
+        until `spec.task.md` is `filled` and `--validate --stage enriched --require-spec` is green.
       - Then up to THREE workers run in parallel, each owning one group with a fixed internal order:
-        A `logic → ui → tests` · B `deps → security` · C `config → contract`.
-      - `tests` sits in A after `logic` (coverage needs the logic context); `deps` sits in B with
+        A `architecture → interface → verification` · B `dependencies → security` · C `configuration → contracts`.
+      - `verification` sits in A after `architecture` (coverage needs the logic context); `dependencies` sits in B with
         `security` (same interrogation vector); `security` reads the WHOLE diff. Empty groups are
         simply not spawned (fewer tracks → fewer workers, never worse than serial).
       - Each worker is the capable model of the agent system this skill runs in; you cannot spawn a
@@ -102,7 +102,7 @@
         large/deep diff.
       - Workers do not see each other's findings; the ORCHESTRATOR reconciles them at synthesis and
         resolves any same-area contradiction by reading the code, never by averaging.
-      - BINDING — every worker is scoped to EXACTLY ONE MR and EXACTLY ONE unit: the `docs` barrier or
+      - BINDING — every worker is scoped to EXACTLY ONE MR and EXACTLY ONE unit: the `spec` barrier or
         one group (A/B/C). My orchestrator session may take several MRs; workers NEVER cross MRs, and a
         group worker never mixes tracks from another group. Reusing an MR-A worker for MR B, or one
         worker for two groups, is forbidden: start a FRESH worker per (MR, unit) and give it that MR's
@@ -112,10 +112,10 @@
       author self-review: a delta worker is still per (MR, unit).
     </Axiom>
     <Axiom id="AX_FIXED_TRACK_ORDER">
-      `docs` is the mandatory barrier (first, even with no docs changes). After it, groups run in
-      parallel, each with a FIXED internal order: A `logic → ui → tests`, B `deps → security`,
-      C `config → contract` (GROUP_ORDER). `security` checks the WHOLE diff. Every track after `docs`
-      reads `docs.task.md` as a mandatory input and must flag disagreement with its graph. Order inside
+      `spec` is the mandatory barrier (first, even with no docs changes). After it, groups run in
+      parallel, each with a FIXED internal order: A `architecture → interface → verification`, B `dependencies → security`,
+      C `configuration → contracts` (GROUP_ORDER). `security` checks the WHOLE diff. Every track after `spec`
+      reads `spec.task.md` as a mandatory input and must flag disagreement with its graph. Order inside
       a group is a contract — never reorder to fit file order or convenience.
     </Axiom>
     <Axiom id="AX_CODE_VS_SPEC_AUTHORITY">
@@ -129,12 +129,12 @@
       Do not let the review nitpick code for "contradicting the spec" when the spec is the stale side.
     </Axiom>
     <Axiom id="AX_DUPLICATION_AND_VOLUME">
-      In the logic pass (`logic` or inline `review`) the worker MUST run
+      In the architecture pass (`architecture` or inline `review`) the worker MUST run
       `gennady dup-check --path <worktree> --base <base> --json` and fill `## Дубли` +
       `## Обоснование объёма`. New duplicates in added lines are findings (`DUP`, `major`; `blocker`
       only when large/semantic); duplicates that predate the MR are tech debt, never blockers. SLOC
       growth (net ≥ 10% or ≥ 30 lines on an existing file, or new branching inside existing code) MUST
-      be justified against a reachable, required node of `docs.task.md ## Граф сценариев` — the code
+      be justified against a reachable, required node of `spec.task.md ## Граф сценариев` — the code
       may not grow "just because", and the worker asks why it cannot shrink. The review worker need
       not fully prove it: confident + reachable node → record the justification; any doubt → finding
       (`SLOC`, `major`) asking the author why the code is needed and why no refactor avoids the growth.
@@ -278,7 +278,7 @@
       ✅ met | ❗ finding | ➖ n/a+причина. `--validate filled` падает, если сработавшее правило не отвечено.
       i18n: сначала проверить, поддерживает ли проект i18n; если нет — не требовать вслепую, а предложить
       правильный путь (семантическое состояние/ключ в коде, текст в UI; при желании — i18n отдельным шагом).
-      Постоянные требования (logic/review): (1) LOCAL-FIRST — по умолчанию считать решение Local First и
+      Постоянные требования (architecture/review): (1) LOCAL-FIRST — по умолчанию считать решение Local First и
       доказать сохранение (локальный источник истины, offline, очередь/синк), либо автор объясняет, почему нет;
       (2) INDUSTRY-PRACTICE — оценить соответствие индустрии/рынку и предложить OSS/эталонные решения со
       схожим механизмом, если существует более оптимальное.
@@ -370,7 +370,7 @@
        and in any summary. Artifact paths too — `[README.md](/abs/path/README.md)`. An answer where
        the MR is named as plain text without `[…](…)` is defective — redo it.
     7. **Bounded worker DAG — never analysis in my session** (`AX_BOUNDED_WORKER_DAG`,
-       `AX_INDEPENDENT_ANALYSIS`). `docs` barrier first (one worker), then up to three fresh capable
+       `AX_INDEPENDENT_ANALYSIS`). `spec` barrier first (one worker), then up to three fresh capable
        workers of this agent system run groups A/B/C in parallel, each group sequential inside
        (`AX_FIXED_TRACK_ORDER`). `inline`/`fan_out` is file layout only, never worker count. I never run
        the interrogation in this polluted session — it loses details and anchors on what I already
@@ -462,7 +462,7 @@
     |---|---|---|
     | List | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox [--json] [--all] [--reset]` | start; `--all` removes the filter |
     | **MR context** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-context --url <webUrl> --json-file [--skip-worktree] [--skip-threads]` | ONE call, compact stdout. `--json-file` writes the full context to `<reportsDir>/context.json` and prints a compact summary (`{"file","ref","title","webUrl","myRole","stage","author","headChanged","changeset","reviewPlanRequired"}`) — avoids pipe buffer truncation. Read the file with `Read(offset, limit)` when deeper fields are needed (worktree, newCommits, changeset.files). `--json` (no file, full dump to stdout) is available but deprecated for agent use. `reviewPlanRequired: true` → `inbox-review-plan` needed. |
-    | **Review plan** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree.path> --base <sha> [--scaffold --ref <ref>] [--validate <dir> [--stage enriched\|filled]]` | Whenever `reviewPlanRequired == true`. No flags — `ReviewPlan { mode, tracks[] }` (dispatch plan). `--scaffold` materializes task files → orchestrator enriches Context → workers fill them: `docs` barrier first, then groups A/B/C in parallel (fixed order inside a group) → `--validate` (document pipeline; details below, "Review pipeline"). The agent does not think, it executes. |
+    | **Review plan** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree.path> --base <sha> [--scaffold --ref <ref>] [--validate <dir> [--stage enriched\|filled]]` | Whenever `reviewPlanRequired == true`. No flags — `ReviewPlan { mode, tracks[] }` (dispatch plan). `--scaffold` materializes task files → orchestrator enriches Context → workers fill them: `spec` barrier first, then groups A/B/C in parallel (fixed order inside a group) → `--validate` (document pipeline; details below, "Review pipeline"). The agent does not think, it executes. |
     | Working copy | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-worktree --url <webUrl>` · `--cleanup <path>` (manual, not in flow) | read-only code + `diff_refs`. Reused across sessions, auto-GC by TTL (7 days from last `inbox-context`). The agent NEVER removes a worktree explicitly. |
     | Threads | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-discussions --url <webUrl> --all --json-file` · `--json` · `--my --with-drafts` | `--json-file` = PREFERRED: writes full threads to `<reportsDir>/discussions.json` AND prints a compact summary `{file, total, summary[]}` (each `summary[]` row = `shortId`/`resolved`/`author`/`body`/`file`/`line`/`mine`/**`lastActivityAt`**/**`lastNoteAt`**/**`lastNoteAuthor`**/**`edited`**) — read the file with `Read`, never parse stdout. `notes[]` carry both `createdAt` and `updatedAt`; compare `lastActivityAt` with the persisted `lastCheckedAt` before claiming «дельты нет». `--my` filters to my threads; `--my --with-drafts` adds my drafts |
     | CI | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-pipeline --url <webUrl> [--all] [--logs] [--json] [--status <s>]` · `vcs-job ... --action status\|play\|cancel\|retry` · `vcs-job-log ... [--raw]` | `--all --logs` = passed+failed+failed logs; `--status failed` default; jobs — restart/cancel; `--raw` — raw log |
@@ -543,7 +543,7 @@
     | role / stage | mechanism |
     |---|---|
     | `reply_needed` | `INCLUDE_ONCE("posting-rules.directive.xml")` `<ThreadDecisionGraph>`: fact-check ALL discussions (`vcs-discussions --all`, not `--my`) → бот → закрываем (fix/refute); человек → не резолвим (👍 либо один из `<ReplyTypes>`); согласие = 👍 без текста; no auto-ping. **Отредактированная заметка (`updatedAt > createdAt`), флип `resolved/reopened` и сообщение в личке позже `lastCheckedAt` — такие же находки, как новый тред** (`AX_THREAD_FRESHNESS`); ответ заканчивается отметкой «проверено до <ISO>». all-fixed-no-new → approve |
-    | `review_needed` (first review) | context → `docs` barrier worker, then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`, fixed order inside a group; one worker per MR+group, never shared across MRs) → read filled files, reconcile same-area findings → helicopter report + verdicts → posting (spec = 1 comment on line 1; code = line, exact fixes = suggestion; already raised = reply into thread; resolved = resolve) → finalization Ask (step 8) with approve + non-blocking comments as checkboxes; `vcs-approve` only after operator consent — never a bare "recommend approve" |
+    | `review_needed` (first review) | context → `spec` barrier worker, then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`, fixed order inside a group; one worker per MR+group, never shared across MRs) → read filled files, reconcile same-area findings → helicopter report + verdicts → posting (spec = 1 comment on line 1; code = line, exact fixes = suggestion; already raised = reply into thread; resolved = resolve) → finalization Ask (step 8) with approve + non-blocking comments as checkboxes; `vcs-approve` only after operator consent — never a bare "recommend approve" |
     | `author` (my own MR) | `RE_READ("arch-interrogation.directive.xml")` AuthorMode + `INCLUDE_ONCE("author-handoff.directive.xml")`. Read BOTH: reviewer comments already on the MR (`vcs-discussions --url <webUrl> --all --json`, check each against the code) + my own review (same battery/ladder/depth) + pipeline status per related MR (`vcs-pipeline --all --json`). For each point decide: needs a fix / needs an answer / agree. Deliver ARTIFACTS: `findings.md` (round-based, append-only; every finding carries `AX_ROOT_CAUSE_TRIAGE` — `point-fix`/`arch-suspect` + locus, not just the symptom), `response.md` (template for the development agent: no `sdd-fix`, mandatory RED→CODE→GREEN→SYNC SPECS, and **push-or-explain** per ID — either a pushed commit with the head SHA, or a written refusal/blocker; bare agreement is an invalid round), `descriptions.md` (product-first descriptions of all related MRs). Chat = delta digest + a copyable fenced `text` micro-task block (the open findings → «исправь и запушь, либо напиши причину/блокер», NOT a fix procedure; it ALWAYS opens with «до любых правок проверь конфликт с `master` и разбери его по смыслу, при продуктовом противоречии спроси оператора») + Ask (передать findings.md · применить описания — сразу, без показа · опубликовать ответы/реакции). No step-by-step fix procedure, no reply drafts in chat. No comments → the self-review feeds `findings.md` the same way. **Handoff → push → remote delta:** the dev agent commits and pushes its fixes to the MR source branch; only then re-run `inbox-context` and review `lastReviewedHeadSha..newHead` from the fetched worktree. The dev never edits the description or threads; a local patch or the dev's worktree is not reviewable. |
     | `awaiting_reply` / `idle` | nothing — hidden by the CLI, not in the actionable list (visible under `--all`) |
     | **`outdate`** (operator sends the one word) | `<OutdateProcedure>`: refresh the MR in one silent batch → classify what changed (`head`/`threads`/`review`/`meta`/`ci`/`bots`) → verify each new finding and dev claim against the code → **hand the open set to the development agent first**, reply in threads only when every thread and finding already has an answer → journal row + short digest. No Ask, no approve, no full re-review |
@@ -653,9 +653,9 @@
          in the same worker is NOT run.
        - `review_needed` (first review / `kind == "none"` / `kind == "rewritten"` / fast_forward without
          my review) → scout + split (see "Review pipeline"). The code-review pass over `base..HEAD`
-         (bugs/correctness) is a probe inside group A's `logic` worker, not a separate worker.
+         (bugs/correctness) is a probe inside group A's `architecture` worker, not a separate worker.
        The review battery ALWAYS runs in workers — never in this session (`AX_INDEPENDENT_ANALYSIS`);
-       `docs` barrier then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`). Each track's remit:
+       `spec` barrier then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`). Each track's remit:
         > ⚠️ **REMIT:** before any output on the MR `RE_READ("arch-interrogation.directive.xml")` in
         > full, ignoring prior knowledge. Follow `OutputFormat` literally (all sections, order,
         > separators), run `SelfCheck`, compare against `RE_READ("golden-chat-output.example.md")`. The
@@ -665,7 +665,7 @@
         > fill `## Находки`, `## Кандидаты`, `## Вердикт`; drop every `<!-- FILL -->` marker; `Ось` ∈
         > `A`–`G` or a probe code (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`/`SLOC`/`DUP`/`ORPHAN`), `Вид` ∈
         > `new-line-comment`/`reply-to-thread`/`correction-reply`/`awaiting-my-reply`/`suggestion`;
-        > for the `tests`/`review` track also fill `## Почему тесты не поймали` — one row per finding
+        > for the `verification`/`review` track also fill `## Почему тесты не поймали` — one row per finding
         > (`Находка | Вердикт | Почему не поймали | Что добавить`, verdict ∈ `no-test`/`wrong-assertion`/
         > `mocked-away`/`synthetic`/`untestable-at-this-level`), and `## Достижимость тестов` — one row per new or changed
         > test: `Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт`, where the entry
@@ -780,7 +780,7 @@
     11. **Close.** Summary — a short digest in chat (rule 8: operator gets chat only).
         End the digest with an **Артефакты** line of clickable markdown links (invariant 6) so the
         operator can open the files: the report folder + each artifact —
-        `**Артефакты:** [папка](abs/dir) · [README](abs/README.md) · [HISTORY](abs/HISTORY.md) · [logic.task](abs/tasks/logic.task.md) · …`
+        `**Артефакты:** [папка](abs/dir) · [README](abs/README.md) · [HISTORY](abs/HISTORY.md) · [logic.task](abs/tasks/architecture.task.md) · …`
         (absolute paths from `mrReportsDir`). → next MR.
   </InteractiveProcedure>
 
@@ -806,7 +806,7 @@
     ```
     myRole ─ author ─▶ headChanged? ─ none ─▶ AuthorMode
          │                        └ fast_forward & мой review ─▶ update-review ─▶ AuthorMode
-         └ reviewer ─▶ reviewPlanRequired? ─ true ─▶ scaffold ─▶ docs barrier ─▶ groups A/B/C
+         └ reviewer ─▶ reviewPlanRequired? ─ true ─▶ scaffold ─▶ spec barrier ─▶ groups A/B/C
                                          └ false ─▶ reply_needed ─▶ ThreadDecisionGraph
     HALT если myRole не получен/неоднозначен.
     ```
@@ -821,16 +821,16 @@
     | 2 | Drafts | — | до ревью `vcs-discussions --my --with-drafts`; в `## Контекст` | — |
     | 3 | Scout | diff base..HEAD | `visual-vocabulary` → change map; `headChanged.kind` → update-review / full | нет change map → STOP |
     | 4 | Plan | reviewPlanRequired | `inbox-review-plan --scaffold --base <…>`; enrich `## Контекст`; scaffold вставляет `## Динамические требования` (DYN) | `--validate --stage enriched` FAIL → STOP |
-    | 5 | Docs barrier | docs.task.md | 1 воркер: спека + граф; `--require-spec` | FAIL → группы не стартуют |
-    | 6 | Groups | plan.groups | ≤3 параллельно; A `logic→ui→tests` (dup-check в logic), B `deps→security` (весь diff), C `config→contract` | `--validate` FAIL → targeted retry ≤1 |
-    | 7 | Reconcile | task files | сверка находок; same-area → читать код; у каждой находки есть ответ «почему тесты не поймали» (находку из contract/параллельной дорожки без ответа — вернуть tests-воркеру до синтеза); `--validate` filled | FAIL → STOP |
+    | 5 | Docs barrier | spec.task.md | 1 воркер: спека + граф; `--require-spec` | FAIL → группы не стартуют |
+    | 6 | Groups | plan.groups | ≤3 параллельно; A `architecture→interface→verification` (dup-check в `architecture`), B `dependencies→security` (весь diff), C `configuration→contracts` | `--validate` FAIL → targeted retry ≤1 |
+    | 7 | Reconcile | task files | сверка находок; same-area → читать код; у каждой находки есть ответ «почему тесты не поймали» (находку из contract/параллельной дорожки без ответа — вернуть verification-воркеру до синтеза); `--validate` filled | FAIL → STOP |
     | 8 | Synthesis | README + HISTORY | golden skeleton, 4 схемы, `**Проверки:**` + `**DONE:**` | validate filled FAIL → STOP |
     | 9 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
     | 10 | Post/threads | posting-rules | ThreadDecisionGraph + ReplyTypes; DM после тредов | Ask; публикация только после ✅ |
     | 11 | Quality gate | report dir | `inbox-review-plan --quality <dir>` → `{score, missing[]}` | score < 80 или `missing[]` не пуст → НЕ завершать, устрани |
 
     ## Essential rules (не терять)
-    - **Load map (lazy):** visual-vocabulary (change map) · specification (docs) · test (tests/logic) · arch+code (review) · contract (contract track) · golden (synthesis) · update-review (fast_forward + мой review) · posting-rules + writing-style (posting). `reply_needed` — только posting-rules.
+    - **Load map (lazy):** visual-vocabulary (change map) · specification (docs) · test (verification/architecture) · arch+code (review) · contract (contracts track) · golden (synthesis) · update-review (fast_forward + мой review) · posting-rules + writing-style (posting). `reply_needed` — только posting-rules.
     - **Barrier + binding:** docs первым; воркер = (этот MR, одна единица docs/группа); воркеры не видят друг друга; анализ НЕ в этой сессии (`AX_INDEPENDENT_ANALYSIS`). Первое действие воркера — `ls <worktree>`.
     - **Long grep list → `--all`:** discussions `--all`; diff `--numstat`; pipeline `--all --json`; retry ≤1 с логом (`AX_FLAKY_EVIDENCE`).
     - **DYN:** каждый `[DYN-*]` в task-файле → вердикт (✅/❗/➖); не ответили → `--validate` fail.
@@ -848,11 +848,11 @@
     SelfCheck из `RE_READ("arch-interrogation.directive.xml")` +:
     | check | ok? |
     | --- | --- |
-    | docs барьер пройден 1 воркером; группы A/B/C параллельно, фикс-порядок | □ |
+    | spec barrier пройден 1 воркером; группы A/B/C параллельно, фикс-порядок | □ |
     | воркер = (MR, одна единица), без переиспользования | □ |
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
     | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + вердикт); `synthetic` → находка `TEST`; код только под тесты → `ORPHAN` | □ |
-    | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки tests | □ |
+    | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки `verification` | □ |
     | у каждого кандидата в отчёте и в микрозадании есть «почему тесты не поймали» + одной командой перепроверяется; реляционная находка несёт Mermaid (`<FindingShape>`) | □ |
     | архитектурный конформанс: `## Соответствие архитектуре` заполнена по шести пунктам (принципы проекта, переиспользование, внутренний фреймворк, границы слоёв, продуктовое видение, радиус изменений); `violation` стал находкой | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |

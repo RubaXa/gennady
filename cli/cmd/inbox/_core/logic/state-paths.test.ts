@@ -13,7 +13,7 @@ test('backupReviewReports — copies report/ trees, leaves worktrees behind', ()
   const dest = join(root, 'backups', 'snap');
   mkdirSync(join(root, 'mail__messenger-1', 'report', 'tasks'), { recursive: true });
   writeFileSync(join(root, 'mail__messenger-1', 'report', 'discussions.json'), '[]\n');
-  writeFileSync(join(root, 'mail__messenger-1', 'report', 'tasks', 'logic.task.md'), 'x\n');
+  writeFileSync(join(root, 'mail__messenger-1', 'report', 'tasks', 'architecture.task.md'), 'x\n');
   mkdirSync(join(root, 'mail__messenger-1', 'worktree'), { recursive: true });
   writeFileSync(join(root, 'mail__messenger-1', 'worktree', 'big.bin'), 'x\n');
   mkdirSync(join(root, 'mail__messenger-2'), { recursive: true });
@@ -25,7 +25,7 @@ test('backupReviewReports — copies report/ trees, leaves worktrees behind', ()
     readFileSync(join(dest, 'mail__messenger-1', 'report', 'discussions.json'), 'utf8'),
     '[]\n'
   );
-  assert.ok(existsSync(join(dest, 'mail__messenger-1', 'report', 'tasks', 'logic.task.md')));
+  assert.ok(existsSync(join(dest, 'mail__messenger-1', 'report', 'tasks', 'architecture.task.md')));
   assert.ok(!existsSync(join(dest, 'mail__messenger-1', 'worktree')));
   assert.ok(!existsSync(join(dest, 'mail__messenger-2')));
   rmSync(root, { recursive: true, force: true });

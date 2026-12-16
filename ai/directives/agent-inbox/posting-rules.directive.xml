@@ -184,7 +184,7 @@
     4. **How to re-check in one step** — a command or a click that reproduces the symptom.
     Plus a Mermaid diagram whenever the finding is relational (>1 element in space): the defect path or
     state transition, ≤7 nodes, caption — not a paragraph. A finding without step 3 is not posted; if
-    the tests track has not answered yet, the finding goes back to it (synthesis gate).
+    the verification track has not answered yet, the finding goes back to it (synthesis gate).
   </FindingShape>
 
   <CommentFormat>

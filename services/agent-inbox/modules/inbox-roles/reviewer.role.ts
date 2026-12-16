@@ -874,14 +874,14 @@ ${_synthesisRetryHint(ctx, 'node_enrich')}`;
           },
         },
         // Mandatory contract-quality lens (TSK-contract): scoped by the plan's `contract` track
-        // (`tasks/contract.task.md`, present only when a JSDoc/#region/comment actually changed).
+        // (`tasks/contracts.task.md`, present only when a JSDoc/#region/comment actually changed).
         // Vector, not per-language: checks each changed contract against the coding rules that
         // govern its file — spec-exists, no-bloat (contract-budget), no-changelog. Absent that
         // task file (no contract changed) → explicit empty findings, a valid pass.
         {
           id: 'node_contract_review',
           buildTaskText(ctx: NodeContext) {
-            return `Contract-quality lens over MR ${ctx.mr.webUrl}. Scope: the \`contract\` track (\`tasks/contract.task.md\`) — every changed JSDoc contract, #region banner, and comment. If that task file is absent, no contract changed: return an empty findings array. For each changed contract, check it against the coding rules that GOVERN THAT FILE — its SDD phase Rules (e.g. \`ai/directives/coding/typescript-rules.xml\` for .ts, the Svelte rules for .svelte); the orchestrator injected the applicable rules into ## Контекст. Report a finding when: (1) no spec backs a rule the comment restates; (2) the contract is bloated — restatement of code or spec (delete it), @invariant >3 per entity, or a tag over its budget; (3) it reads as a changelog (grew by appending instead of a whole-block rewrite). Keep @purpose/@param/@returns; the prunable tags are @invariant/@pre/@post/@sideEffect and plain comments. file:line addresses; explicit no-findings if clean.${LENS_FINDING_SHAPE_INSTRUCTION}${_contextInjectionInstruction(ctx)}`;
+            return `Contract-quality lens over MR ${ctx.mr.webUrl}. Scope: the \`contract\` track (\`tasks/contracts.task.md\`) — every changed JSDoc contract, #region banner, and comment. If that task file is absent, no contract changed: return an empty findings array. For each changed contract, check it against the coding rules that GOVERN THAT FILE — its SDD phase Rules (e.g. \`ai/directives/coding/typescript-rules.xml\` for .ts, the Svelte rules for .svelte); the orchestrator injected the applicable rules into ## Контекст. Report a finding when: (1) no spec backs a rule the comment restates; (2) the contract is bloated — restatement of code or spec (delete it), @invariant >3 per entity, or a tag over its budget; (3) it reads as a changelog (grew by appending instead of a whole-block rewrite). Keep @purpose/@param/@returns; the prunable tags are @invariant/@pre/@post/@sideEffect and plain comments. file:line addresses; explicit no-findings if clean.${LENS_FINDING_SHAPE_INSTRUCTION}${_contextInjectionInstruction(ctx)}`;
           },
           dir(ctx: NodeContext) {
             return `${ctx.workspace}/worktree`;

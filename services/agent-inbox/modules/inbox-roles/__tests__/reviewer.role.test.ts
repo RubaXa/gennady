@@ -141,7 +141,7 @@ describe('ReviewerRole — branch: review_needed (fan-out + security lens + code
     mkdirSync(tasksDir, { recursive: true });
     ensurePlanMd(store);
     writeFileSync(
-      join(tasksDir, 'logic.task.md'),
+      join(tasksDir, 'architecture.task.md'),
       '---\nstatus: enriched\n---\n\n## Область\n\n## Контекст\nEntities: FrameModel.\n\n## Находки\n\n## Кандидаты\n\n## Вердикт\n'
     );
     writeFileSync(
@@ -346,7 +346,7 @@ describe('ReviewerRole — Round 2: node_synthesize zero-tools, reads engine-per
     mkdirSync(tasksDir, { recursive: true });
     ensurePlanMd(store);
     writeFileSync(
-      join(tasksDir, 'logic.task.md'),
+      join(tasksDir, 'architecture.task.md'),
       '---\nstatus: enriched\n---\n\n## Контекст\ntest\n'
     );
     writeFileSync(
@@ -424,7 +424,7 @@ describe('ReviewerRole — Round 2: ToolPolicy per lens — bash deny, read/grep
     mkdirSync(tpTasksDir, { recursive: true });
     ensurePlanMd(store);
     writeFileSync(
-      join(tpTasksDir, 'logic.task.md'),
+      join(tpTasksDir, 'architecture.task.md'),
       '---\nstatus: enriched\n---\n\n## Контекст\ntest\n'
     );
     writeFileSync(
@@ -485,7 +485,7 @@ describe('ReviewerRole — Round 2: materializeReviewJson writer under D-99 revi
     mkdirSync(revTasksDir, { recursive: true });
     ensurePlanMd(store);
     writeFileSync(
-      join(revTasksDir, 'logic.task.md'),
+      join(revTasksDir, 'architecture.task.md'),
       '---\nstatus: enriched\n---\n\n## Контекст\ntest\n'
     );
     writeFileSync(
@@ -609,7 +609,7 @@ describe('ReviewerRole — Round 4: lens finding survives field-name drift (live
     mkdirSync(driftTasksDir, { recursive: true });
     ensurePlanMd(store);
     writeFileSync(
-      join(driftTasksDir, 'logic.task.md'),
+      join(driftTasksDir, 'architecture.task.md'),
       '---\nstatus: enriched\n---\n\n## Контекст\ntest\n'
     );
     writeFileSync(
@@ -650,7 +650,7 @@ describe('ReviewerRole — Round 3: buildTaskText carries the injected Context s
     // #region SETUP_MATERIALIZE_TASK_BLANK — same tasksDir layout node_prepare's scaffold pass writes
     const tasksDir = join(mrReportsDir(store.getStateDir(), 'project!1'), 'tasks');
     mkdirSync(tasksDir, { recursive: true });
-    const trackTaskPath = join(tasksDir, 'logic.task.md');
+    const trackTaskPath = join(tasksDir, 'architecture.task.md');
     writeFileSync(trackTaskPath, '## Контекст\ninjected diff hunks + entities go here\n');
     // #endregion SETUP_MATERIALIZE_TASK_BLANK
 

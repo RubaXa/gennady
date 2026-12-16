@@ -57,7 +57,7 @@
   </Authority>
 
   <Output>
-    Write the result into `docs.task.md` before any other track runs. Fill exactly:
+    Write the result into `spec.task.md` before any other track runs. Fill exactly:
     - `## Спецификация поведения` — recovered goal, actor or caller, normal outcome, and sources.
     - `## Граф сценариев` — a compact Mermaid graph: entry point → main success path → observable
       result, plus reachable alternates and errors. Use stable transition labels the other tracks
@@ -65,6 +65,15 @@
       entry class (`user`/`app`/`backend`/`timer`/`system`), trigger and observable result in the node
       label; an unreachable node is marked `[[synthetic]]`.
     - `## Свойства системы` — the observable invariants and meaningful constraints, with sources.
+    - `## Минимальное достаточное решение` — before judging the implementation, restore the task from
+      the sources (Jira, spec, base contracts) separately from the author's choices: the user problem,
+      the guarantees that must hold, who needs them, what is proven requirement and what is an
+      assumption. Then describe the smallest solution on the pre-MR architecture that satisfies them:
+      the owner of the operation, the input, the expected result, the states it must keep, the errors,
+      and the concurrency/lifecycle limits. Mark what is missing in the task as uncertainty — never
+      treat out-of-ticket scope as excessive by default.
+    - `## Минимальное достаточное решение` — the independent baseline the design pass compares the MR
+      against (see the list above).
     - `## Архитектурные принципы и переиспользуемое` — up to seven architecture rules with their source
       paths (vision, layering, local-first/offline-first, dependency direction), plus the shared
       packages, shared layers, internal framework primitives and design-system catalogs a change in

@@ -13,7 +13,7 @@ function fixture(status = 'filled') {
   mkdirSync(join(dir, 'tasks'));
   writeFileSync(join(dir, 'PLAN.md'), '---\nheadSha: abc\n---\n');
   writeFileSync(
-    join(dir, 'tasks', 'logic.task.md'),
+    join(dir, 'tasks', 'architecture.task.md'),
     `---\nstatus: ${status}\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Дубли\nn/a\n\n## Обоснование объёма\nn/a\n`
   );
   writeFileSync(
@@ -40,7 +40,7 @@ test('quality — scaffolded tasks are flagged', () => {
 test('quality — unanswered DYN obligation is flagged', () => {
   const dir = fixture('filled');
   writeFileSync(
-    join(dir, 'tasks', 'ui.task.md'),
+    join(dir, 'tasks', 'interface.task.md'),
     '---\nstatus: filled\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Динамические требования\n- [DYN-TOKEN-TIME] `a.css:1` — token? → 🔲\n'
   );
   const r = assessReviewQuality(dir);
@@ -91,7 +91,7 @@ test('quality — bloat (scope/code/test) + reachability', () => {
     })
   );
   writeFileSync(
-    join(dir, 'tasks', 'tests.task.md'),
+    join(dir, 'tasks', 'verification.task.md'),
     '---\nstatus: filled\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Достижимость тестов\n| c1 | synthetic |\n'
   );
   const r = assessReviewQuality(dir);
@@ -115,8 +115,8 @@ test('quality — MR with a Jira key requires the task to be consulted', () => {
     JSON.stringify(before)
   );
   writeFileSync(
-    join(dir, 'tasks', 'logic.task.md'),
-    `${readFileSync(join(dir, 'tasks', 'logic.task.md'), 'utf8')}\n## Jira\n\nMAILCORE-2290: решение закрывает задачу, радиус не раздут: затронуты только chat-pane и его тесты. Требования не упущены: пустой абзац и trim покрыты.\n`
+    join(dir, 'tasks', 'architecture.task.md'),
+    `${readFileSync(join(dir, 'tasks', 'architecture.task.md'), 'utf8')}\n## Jira\n\nMAILCORE-2290: решение закрывает задачу, радиус не раздут: затронуты только chat-pane и его тесты. Требования не упущены: пустой абзац и trim покрыты.\n`
   );
   assert.ok(!assessReviewQuality(dir).missing.some((m) => m.startsWith('jira-scope')));
 });
@@ -125,7 +125,7 @@ test('quality — unresolved YAGNI verdict and abstract without finding are flag
   const dir = fixture('filled');
   const yagni = (verdictA: string, verdictB: string) =>
     `\n## YAGNI (новые сущности)\n\n| Сущность | Файл:строка | Потребителей (не тесты) | Обоснование | Вердикт |\n| --- | --- | --- | --- | --- |\n| \`A\` | \`a.ts:1\` | 1 |  | ${verdictA} |\n| \`B\` | \`a.ts:2\` | 1 |  | ${verdictB} |\n`;
-  const taskPath = join(dir, 'tasks', 'logic.task.md');
+  const taskPath = join(dir, 'tasks', 'architecture.task.md');
   const base = readFileSync(taskPath, 'utf8');
 
   writeFileSync(taskPath, base + yagni('?', '?'));

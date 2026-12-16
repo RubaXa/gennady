@@ -47,13 +47,27 @@
     | `BIZ`    | Понятна ли из MR бизнес-цель и служит ли ей код? | Цель НЕ ясна из описания → не угадывать: кандидат «попросить автора дописать цель». Код расходится с заявленной целью |
     | `TYPO`   | Есть ли в изменённых строках опечатки? Проверить текст сообщений, комментариев, строковых литералов. | Найдена вероятная опечатка → suggestion-кандидат: line-comment с fenced-блоком ```suggestion:-0+0, новый текст строки внутри (формат — posting-rules §suggestion) |
     | `DUP`    | Прогони `gennady dup-check`; нет ли нового копипаста в изменённых строках и дублей с существующим кодом? | Новый дубль в добавленных строках → находка `major` (крупный/смысловой — `blocker`); дубль, существовавший до MR, → техдолг, не блокер |
-    | `SLOC`   | Если SLOC прирос — зачем? Назови **ID узла** `docs.task.md ## Граф сценариев` (достижим от точки входа, обязателен, не `[[synthetic]]`). Нельзя ли рефакторингом без прироста? | Рост SLOC/новое ветвление без названного ID узла или без обоснования → находка `major` |
+    | `SLOC`   | Если SLOC прирос — зачем? Назови **ID узла** `spec.task.md ## Граф сценариев` (достижим от точки входа, обязателен, не `[[synthetic]]`). Нельзя ли рефакторингом без прироста? | Рост SLOC/новое ветвление без названного ID узла или без обоснования → находка `major` |
     | `ORPHAN` | У нового или изменённого экспорта, параметра или флага есть продуктовый потребитель? Кто зовёт это, кроме тестов? | Единственный потребитель — тест-файл, либо seam/флаг добавлен только чтобы подменить поведение в тесте → находка `major`: код обслуживает синтетический тест. Доказательство — перечень потребителей `path:line` |
     | `SPEC`   | Изменён ли спек/JSDoc/контракт в этом MR? Если код изменён, а спек/контракт — нет, вероятно устарел документ, а не код. | Код расходится с не затронутым спеком/контрактом → `SPEC` drift (обновить документ), не дефект кода; дефект кода — только если спека менялась здесь или MR требует прежнее поведение |
   </Probes>
 
+  <SimplicityQuestions>
+    DRY, YAGNI and KISS are not slogans — answer them as questions for every new mechanism:
+    **DRY** — сколько мест самостоятельно принимают одно и то же решение; сколько потребителей знают
+    внутренние детали жизненного цикла одного ресурса.
+    **YAGNI** — какое подтверждённое требование делает механизм необходимым; что конкретно сломается,
+    если его убрать; почему решение распространено именно на этот круг потребителей.
+    **KISS** — можно ли выполнить те же требования меньшим числом состояний и переходов; можно ли
+    усилить контракт и удалить компенсирующие проверки; можно ли объединить несколько механизмов
+    координации без потери гарантий.
+    **Deletion test** — мысленно убери механизм: какой обязательный сценарий перестанет работать? Если
+    ответ «сломается другой механизм этого же MR» — разбирай цепочку дальше.
+    Рост объёма — сигнал к этому разбору, но не жёсткий лимит строк.
+  </SimplicityQuestions>
+
   <DuplicationAndVolume>
-    MANDATORY in the logic pass (`logic` or inline `review` task). Run
+    MANDATORY in the architecture pass (`architecture` or inline `review` task). Run
     `gennady dup-check --path <worktree> --base <base> --json` and record the result in
     `## Дубли` and `## Обоснование объёма` of the task file.
     - `## Дубли`: new duplicates overlapping added lines are findings (`DUP`, `major`; `blocker` only
@@ -61,7 +75,7 @@
       never block on them. No clones → «Дублей не найдено».
     - `## Обоснование объёма`: hard whenever `volumeJustificationRequired` is true (net SLOC growth
       ≥ 10% or ≥ 30 lines on an existing file, new branching in existing code, or a new file ≥ 30 SLOC).
-      For each such file, name the `docs.task.md ## Граф сценариев` node the code implements — it must
+      For each such file, name the `spec.task.md ## Граф сценариев` node the code implements — it must
       reach from the entry point and must exist — and explain why a refactor cannot avoid the growth.
       The review worker need not fully prove it: if it is confident the added code is correct and maps
       to a reachable required node, record the justification. The moment confidence drops at all, raise

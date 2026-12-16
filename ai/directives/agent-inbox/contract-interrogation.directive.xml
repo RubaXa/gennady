@@ -1,7 +1,7 @@
 <ContractInterrogation keywords="contract quality, jsdoc, region, comments, contract budget, spec-exists, no changelog, coding rules per phase" type="directive" ver="1.0">
   <Mission>
     The mandatory contract-quality vector for the review flow. Runs whenever a diff touched a JSDoc
-    contract, a `#region`/`#endregion` banner, or a plain comment (the plan's `contract` track). For
+    contract, a `#region`/`#endregion` banner, or a plain comment (the plan's `contracts` track). For
     EVERY changed contract/comment it asks three questions — is there a spec, did the comment bloat,
     is it a changelog instead of a re-thought contract — and answers them against the CODING RULES
     THAT GOVERN THAT FILE, not a fixed language. This is a separate track that sets the vector across
@@ -70,7 +70,7 @@
   </BeliefState>
 
   <Checks>
-    For each file in the `contract` track's Scope, read the WHOLE contract surface of the file (not
+    For each file in the `contracts` track's Scope, read the WHOLE contract surface of the file (not
     just the diff hunks — a changed contract is re-judged as a whole, `typescript-rules.xml` ON-EDIT
     rule), then per changed JSDoc block / `#region` / comment emit a verdict:
     1. **spec** — does a rule it states have a spec? restates one that exists → cut to pointer;
@@ -109,6 +109,6 @@
     | ID | Trigger |
     |---|---|
     | `H_NO_GOVERNING_RULES` | `## Контекст` names no coding-rules for a file AND none resolvable by language → flag the gap, judge against the repo default, do not silently skip |
-    | `H_NO_CONTRACT_TASK` | `tasks/contract.task.md` absent → no contract changed this diff → explicit empty findings, a valid pass |
+    | `H_NO_CONTRACT_TASK` | `tasks/contracts.task.md` absent → no contract changed this diff → explicit empty findings, a valid pass |
   </HaltConditions>
 </ContractInterrogation>

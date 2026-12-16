@@ -306,7 +306,7 @@ function seedEnrichedTaskFiles(stateDir: string, ref: string, headSha = 'head111
     `## Находки\n\n<!-- FILL -->\n\n## Кандидаты\n\n<!-- FILL -->\n\n## Вердикт\n\n<!-- FILL -->\n`;
 
   const existing = readdirSync(tasksDir).filter((f) => f.endsWith('.task.md'));
-  const targets = existing.length > 0 ? existing : ['logic.task.md'];
+  const targets = existing.length > 0 ? existing : ['architecture.task.md'];
   for (const name of targets) {
     writeFileSync(join(tasksDir, name), body(name.replace(/\.task\.md$/, '')), 'utf8');
   }

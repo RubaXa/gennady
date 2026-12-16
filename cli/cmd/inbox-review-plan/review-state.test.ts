@@ -27,7 +27,7 @@ test('state — builds ref/head/threads/findings/dyn from report files', () => {
     ])
   );
   writeFileSync(
-    join(dir, 'tasks', 'logic.task.md'),
+    join(dir, 'tasks', 'architecture.task.md'),
     '---\nstatus: filled\n---\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| C1 | a.ts | 1 | x | NAT | new-line-comment | major | point-fix | — | proven |\n\n## Динамические требования\n- [DYN-TOKEN-TIME] `a.css:1` — x → ✅\n- [DYN-I18N-TEXT] `b.svelte:2` — y → 🔲\n'
   );
   const st = buildReviewState(dir);
@@ -46,7 +46,7 @@ test('benchmark — recall/precision vs golden findings', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   mkdirSync(join(dir, 'tasks'));
   writeFileSync(
-    join(dir, 'tasks', 'logic.task.md'),
+    join(dir, 'tasks', 'architecture.task.md'),
     '---\nstatus: filled\n---\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| C1 | a.ts | 5 | x | NAT | new-line-comment | major | point-fix | — | proven |\n'
   );
   const golden = join(dir, 'golden.json');

@@ -43,16 +43,16 @@ describe('G1 — base-sha-source', () => {
 describe('G2 — scaffold-cleanup', () => {
   it('GIVEN присутствующие треки == ожидаемым WHEN evaluateScaffoldCleanup THEN pass=true', () => {
     const result = evaluateScaffoldCleanup({
-      presentTracks: ['logic', 'ui'],
-      expectedTracks: ['logic', 'ui'],
+      presentTracks: ['architecture', 'interface'],
+      expectedTracks: ['architecture', 'interface'],
     });
     assert.strictEqual(result.pass, true);
   });
 
   it('GIVEN присутствует stale-трек от предыдущего (wrong-base) прогона WHEN evaluateScaffoldCleanup THEN pass=false + evidence перечисляет stale', () => {
     const result = evaluateScaffoldCleanup({
-      presentTracks: ['logic', 'ui', 'stale-track'],
-      expectedTracks: ['logic', 'ui'],
+      presentTracks: ['architecture', 'interface', 'stale-track'],
+      expectedTracks: ['architecture', 'interface'],
     });
     assert.strictEqual(result.pass, false);
     assert.match(result.evidence, /stale-track/);
@@ -69,7 +69,7 @@ describe('G3 — enriched-valid (обёртка над ValidateResult)', () => {
   it('GIVEN validate(enriched) ok=false WHEN evaluateEnrichedValid THEN pass=false + evidence с файлом/ошибкой', () => {
     const validateResult: ValidateResult = {
       ok: false,
-      errors: [{ file: 'tasks/logic.task.md', error: 'coverage ledger: src/foo.ts не упомянут' }],
+      errors: [{ file: 'tasks/architecture.task.md', error: 'coverage ledger: src/foo.ts не упомянут' }],
     };
     const result = evaluateEnrichedValid(validateResult);
     assert.strictEqual(result.pass, false);
@@ -89,7 +89,7 @@ describe('G5 — filled-valid (обёртка над ValidateResult)', () => {
     const validateResult: ValidateResult = {
       ok: false,
       errors: [
-        { file: 'tasks/logic.task.md', error: 'tool-call сверка: src/foo.ts не открывался' },
+        { file: 'tasks/architecture.task.md', error: 'tool-call сверка: src/foo.ts не открывался' },
       ],
     };
     const result = evaluateFilledValid(validateResult);

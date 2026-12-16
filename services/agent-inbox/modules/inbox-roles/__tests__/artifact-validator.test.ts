@@ -50,7 +50,7 @@ function taskContent(
   return `---
 ref: group/project!1
 headSha: ${headSha}
-track: logic
+track: architecture
 files:
 ${files.map((f) => `  - ${f}`).join('\n')}
 status: ${status}
@@ -115,6 +115,10 @@ n/a — тривиально
 
 n/a — тривиально
 
+## Рост радиуса
+
+n/a — прироста нет.
+
 ## Вердикты
 
 1 ✅
@@ -137,7 +141,7 @@ function setupReportDir(
   const dir = mkdtempSync(join(tmpdir(), 'inbox-artifact-validator-'));
   mkdirSync(join(dir, 'tasks'), { recursive: true });
   writeFileSync(join(dir, 'PLAN.md'), planContent());
-  writeFileSync(join(dir, 'tasks', 'logic.task.md'), taskContent(taskOverrides));
+  writeFileSync(join(dir, 'tasks', 'architecture.task.md'), taskContent(taskOverrides));
   if (withReadme) writeFileSync(join(dir, 'README.md'), readme);
   return dir;
 }
@@ -489,8 +493,8 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
 
       // The mandatory spec track must be complete before validate(filled) passes; fill its
       // recovered sections alongside the review task.
-      const docsPath = scaffold.tasks.find((t) => t.endsWith('docs.task.md'));
-      assert.ok(docsPath, 'docs.task.md must be scaffolded first');
+      const docsPath = scaffold.tasks.find((t) => t.endsWith('spec.task.md'));
+      assert.ok(docsPath, 'spec.task.md must be scaffolded first');
       const docsFilled = readFileSync(docsPath!, 'utf8')
         .replace('status: scaffolded', 'status: filled')
         .replace(
@@ -504,6 +508,14 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
         .replace(
           /## Свойства системы\n\n<!-- FILL: agent[^\n]*-->/,
           '## Свойства системы\n\nrealFn идемпотентен.'
+        )
+        .replace(
+          /## Минимальное достаточное решение\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Минимальное достаточное решение\n\nМинимально — вызвать realFn и проверить результат.'
+        )
+        .replace(
+          /## Архитектурные принципы и переиспользуемое\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Архитектурные принципы и переиспользуемое\n\nПравило: чистые утилиты в shared (AGENTS.md).'
         )
         .replace(/## Находки\n\n<!-- FILL: agent -->/, '## Находки\n\nПротиворечий не найдено.')
         .replace(
@@ -540,7 +552,24 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
         .replace(
           /## Обоснование объёма\n\n<!-- FILL: agent[^\n]*-->/,
           '## Обоснование объёма\n\nn/a — прироста SLOC нет.'
-        );
+        )
+        .replace(
+          /## Соответствие архитектуре\n\n<!-- FILL: agent[^\n]*-->\n\n\|[^\n]*\n\|[^\n]*/,
+          '## Соответствие архитектуре\n\n| Пункт | Правило (источник) | Что проверил | Вердикт |\n| --- | --- | --- | --- |\n| Переиспользование | AGENTS.md | аналог не найден | ok |'
+        )
+        .replace(
+          /## Архитектурные тезисы\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Архитектурные тезисы\n\nn/a — архитектурных проблем нет.'
+        )
+        .replace(
+          /## Достижимость тестов\n\n<!-- FILL: agent[^\n]*-->\n\n\|[^\n]*\n\|[^\n]*/,
+          '## Достижимость тестов\n\n| Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт |\n| --- | --- | --- | --- | --- |\n| тест realFn | A | app | результат realFn | reachable |'
+        )
+        .replace(
+          /## Почему тесты не поймали\n\n<!-- FILL: agent[^\n]*-->\n\n\|[^\n]*\n\|[^\n]*/,
+          '## Почему тесты не поймали\n\nn/a — находок нет'
+        )
+        .replace(/→ 🔲/g, '→ ✅');
       writeFileSync(taskPath, filled);
       writeFileSync(join(reportDir, 'README.md'), readmeWithMermaid());
 

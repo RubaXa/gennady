@@ -195,7 +195,7 @@ type ReviewGroup = {
 
 type ReviewPlan = {
   mode: 'inline' | 'fan_out';
-  barrier: 'docs';
+  barrier: 'spec';
   tracks: ReviewTrack[];
   groups: ReviewGroup[];
   summary: {
@@ -213,22 +213,22 @@ const TRACK_RULES: Record<
   string,
   { patterns: RegExp[]; focus: string; directive: ReviewTrack['directive'] }
 > = {
-  tests: {
+  verification: {
     patterns: [/\.(test|spec)\.(ts|tsx|js|jsx)$/, /__tests__\//],
     focus: 'Покрытие основного сценария, достижимость переходов, наблюдаемый результат',
     directive: 'test-interrogation',
   },
-  docs: {
+  spec: {
     patterns: [/\.(md|mdx|xml)$/, /^docs\//, /^specs\//, /^ai\/(directives|skills)\//],
     focus: 'Спецификация поведения, граф сценариев и свойства системы',
     directive: 'specification-interrogation',
   },
-  config: {
+  configuration: {
     patterns: [/\.(json|yaml|yml|toml)$/, /^\./, /Dockerfile/, /Makefile/],
     focus: 'config — DEP+GLOBAL probes',
     directive: 'code-interrogation',
   },
-  ui: {
+  interface: {
     patterns: [/\.(svelte|vue|tsx|jsx|css|scss|less)$/],
     focus: 'NAT+IDIOM+LIT probes',
     directive: 'arch-interrogation + code-interrogation',
@@ -368,7 +368,7 @@ function classifyTrack(path: string): string {
   for (const [track, rules] of Object.entries(TRACK_RULES)) {
     if (rules.patterns.some((r) => r.test(path))) return track;
   }
-  return 'logic';
+  return 'architecture';
 }
 
 // Vector, not per-language rules: the check binds to whatever coding rules governed each file (its
@@ -378,21 +378,21 @@ const CONTRACT_TRACK_FOCUS =
   'CONTRACT — по каждому изменённому контракту/комментарию: (1) есть ли спека; (2) не распух ли по правилам кодирования ЭТОГО файла (contract-budget: пересказ → удалить); (3) не changelog ли (переписать блок, не дописать). Правила берутся из фазы SDD-задачи файла — оркестратор дописывает их в ## Контекст.';
 
 function getTrackFocus(track: string): string {
-  if (track === 'deps') return 'SUPPLY probe';
+  if (track === 'dependencies') return 'SUPPLY probe';
   if (track === 'security') return 'SEC+INPUT+AUTHZ+SECRET+SUPPLY+BLAST+INJ probes';
-  if (track === 'contract') return CONTRACT_TRACK_FOCUS;
+  if (track === 'contracts') return CONTRACT_TRACK_FOCUS;
   return TRACK_RULES[track]?.focus ?? 'NAT+IDIOM+LIT+DEP+GLOBAL+BIZ+TYPO probes';
 }
 
 function getTrackDirective(track: string): ReviewTrack['directive'] {
-  if (track === 'deps') return 'security-interrogation';
+  if (track === 'dependencies') return 'security-interrogation';
   if (track === 'security') return 'arch-interrogation + code-interrogation';
-  if (track === 'contract') return 'contract-interrogation';
+  if (track === 'contracts') return 'contract-interrogation';
   return TRACK_RULES[track]?.directive ?? 'arch-interrogation + code-interrogation';
 }
 
 function isMeaningfulTrack(name: string): boolean {
-  return name !== 'docs' && name !== 'config' && name !== 'assets';
+  return name !== 'spec' && name !== 'configuration' && name !== 'assets';
 }
 
 // #endregion END_TRACK_CLASSIFICATION
@@ -404,14 +404,14 @@ const INLINE_MAX_LINES = 300;
 
 /** @purpose Fixed track order — the sequential worker always walks tracks in this order, docs first. */
 const TRACK_ORDER = [
-  'docs',
-  'config',
+  'spec',
+  'configuration',
   'data',
-  'deps',
-  'logic',
-  'ui',
-  'tests',
-  'contract',
+  'dependencies',
+  'architecture',
+  'interface',
+  'verification',
+  'contracts',
   'security',
   'assets',
 ];
@@ -421,9 +421,9 @@ const TRACK_ORDER = [
  * @invariant `docs` is the barrier. `tests` follows `logic` in A; `deps` joins `security` in B.
  */
 const GROUP_ORDER: { id: ReviewGroup['id']; names: string[] }[] = [
-  { id: 'A', names: ['logic', 'ui', 'tests'] },
-  { id: 'B', names: ['deps', 'security'] },
-  { id: 'C', names: ['config', 'data', 'contract', 'assets'] },
+  { id: 'A', names: ['architecture', 'interface', 'verification'] },
+  { id: 'B', names: ['dependencies', 'security'] },
+  { id: 'C', names: ['configuration', 'data', 'contracts', 'assets'] },
 ];
 
 /**
@@ -440,13 +440,13 @@ const GROUP_ORDER: { id: ReviewGroup['id']; names: string[] }[] = [
  */
 export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = []): ReviewPlan {
   const tracks = new Map<string, { files: string[]; lineCount: number }>([
-    ['docs', { files: [], lineCount: 0 }],
+    ['spec', { files: [], lineCount: 0 }],
   ]);
 
   for (const file of changeset.files) {
     let track: string;
     if (isDepManifest(file.path)) {
-      track = 'deps';
+      track = 'dependencies';
     } else {
       track = classifyTrack(file.path);
       if (isSecurityFile(file.path)) {
@@ -470,7 +470,7 @@ export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = 
       : 'fan_out';
 
   const reviewTracks: ReviewTrack[] = [...tracks.entries()]
-    .filter(([name, entry]) => entry.files.length > 0 || name === 'docs')
+    .filter(([name, entry]) => entry.files.length > 0 || name === 'spec')
     .map(([name, entry]) => ({
       name,
       files: entry.files,
@@ -482,14 +482,14 @@ export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = 
   if (contractFiles.length > 0) {
     const fileStats = new Map(changeset.files.map((f) => [f.path, f]));
     reviewTracks.push({
-      name: 'contract',
+      name: 'contracts',
       files: contractFiles,
       lineCount: contractFiles.reduce((n, f) => {
         const stat = fileStats.get(f);
         return n + (stat ? stat.plus + stat.minus : 0);
       }, 0),
-      focus: getTrackFocus('contract'),
-      directive: getTrackDirective('contract'),
+      focus: getTrackFocus('contracts'),
+      directive: getTrackDirective('contracts'),
     });
   }
 
@@ -501,7 +501,7 @@ export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = 
 
   const present = new Set(reviewTracks.map((t) => t.name));
   const groups: ReviewGroup[] = [];
-  const grouped = new Set<string>(['docs']);
+  const grouped = new Set<string>(['spec']);
   for (const spec of GROUP_ORDER) {
     const tracks = spec.names.filter((name) => present.has(name));
     if (tracks.length === 0) continue;
@@ -517,7 +517,7 @@ export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = 
 
   return {
     mode,
-    barrier: 'docs',
+    barrier: 'spec',
     tracks: reviewTracks,
     groups,
     summary: {
@@ -726,23 +726,23 @@ function renderTaskTemplate(
   });
 
   const trackInstructions =
-    track === 'docs'
+    track === 'spec'
       ? 'Выполни этот трек первым по `specification-interrogation.directive.xml`. При отсутствии изменённых документов найди связанные спецификации и графы по целям MR и затронутым точкам входа.'
-      : 'Сначала прочитай заполненный `docs.task.md` из этого каталога. Сопоставь свой вывод с его графом и свойствами системы.';
+      : 'Сначала прочитай заполненный `spec.task.md` из этого каталога. Сопоставь свой вывод с его графом и свойствами системы.';
   const testInstructions =
-    track === 'tests' || track === 'review'
+    track === 'verification' || track === 'review'
       ? '\nПроверь тесты или отсутствие покрытия по `test-interrogation.directive.xml`.\n'
       : '';
   const specificationSections =
-    track === 'docs'
-      ? '\n## Спецификация поведения\n\n<!-- FILL: agent -->\n\n## Граф сценариев\n\n<!-- FILL: agent — Mermaid: точка входа → основной успешный путь → наблюдаемый результат; достижимые альтернативы и ошибки; пометь восстановленные переходы -->\n\n## Свойства системы\n\n<!-- FILL: agent — инварианты и ограничения с источниками -->\n\n## Архитектурные принципы и переиспользуемое\n\n<!-- FILL: agent — до семи архитектурных правил проекта с путями-источниками (видение, слои, local-first/offline-first), плюс каталоги переиспользуемого: shared-пакеты, shared-слои, примитивы фреймворка, дизайн-система -->\n'
+    track === 'spec'
+      ? '\n## Спецификация поведения\n\n<!-- FILL: agent -->\n\n## Граф сценариев\n\n<!-- FILL: agent — Mermaid: точка входа → основной успешный путь → наблюдаемый результат; достижимые альтернативы и ошибки; пометь восстановленные переходы -->\n\n## Свойства системы\n\n<!-- FILL: agent — инварианты и ограничения с источниками -->\n\n## Минимальное достаточное решение\n\n<!-- FILL: agent — задача и минимальная модель до MR: проблема, гарантии, что требование из постановки, что допущение; владелец операции, вход, результат, состояния, ошибки, ограничения конкурентности -->\n\n## Архитектурные принципы и переиспользуемое\n\n<!-- FILL: agent — до семи архитектурных правил проекта с путями-источниками (видение, слои, local-first/offline-first), плюс каталоги переиспользуемого: shared-пакеты, shared-слои, примитивы фреймворка, дизайн-система -->\n'
       : '';
   const duplicationSections =
-    track === 'logic' || track === 'review'
-      ? '\n## Дубли\n\n<!-- FILL: agent — прогони `gennady dup-check --path <worktree> --base <base> --json`. Новые дубли в изменённых строках → находка; уже существующие → техдолг (не блокер). Нет дублей → «Дублей не найдено». -->\n\n## Обоснование объёма\n\n<!-- FILL: agent — обязательно при приросте SLOC: назови ID узла графа из docs.task.md (достижим от точки входа, обязателен, не [[synthetic]]) и объясни, почему нельзя рефакторингом без прироста. Прироста нет → «n/a — прироста SLOC нет». Сомнение в необходимости роста → находка. -->\n'
+    track === 'architecture' || track === 'review'
+      ? '\n## Дубли\n\n<!-- FILL: agent — прогони `gennady dup-check --path <worktree> --base <base> --json`. Новые дубли в изменённых строках → находка; уже существующие → техдолг (не блокер). Нет дублей → «Дублей не найдено». -->\n\n## Обоснование объёма\n\n<!-- FILL: agent — обязательно при приросте SLOC: назови ID узла графа из spec.task.md (достижим от точки входа, обязателен, не [[synthetic]]) и объясни, почему нельзя рефакторингом без прироста. Прироста нет → «n/a — прироста SLOC нет». Сомнение в необходимости роста → находка. -->\n'
       : '';
   const conformanceSections =
-    track === 'logic' || track === 'review'
+    track === 'architecture' || track === 'review'
       ? '\n## Соответствие архитектуре\n\n<!-- FILL: agent — по ряду на каждый пункт ArchitectureConformance: Принципы проекта, Переиспользование, Внутренний фреймворк, Границы слоёв, Продуктовое видение, Радиус изменений. Вердикт ∈ ok/violation/n/a, источник правила — путь. -->\n\n' +
         CONFORMANCE_HEADER +
         '\n' +
@@ -750,11 +750,11 @@ function renderTaskTemplate(
         '\n'
       : '';
   const thesisSections =
-    track === 'logic' || track === 'review'
+    track === 'architecture' || track === 'review'
       ? '\n## Архитектурные тезисы\n\n<!-- FILL: agent — по одному тезису на корень: владелец/цикл, контракт результата, модель состояния, область общего механизма, компенсация и рост. Каждый тезис — с двумя схемами (как сейчас / как должно быть) и без патча. Нет архитектурных проблем → «n/a — ...». -->\n'
       : '';
   const reachabilitySections =
-    track === 'tests' || track === 'review'
+    track === 'verification' || track === 'review'
       ? '\n## Достижимость тестов\n\n<!-- FILL: agent — одна строка на каждый новый или изменённый тест: кто может дойти до поведения в продукте. Класс входа ∈ user/app/backend/timer/system/synthetic; Вердикт ∈ reachable/synthetic. Тест без реального класса входа или построенный на невозможном состоянии → находка (ось TEST, major). Тестов нет → «n/a — тестовых файлов в MR нет». -->\n\n' +
         REACHABILITY_HEADER +
         '\n' +
@@ -762,7 +762,7 @@ function renderTaskTemplate(
         '\n'
       : '';
   const gapSections =
-    track === 'tests' || track === 'review'
+    track === 'verification' || track === 'review'
       ? '\n## Почему тесты не поймали\n\n<!-- FILL: agent — одна строка на каждую находку из других дорожек: Находка | Вердикт | Почему не поймали | Что добавить. Вердикт ∈ no-test/wrong-assertion/mocked-away/synthetic/untestable-at-this-level. Тест, который покраснеет на этой находке, — одна строка. Находок нет → «n/a — находок нет». -->\n\n' +
         GAP_HEADER +
         '\n' +
@@ -924,7 +924,7 @@ function scopeChangesetForTrack(
   changeset: Changeset,
   fileStats: Map<string, FileChange>
 ): Changeset {
-  if (track === 'security' || track === 'docs') return changeset;
+  if (track === 'security' || track === 'spec') return changeset;
   return {
     files: trackFiles.map((f) => {
       const stat = fileStats.get(f);
@@ -972,9 +972,9 @@ export async function scaffoldReviewReports(
 
   const fileStats = new Map(changeset.files.map((f) => [f.path, f]));
   // docs (specification) is mandatory and first; contract stays a separate overlay in both modes.
-  const specificationTrack = plan.tracks.find((t) => t.name === 'docs');
-  const contractTracks = plan.tracks.filter((t) => t.name === 'contract');
-  const partitionTracks = plan.tracks.filter((t) => t.name !== 'docs' && t.name !== 'contract');
+  const specificationTrack = plan.tracks.find((t) => t.name === 'spec');
+  const contractTracks = plan.tracks.filter((t) => t.name === 'contracts');
+  const partitionTracks = plan.tracks.filter((t) => t.name !== 'spec' && t.name !== 'contracts');
   const taskSpecs: { track: string; files: string[]; focus: string; taskPath: string }[] =
     plan.mode === 'inline'
       ? [
@@ -996,7 +996,7 @@ export async function scaffoldReviewReports(
       track: specificationTrack.name,
       files: specificationTrack.files,
       focus: specificationTrack.focus,
-      taskPath: join(tasksDir, 'docs.task.md'),
+      taskPath: join(tasksDir, 'spec.task.md'),
     });
   }
   for (const t of contractTracks) {
@@ -1075,10 +1075,10 @@ export async function scaffoldReviewReports(
           contextMarkdown,
           dynamicRequirements[spec.track],
           focus.filter((f) => spec.files.includes(f.path)),
-          spec.track === 'docs' || (spec.track === 'review' && plan.mode === 'inline')
+          spec.track === 'spec' || (spec.track === 'review' && plan.mode === 'inline')
             ? jiraMarkdown
             : '',
-          spec.track === 'docs'
+          spec.track === 'spec'
             ? ''
             : renderYagniSection(
                 rankByYagniRisk(entityUsage.filter((e) => spec.files.includes(e.file)))
@@ -1128,7 +1128,7 @@ export async function scaffoldReviewReports(
 
 /**
  * @purpose Collect stable node IDs from the docs scenario graph for the reachability gate.
- * @param docsBody Completed `docs.task.md` body.
+ * @param docsBody Completed `spec.task.md` body.
  * @returns Node ID set; empty when the graph is absent or unreadable.
  */
 function collectGraphNodeIds(docsBody: string): Set<string> {
@@ -1149,7 +1149,7 @@ function collectGraphNodeIds(docsBody: string): Set<string> {
  * @param taskPath Task file path for error location.
  * @param body Task file body.
  * @param errors Accumulator, mutated in place.
- * @param docsNodeIds Node IDs from `docs.task.md`; a set smaller than 3 disables membership checks.
+ * @param docsNodeIds Node IDs from `spec.task.md`; a set smaller than 3 disables membership checks.
  */
 function validateReachabilityTable(
   taskPath: string,
@@ -1231,7 +1231,7 @@ function validateReachabilityTable(
     ) {
       errors.push({
         file: taskPath,
-        error: `Достижимость тестов: node ${node} is not in docs.task.md ## Граф сценариев`,
+        error: `Достижимость тестов: node ${node} is not in spec.task.md ## Граф сценариев`,
       });
     }
   }
@@ -1630,6 +1630,7 @@ function validateTaskFile(
       'Спецификация поведения',
       'Граф сценариев',
       'Свойства системы',
+      'Минимальное достаточное решение',
       'Архитектурные принципы и переиспользуемое',
     ]) {
       validateSectionFilled(taskPath, body, heading, errors);
@@ -1645,15 +1646,15 @@ function validateTaskFile(
     validateSectionFilled(taskPath, body, 'Вердикт', errors);
     validateCandidatesTable(taskPath, body, errors);
   }
-  if (stage === 'filled' && (track === 'logic' || track === 'review')) {
+  if (stage === 'filled' && (track === 'architecture' || track === 'review')) {
     validateSectionFilled(taskPath, body, 'Дубли', errors);
     validateSectionFilled(taskPath, body, 'Обоснование объёма', errors);
   }
-  if (stage === 'filled' && (track === 'logic' || track === 'review')) {
+  if (stage === 'filled' && (track === 'architecture' || track === 'review')) {
     validateConformanceTable(taskPath, body, errors);
     validateSectionFilled(taskPath, body, 'Архитектурные тезисы', errors);
   }
-  if (stage === 'filled' && (track === 'tests' || track === 'review')) {
+  if (stage === 'filled' && (track === 'verification' || track === 'review')) {
     validateReachabilityTable(taskPath, body, errors, docsNodeIds);
     validateGapTable(taskPath, body, errors);
   }
@@ -1686,7 +1687,7 @@ function pushStopWordErrors(path: string, text: string, errors: ValidateError[])
  * @invariant `PLAN.md specificationTrack: required` forces the spec gate at `filled` and via the flag.
  * @param dir Per-MR, per-head report directory to validate.
  * @param stage `enriched` gates dispatch (Context filled); `filled` gates synthesis (all sections).
- * @param [opts] `requireSpecification` — also gate `docs.task.md` (spec + graph) as a completed track.
+ * @param [opts] `requireSpecification` — also gate `spec.task.md` (spec + graph) as a completed track.
  * @returns `{ ok: true }` or `{ ok: false, errors }` — one entry per violation, file-scoped.
  * @sideEffect Reads PLAN.md and every `tasks/*.task.md` file under `dir`.
  * @consumers inbox-review-plan.cmd `run`, ArtifactValidator (agent-inbox, TSK-113)
@@ -1719,9 +1720,9 @@ export function validateReviewReports(
   if (taskFiles.length === 0) {
     errors.push({ file: tasksDir, error: 'no task files found' });
   }
-  const specificationPath = join(tasksDir, 'docs.task.md');
+  const specificationPath = join(tasksDir, 'spec.task.md');
   if (requireSpecification && !taskFiles.includes(specificationPath)) {
-    errors.push({ file: tasksDir, error: 'docs.task.md missing (specification track required)' });
+    errors.push({ file: tasksDir, error: 'spec.task.md missing (specification track required)' });
   }
 
   const docsNodeIds = existsSync(specificationPath)
@@ -2004,7 +2005,7 @@ export function assessReviewQuality(dir: string): QualityResult {
       hint: 'logic: заполни «Дубли» и «Обоснование объёма»',
     });
 
-  const testLike = taskFiles.filter((p) => /(tests|review)\.task\.md$/.test(p));
+  const testLike = taskFiles.filter((p) => /(verification|review)\.task\.md$/.test(p));
   const reachOk = testLike.every((p) => {
     const t = (extractSection(readFileSync(p, 'utf8'), 'Достижимость тестов') ?? '').trim();
     return t.length > 0 && !t.startsWith('<!-- FILL');
@@ -2152,7 +2153,7 @@ export function assessReviewQuality(dir: string): QualityResult {
     });
   }
   const testBodies = taskFiles
-    .filter((p) => /(tests|review)\.task\.md$/.test(p))
+    .filter((p) => /(verification|review)\.task\.md$/.test(p))
     .map((p) => readFileSync(p, 'utf8'));
   const reach = testBodies
     .map((b) => (extractSection(b, 'Достижимость тестов') ?? '').trim())
@@ -2895,7 +2896,7 @@ export async function run(): Promise<number> {
     );
     console.info('    --stage <stage>     enriched|filled (default filled) — только с --validate');
     console.info(
-      '    --require-spec      Требовать готовый docs.task.md (спека + граф) — только с --validate'
+      '    --require-spec      Требовать готовый spec.task.md (спека + граф) — только с --validate'
     );
     console.info(
       '    --state-dir <dir>   Корень состояния, default ~/.gennady — только с --scaffold'
