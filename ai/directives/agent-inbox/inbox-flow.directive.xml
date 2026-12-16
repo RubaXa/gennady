@@ -823,7 +823,7 @@
     | 4 | Plan | reviewPlanRequired | `inbox-review-plan --scaffold --base <…>`; enrich `## Контекст`; scaffold вставляет `## Динамические требования` (DYN) | `--validate --stage enriched` FAIL → STOP |
     | 5 | Docs barrier | docs.task.md | 1 воркер: спека + граф; `--require-spec` | FAIL → группы не стартуют |
     | 6 | Groups | plan.groups | ≤3 параллельно; A `logic→ui→tests` (dup-check в logic), B `deps→security` (весь diff), C `config→contract` | `--validate` FAIL → targeted retry ≤1 |
-    | 7 | Reconcile | task files | сверка находок; same-area → читать код; `--validate` filled | FAIL → STOP |
+    | 7 | Reconcile | task files | сверка находок; same-area → читать код; у каждой находки есть ответ «почему тесты не поймали» (находку из contract/параллельной дорожки без ответа — вернуть tests-воркеру до синтеза); `--validate` filled | FAIL → STOP |
     | 8 | Synthesis | README + HISTORY | golden skeleton, 4 схемы, `**Проверки:**` + `**DONE:**` | validate filled FAIL → STOP |
     | 9 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
     | 10 | Post/threads | posting-rules | ThreadDecisionGraph + ReplyTypes; DM после тредов | Ask; публикация только после ✅ |
