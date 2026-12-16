@@ -21,7 +21,17 @@
        reach is marked `[[synthetic]]`: it is not a scenario of the product, it may not justify code
        growth, and any test built solely around it is synthetic weight (see
        `test-interrogation` `AX_TEST_REACHABILITY`). Keep node IDs stable — other tracks cite them.
-    3. State the invariants and meaningful constraints across paths: ownership, order, data
+    3. **Find the project's own architecture rules before judging the code.** Read the root and
+       package-level sources: `AGENTS.md`/`CLAUDE.md`, `README.md`, `docs/**`, `ARCHITECTURE*`, ADR,
+       `specs/**` (vision, module boundaries, dependency rules, product invariants such as local-first
+       or offline-first), lint/architecture tests that encode a rule (`eslint.config.*`,
+       boundary tests), and the registries of reusable code: shared packages (`packages/*`), shared
+       layers (`shared/*`, `src/lib`, `src/ui`), internal framework primitives (store/query/operation/
+       component patterns) and the internal design system. Write into the docs artifact
+       `## Архитектурные принципы и переиспользуемое` up to seven rules, each with its source path, and
+       the reusable catalogs the change could have used. If a project states no rule, say so — do not
+       invent one.
+    4. State the invariants and meaningful constraints across paths: ownership, order, data
        preservation, permissions, time bounds, recovery — wherever they affect the change. Compare
        the graph, the prose specification, the ordinary code entry points, and the available test or
        runtime evidence. Keep evidence gaps separate from proven defects; decide which side is stale
@@ -55,6 +65,10 @@
       entry class (`user`/`app`/`backend`/`timer`/`system`), trigger and observable result in the node
       label; an unreachable node is marked `[[synthetic]]`.
     - `## Свойства системы` — the observable invariants and meaningful constraints, with sources.
+    - `## Архитектурные принципы и переиспользуемое` — up to seven architecture rules with their source
+      paths (vision, layering, local-first/offline-first, dependency direction), plus the shared
+      packages, shared layers, internal framework primitives and design-system catalogs a change in
+      this area must reuse rather than reinvent.
     - `## Находки` / `## Доказательства` / `## Вердикт` — proven contradictions, gaps, and a
       concrete repair where useful (each finding needs its proof block per the file schema). Apply
       `<Authority>`: a code↔spec divergence where the spec/graph was untouched is a `SPEC` drift

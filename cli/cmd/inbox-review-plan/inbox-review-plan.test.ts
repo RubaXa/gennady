@@ -109,6 +109,10 @@ ${context}
 
 n/a — прироста SLOC нет.
 
+## Соответствие архитектуре
+
+n/a — тривиальное изменение без архитектурных решений.
+
 ## Находки
 
 ${findings}
@@ -1228,6 +1232,110 @@ describe('inbox --reset clears reports', () => {
     }
   });
 });
+
+// #region START_CONFORMANCE_GATE_TESTS — ArchitectureConformance checklist enforced by --validate
+function conformanceTask(conformance: string): string {
+  return `---
+ref: group/project!1
+headSha: abc1234
+track: logic
+files:
+  - foo.ts
+status: filled
+---
+
+## Область
+
+- \`foo.ts\`
+
+## Контекст
+
+Контекст.
+
+## Дубли
+
+Дублей не найдено.
+
+## Обоснование объёма
+
+n/a — прироста SLOC нет.
+
+## Соответствие архитектуре
+
+${conformance}
+
+## Находки
+
+Найдено 0 проблем.
+
+## Доказательства
+
+Проверено.
+
+## Кандидаты
+
+${CANDIDATES_HEADER}
+${CANDIDATES_SEPARATOR}
+
+## Вердикт
+
+Одобрено.
+`;
+}
+
+function setupConformanceDir(conformance: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'inbox-conf-'));
+  mkdirSync(join(dir, 'tasks'), { recursive: true });
+  writeFileSync(join(dir, 'PLAN.md'), planContent());
+  writeFileSync(join(dir, 'tasks', 'logic.task.md'), conformanceTask(conformance));
+  writeFileSync(join(dir, 'README.md'), VALID_README);
+  return dir;
+}
+
+describe('inbox-review-plan --validate architecture conformance gate', () => {
+  const HEADER = '| Пункт | Правило (источник) | Что проверил | Вердикт |';
+  const SEP = '| --- | --- | --- | --- |';
+
+  it('conformance table missing → {ok:false}', () => {
+    const dir = setupConformanceDir('');
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /Соответствие архитектуре is empty/.test(e.error)
+        )
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('violation row with a source rule → {ok:true}, unknown verdict → {ok:false}', () => {
+    const good = setupConformanceDir(
+      `${HEADER}\n${SEP}\n| Переиспользование | AGENTS.md#shared | не нашёл аналога, новый хелпер | violation |\n`
+    );
+    try {
+      const r = runValidate(good);
+      assert.strictEqual(r.status, 0, r.stdout);
+    } finally {
+      rmSync(good, { recursive: true, force: true });
+    }
+    const bad = setupConformanceDir(
+      `${HEADER}\n${SEP}\n| Переиспользование | — | смотрел | наверное |\n`
+    );
+    try {
+      const r = runValidate(bad);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(result.errors.some((e: { error: string }) => /invalid Вердикт/.test(e.error)));
+    } finally {
+      rmSync(bad, { recursive: true, force: true });
+    }
+  });
+});
+// #endregion END_CONFORMANCE_GATE_TESTS
 
 // #region START_REACHABILITY_GATE_TESTS — AX_TEST_REACHABILITY Check 5 enforced by --validate
 const REACHABILITY_HEADER = '| Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт |';

@@ -735,11 +735,19 @@ function renderTaskTemplate(
       : '';
   const specificationSections =
     track === 'docs'
-      ? '\n## Спецификация поведения\n\n<!-- FILL: agent -->\n\n## Граф сценариев\n\n<!-- FILL: agent — Mermaid: точка входа → основной успешный путь → наблюдаемый результат; достижимые альтернативы и ошибки; пометь восстановленные переходы -->\n\n## Свойства системы\n\n<!-- FILL: agent — инварианты и ограничения с источниками -->\n'
+      ? '\n## Спецификация поведения\n\n<!-- FILL: agent -->\n\n## Граф сценариев\n\n<!-- FILL: agent — Mermaid: точка входа → основной успешный путь → наблюдаемый результат; достижимые альтернативы и ошибки; пометь восстановленные переходы -->\n\n## Свойства системы\n\n<!-- FILL: agent — инварианты и ограничения с источниками -->\n\n## Архитектурные принципы и переиспользуемое\n\n<!-- FILL: agent — до семи архитектурных правил проекта с путями-источниками (видение, слои, local-first/offline-first), плюс каталоги переиспользуемого: shared-пакеты, shared-слои, примитивы фреймворка, дизайн-система -->\n'
       : '';
   const duplicationSections =
     track === 'logic' || track === 'review'
       ? '\n## Дубли\n\n<!-- FILL: agent — прогони `gennady dup-check --path <worktree> --base <base> --json`. Новые дубли в изменённых строках → находка; уже существующие → техдолг (не блокер). Нет дублей → «Дублей не найдено». -->\n\n## Обоснование объёма\n\n<!-- FILL: agent — обязательно при приросте SLOC: назови ID узла графа из docs.task.md (достижим от точки входа, обязателен, не [[synthetic]]) и объясни, почему нельзя рефакторингом без прироста. Прироста нет → «n/a — прироста SLOC нет». Сомнение в необходимости роста → находка. -->\n'
+      : '';
+  const conformanceSections =
+    track === 'logic' || track === 'review'
+      ? '\n## Соответствие архитектуре\n\n<!-- FILL: agent — по ряду на каждый пункт ArchitectureConformance: Принципы проекта, Переиспользование, Внутренний фреймворк, Границы слоёв, Продуктовое видение, Радиус изменений. Вердикт ∈ ok/violation/n/a, источник правила — путь. -->\n\n' +
+        CONFORMANCE_HEADER +
+        '\n' +
+        CONFORMANCE_SEPARATOR +
+        '\n'
       : '';
   const reachabilitySections =
     track === 'tests' || track === 'review'
@@ -789,6 +797,7 @@ ${contextMarkdown ?? '<!-- FILL: orchestrator — смысл, сущности, 
 ${jiraMarkdown ?? ''}
 ${specificationSections}
 ${duplicationSections}
+${conformanceSections}
 ${reachabilitySections}
 ${gapSections}
 ${yagniMarkdown ?? ''}
@@ -1285,6 +1294,14 @@ const VALID_PROOF = new Set(['proven', 'plausible', 'refuted']);
 /** @purpose Candidate severity vocabulary. */
 const VALID_SEVERITY = new Set(['blocker', 'major', 'minor', 'trivial']);
 
+/** @purpose Conformance checklist columns (arch-interrogation ArchitectureConformance). */
+const CONFORMANCE_COLUMNS = ['Пункт', 'Правило (источник)', 'Что проверил', 'Вердикт'];
+const CONFORMANCE_HEADER = `| ${CONFORMANCE_COLUMNS.join(' | ')} |`;
+const CONFORMANCE_SEPARATOR = `| ${CONFORMANCE_COLUMNS.map(() => '---').join(' | ')} |`;
+
+/** @purpose Conformance verdict tokens. */
+const VALID_CONFORMANCE = new Set(['ok', 'violation', 'n/a']);
+
 /** @purpose Test-gap table columns (test-interrogation AX_TEST_GAP_ANSWER, Check 6). */
 const GAP_COLUMNS = ['Находка', 'Вердикт', 'Почему не поймали', 'Что добавить'];
 const GAP_HEADER = `| ${GAP_COLUMNS.join(' | ')} |`;
@@ -1419,6 +1436,79 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
  * @param body Task file body.
  * @param errors Accumulator, mutated in place.
  */
+/**
+ * @purpose Gate the architecture conformance checklist (arch-interrogation ArchitectureConformance).
+ * @param taskPath Task file path for error location.
+ * @param body Task file body.
+ * @param errors Accumulator, mutated in place.
+ */
+function validateConformanceTable(taskPath: string, body: string, errors: ValidateError[]): void {
+  const section = extractSection(body, 'Соответствие архитектуре');
+  if (!section || /^<!--\s*FILL:/.test(section)) {
+    errors.push({ file: taskPath, error: '## Соответствие архитектуре is empty' });
+    return;
+  }
+  if (/^n\/a\b/i.test(section)) {
+    if (!/^n\/a\s*[—-]\s*\S/i.test(section)) {
+      errors.push({
+        file: taskPath,
+        error: `## Соответствие архитектуре has 'n/a' without a reason`,
+      });
+    }
+    return;
+  }
+  const rows = section
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|'));
+  if (rows.length === 0) {
+    errors.push({ file: taskPath, error: 'Соответствие архитектуре: table header missing' });
+    return;
+  }
+  const header = rows[0]!
+    .split('|')
+    .slice(1, -1)
+    .map((c) => c.trim());
+  if (header.join('|') !== CONFORMANCE_COLUMNS.join('|')) {
+    errors.push({
+      file: taskPath,
+      error: `Соответствие архитектуре header mismatch: expected [${CONFORMANCE_COLUMNS.join(', ')}]`,
+    });
+    return;
+  }
+  const isEmptyCell = (c: string | undefined) =>
+    c === undefined || c === '' || c === '—' || c === '-';
+  for (const row of rows.slice(2)) {
+    const cells = row
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
+    if (cells.every(isEmptyCell)) continue;
+    const [item, rule, checked, verdict] = cells;
+    if (isEmptyCell(item)) {
+      errors.push({ file: taskPath, error: 'Соответствие архитектуре: «Пункт» is required' });
+    }
+    if (isEmptyCell(rule)) {
+      errors.push({
+        file: taskPath,
+        error: 'Соответствие архитектуре: «Правило (источник)» is required',
+      });
+    }
+    if (isEmptyCell(checked)) {
+      errors.push({
+        file: taskPath,
+        error: 'Соответствие архитектуре: «Что проверил» is required',
+      });
+    }
+    if (verdict === undefined || !VALID_CONFORMANCE.has(verdict)) {
+      errors.push({
+        file: taskPath,
+        error: `invalid Вердикт: ${verdict ?? 'missing'} (ok|violation|n/a)`,
+      });
+    }
+  }
+}
+
 function validateGapTable(taskPath: string, body: string, errors: ValidateError[]): void {
   const section = extractSection(body, 'Почему тесты не поймали');
   if (!section || /^<!--\s*FILL:/.test(section)) {
@@ -1531,7 +1621,12 @@ function validateTaskFile(
     validateSectionFilled(taskPath, body, 'Веб-исследование', errors);
   }
   if (requireSpecification) {
-    for (const heading of ['Спецификация поведения', 'Граф сценариев', 'Свойства системы']) {
+    for (const heading of [
+      'Спецификация поведения',
+      'Граф сценариев',
+      'Свойства системы',
+      'Архитектурные принципы и переиспользуемое',
+    ]) {
       validateSectionFilled(taskPath, body, heading, errors);
     }
     const graph = extractSection(body, 'Граф сценариев') ?? '';
@@ -1548,6 +1643,9 @@ function validateTaskFile(
   if (stage === 'filled' && (track === 'logic' || track === 'review')) {
     validateSectionFilled(taskPath, body, 'Дубли', errors);
     validateSectionFilled(taskPath, body, 'Обоснование объёма', errors);
+  }
+  if (stage === 'filled' && (track === 'logic' || track === 'review')) {
+    validateConformanceTable(taskPath, body, errors);
   }
   if (stage === 'filled' && (track === 'tests' || track === 'review')) {
     validateReachabilityTable(taskPath, body, errors, docsNodeIds);

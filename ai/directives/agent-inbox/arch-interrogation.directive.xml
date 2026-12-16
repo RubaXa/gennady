@@ -202,6 +202,32 @@
     6. **Legal dependency direction** — no cycle, no deployment lockstep, app → package only.
   </PackageExtractionGate>
 
+  <ArchitectureConformance>
+    The abstract axes A–G do not by themselves force a check against THIS repository's architecture.
+    Run this concrete checklist in `STEP_3_INTERROGATE` for every changed unit and record one row per
+    item in the task file `## Соответствие архитектуре` (`Пункт | Правило (источник) | Что проверил |
+    Вердикт`), `Вердикт` ∈ `ok` | `violation` | `n/a`. A `violation` becomes a finding (axis `C`/`D`/`F`
+    with the source path). The checklist is derived from `docs.task.md`
+    `## Архитектурные принципы и переиспользуемое`; when that section is empty, fill it by reading the
+    repository yourself.
+    1. **Принципы проекта** — возьми каждое правило из `docs.task.md` (dep-direction, layering,
+       local-first/offline-first, feature/local rules) и ответь: не нарушает ли изменение это правило?
+       Нарушение → находка со ссылкой на источник правила.
+    2. **Переиспользование** — есть ли в `packages/*`, `shared/*`, `src/lib`, `src/ui` готовый модуль
+       для той же задачи? Поиск: `git grep`, реестр утилит, соседние потребители. Новый код вместо
+       готового → находка (`B`) с `path:line` аналога.
+    3. **Внутренний фреймворк** — использует ли изменение существующие примитивы (операции/стор/запрос/
+       дизайн-система), а не изобретает свой слой? Свой рантайм/стор/UI-кит вместо фреймворка → находка.
+    4. **Границы слоёв** — направление зависимостей по спеке и линтеру: ui/entities/stores/app/package,
+       запрет импортов снизу вверх; проверь импорты изменённых файлов и правило, которое это кодирует.
+    5. **Продуктовое видение** — local-first/offline-first/оптимистичные записи: если поведение
+       затрагивает данные, состояние или синхронизацию, проверь, что путь следует выбранной модели
+       (источник, кэш, конфликт, восстановление), а не откатывается к сырому запросу.
+    6. **Радиус изменений** — перечисли потребителей изменённых сущностей (fan-in через `git grep`),
+       для каждого скажи, почему он затронут, и сверь с узлами графа; расширение радиуса без
+       названного сценария → находка (`SLOC`/`C`).
+  </ArchitectureConformance>
+
   <VerdictModel>
     Each entity gets exactly one verdict:
     | Token | Meaning |
@@ -246,6 +272,8 @@
       <Action>
         1. For each element apply axes `A`–`G` at the depth set by its reversibility tag.
         2. Axes `B` and `D` REQUIRE repo search (analogs, prior examples) — record path+symbol or "inconclusive". Never assert a convention without a reference (`AX_GROUNDED_IN_REPO`).
+        3a. Run `<ArchitectureConformance>` — six concrete items, one row each in
+            `## Соответствие архитектуре`; a violation becomes a finding with the source path of the rule.
         3. Name the quality attribute each non-trivial entity serves and the tradeoff it makes
            (lightweight ATAM): sensitivity point vs tradeoff point. An entity that serves no nameable
            attribute, or whose tradeoff is unacknowledged, is a finding. For a new service/store also
