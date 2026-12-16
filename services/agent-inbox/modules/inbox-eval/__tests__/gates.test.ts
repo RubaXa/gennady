@@ -69,7 +69,9 @@ describe('G3 — enriched-valid (обёртка над ValidateResult)', () => {
   it('GIVEN validate(enriched) ok=false WHEN evaluateEnrichedValid THEN pass=false + evidence с файлом/ошибкой', () => {
     const validateResult: ValidateResult = {
       ok: false,
-      errors: [{ file: 'tasks/architecture.task.md', error: 'coverage ledger: src/foo.ts не упомянут' }],
+      errors: [
+        { file: 'tasks/architecture.task.md', error: 'coverage ledger: src/foo.ts не упомянут' },
+      ],
     };
     const result = evaluateEnrichedValid(validateResult);
     assert.strictEqual(result.pass, false);
