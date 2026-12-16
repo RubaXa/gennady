@@ -42,8 +42,8 @@
     3. Verify that each mocked response, clock, or state can arise at the real boundary. A mock may
        control an external failure or timing, and a unit test may verify a smaller public contract —
        but calling an internal method does not by itself prove that a user can complete the scenario.
-       Example: delaying a real history response to check loading is valid; calling an internal read
-       operation to clear an unread badge does not prove a user can clear it from the UI.
+       Example: delaying a real API response to check a loading state is valid; calling an internal
+       method that clears a counter does not prove a user can clear it from the UI.
     4. Block on: a proven divergence of the code from the specification or graph; a new key scenario
        with no adequate check; a test that pins a proven unreachable or conflicting transition. Cite
        the actual entry point and guard, the conflicting graph edge or contract, and the asserting

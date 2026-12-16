@@ -28,8 +28,9 @@
   <BeliefState>
     <Axiom id="AX_EVERY_CHANGE_HAS_A_CAUSE">
       Every modified line was modified for a reason. Harvest the stated cause (MR description,
-      commit message, linked ticket, thread) or reconstruct the implied one. A change whose
-      cause cannot be stated in one sentence is itself a finding — ask the author, do not guess.
+      commit message, linked ticket, thread) or reconstruct the implied one. If the cause is not
+      stated and cannot be reconstructed with confidence — ask the author; do not guess and do not
+      file it as a defect by default.
     </Axiom>
 
     <Axiom id="AX_SYMPTOM_OVER_SITE">
@@ -65,9 +66,9 @@
     |---------|---------------------|------------|
     | `CAUSE` | Зачем менялась эта строка/блок? Причина заявлена или восстановима? | Причину нельзя сформулировать одним предложением → кандидат «спросить автора: зачем?» |
     | `LAYER` | Проблема чинится на том слое, где живёт? Что чинит фикс — класс ошибок или один путь? | Фикс на месте симптома, а не причины: точечный патч там, где нужна проверка на границе / инвариант в модели |
-    | `CHURN` | Как часто это место правили (git log по файлу/функции)? По схожему поводу? | ≥3 правки схожего характера за последние ~90 дней → «конструкция сопротивляется», кандидат на рефакторинг вместо N+1 патча |
+    | `CHURN` | Как часто это место правили (git log по файлу/функции)? По схожему поводу? | Повторяющаяся история правок по одной причине (порог — сигнал проверить, не формальный триггер) → «конструкция сопротивляется», кандидат на рефакторинг вместо N+1 патча |
     | `FIGHT` | Есть ли маркеры сопротивления (AX_RESISTANCE_MARKERS)? | Workaround / special-case if / копипаста соседа / сквозной параметр через слои / расширенный тип ради компилятора |
-    | `RIPPLE`| Сколько мест пришлось тронуть ради ОДНОГО логического изменения? | Одна причина → правки в 4+ файлах разных модулей (shotgun surgery) = граница проведена не там; кандидат уровня MR, не per-line |
+    | `RIPPLE`| Сколько мест пришлось тронуть ради ОДНОГО логического изменения? | Одна причина → правки в нескольких модулях (shotgun surgery) = граница проведена не там; кандидат уровня MR, не per-line |
   </Probes>
 
   <ExecutionPlan>

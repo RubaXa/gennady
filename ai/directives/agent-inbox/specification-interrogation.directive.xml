@@ -21,16 +21,15 @@
        reach is marked `[[synthetic]]`: it is not a scenario of the product, it may not justify code
        growth, and any test built solely around it is synthetic weight (see
        `test-interrogation` `AX_TEST_REACHABILITY`). Keep node IDs stable — other tracks cite them.
-    3. **Find the project's own architecture rules before judging the code.** Read the root and
-       package-level sources: `AGENTS.md`/`CLAUDE.md`, `README.md`, `docs/**`, `ARCHITECTURE*`, ADR,
-       `specs/**` (vision, module boundaries, dependency rules, product invariants such as local-first
-       or offline-first), lint/architecture tests that encode a rule (`eslint.config.*`,
-       boundary tests), and the registries of reusable code: shared packages (`packages/*`), shared
-       layers (`shared/*`, `src/lib`, `src/ui`), internal framework primitives (store/query/operation/
-       component patterns) and the internal design system. Write into the docs artifact
-       `## Архитектурные принципы и переиспользуемое` up to seven rules, each with its source path, and
-       the reusable catalogs the change could have used. If a project states no rule, say so — do not
-       invent one.
+    3. **Find the project's own architecture rules before judging the code.** Look for the
+       repository's declarations — wherever this repo keeps them (README, docs, ADRs, specs, lint and
+       architecture tests, `AGENTS.md`/`CLAUDE.md`, language style guides): vision, module boundaries,
+       dependency rules, product invariants. Also find the catalog of reusable modules in the terms of
+       THIS stack (shared packages/libraries, internal framework primitives, design system — the names
+       differ per repo). Write into the docs artifact `## Архитектурные принципы и переиспользуемое`
+       up to seven rules, each with its source path, and the reusable catalogs the change could have
+       used. Examples above are illustrative, not a checklist of required paths. If a project states
+       no rule, say so — do not invent one.
     4. State the invariants and meaningful constraints across paths: ownership, order, data
        preservation, permissions, time bounds, recovery — wherever they affect the change. Compare
        the graph, the prose specification, the ordinary code entry points, and the available test or
@@ -72,12 +71,10 @@
       the owner of the operation, the input, the expected result, the states it must keep, the errors,
       and the concurrency/lifecycle limits. Mark what is missing in the task as uncertainty — never
       treat out-of-ticket scope as excessive by default.
-    - `## Минимальное достаточное решение` — the independent baseline the design pass compares the MR
-      against (see the list above).
-    - `## Архитектурные принципы и переиспользуемое` — up to seven architecture rules with their source
-      paths (vision, layering, local-first/offline-first, dependency direction), plus the shared
-      packages, shared layers, internal framework primitives and design-system catalogs a change in
-      this area must reuse rather than reinvent.
+    - `## Архитектурные принципы и переиспользуемое` — up to seven architecture rules the project
+      declares, with their source paths, plus the reusable catalogs (packages, layers, framework
+      primitives, design system — in this repo's own terms) a change in this area must reuse rather
+      than reinvent.
     - `## Находки` / `## Доказательства` / `## Вердикт` — proven contradictions, gaps, and a
       concrete repair where useful (each finding needs its proof block per the file schema). Apply
       `<Authority>`: a code↔spec divergence where the spec/graph was untouched is a `SPEC` drift

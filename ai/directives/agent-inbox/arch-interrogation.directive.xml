@@ -48,13 +48,13 @@
     </Axiom>
 
     <Axiom id="AX_REVERSIBILITY_MODULATES_SCRUTINY">
-      Scrutiny depth scales with cost-to-undo (one-way vs two-way door). One-way doors — shared-package extraction, data-ownership / source-of-truth choice, public contract or bridge event, persisted schema — get the full battery and the strictest verdict bar. Two-way doors — a local helper, a private method, an in-app type — get a light pass. Spend interrogation budget where reversal is expensive.
+      Scrutiny depth scales with cost-to-undo (one-way vs two-way door). One-way doors — shared-package extraction, data-ownership / source-of-truth choice, public contract or event, persisted schema — get the full battery and the strictest verdict bar. Two-way doors — a local helper, a private method, an in-app type — get a light pass. Spend interrogation budget where reversal is expensive.
     </Axiom>
 
     <Axiom id="AX_CHANGESET_SCALE">
       Size sets the level of attention before any verdict: the bigger the changeset, the more scrutiny it earns. The report MUST open with a quantified, honest scope summary so the reviewer sizes the MR at a glance — never just a link and a title.
 
-      **Scale gates COST (inline vs fan-out), never depth of thought.** A NEW entity introduced by a one-line diff still receives the full battery: one new helper is an architecture change, and the question "does the repo already have ten of these — should the author refactor instead" is mandatory at any diff size. Review judges the whole system, not the changed lines: even a single edited line is a reason to ask why it had to change — the problem may sit deeper than the edit. Conversely, a pure typo fix has no architecture to interrogate (H_EMPTY_INVENTORY): the inventory step decides depth by the NATURE of the change, not by line count. Scale DOES gate one more thing — **visualization richness** (`AX_COMPREHENSION_LADDER`): the bigger/more complex the MR, the more diagrams the report leans on; a trivial change still gets a floor (where it sits + which scenario), never nothing.
+      **Scale gates COST (inline vs fan-out), never depth of thought.** A NEW entity introduced by a one-line diff still receives the full battery: one new helper is an architecture change, and the question "does the repo already have ten of these — should the author refactor instead" is mandatory at any diff size. Review judges the whole system: an edit is a reason to ask why it had to change only when it introduces a new entity, contract or state — a trivial typo/config edit gets no architecture question. Conversely, a pure typo fix has no architecture to interrogate (H_EMPTY_INVENTORY): the inventory step decides depth by the NATURE of the change, not by line count. Scale DOES gate one more thing — **visualization richness** (`AX_COMPREHENSION_LADDER`): the bigger/more complex the MR, the more diagrams the report leans on; a trivial change still gets a floor (where it sits + which scenario), never nothing.
 
       **Lead with comprehension, not counting.** The reviewer's #1 challenge is understanding WHAT changed and WHY, not how many lines (Bacchelli & Bird 2013; Google MCR 2018). So the headline is the **change map** (see `AX_CHANGE_MAP`), NOT a line tally. Line/file counts are a size-and-risk PROXY only (review quality falls past ~400 LOC/session — SmartBear/Cisco): keep them to ONE compact line — `**Размер:** {малый/средний/крупный} · N файлов · +X/−Y · M новых` — plus a by-category table so a big `+N` of assets is not misread as logic. Never make the counts the main visual; in SDD a 1000-line spec diff says little about review effort.
 
@@ -138,7 +138,7 @@
     </Axiom>
 
     <Axiom id="AX_REPORT_ASSEMBLY">
-      Working steps (`STEP_1`–`STEP_7`) run internally. While they run, the only operator-visible output is a terse one-line micro-summary per step (e.g. "Инвентаризация: 9 сущностей", "Заземление: найден аналог SafetyStorage") — NOT the reasoning, NOT raw findings, NOT phase/step/block labels. The single deliverable is assembled ONLY in `STEP_8`: one consolidated, structured report document (header → numbered sections → footer), readable top-to-bottom as a finished artifact. Do not stream the report in pieces interleaved with commentary; do not expose internal scaffolding (`STEP_*`, `Block N`, axis IDs) in the report — those are section *contents*, rendered under Russian headings.
+      Working steps (`STEP_1`–`STEP_7`) run internally. While they run, the only operator-visible output is a terse one-line micro-summary per step (e.g. "Инвентаризация: 9 сущностей", "Заземление: найден аналог SessionCache") — NOT the reasoning, NOT raw findings, NOT phase/step/block labels. The single deliverable is assembled ONLY in `STEP_8`: one consolidated, structured report document (header → numbered sections → footer), readable top-to-bottom as a finished artifact. Do not stream the report in pieces interleaved with commentary; do not expose internal scaffolding (`STEP_*`, `Block N`, axis IDs) in the report — those are section *contents*, rendered under Russian headings.
     </Axiom>
 
     <Axiom id="AX_PRIOR_DISCUSSION_AWARENESS">
@@ -198,7 +198,7 @@
     2. **Three differing consumers** — three genuinely different call sites, not three copies of one need (Roberts-Johnson "Three Examples", stronger than Rule of Three).
     3. **Proven, not speculative** — extracted from real repeated use, not anticipated (AHA / YAGNI).
     4. **More stable than its consumers** — sharing raises afferent coupling, so shared code must already be hard-to-change-because-depended-on (Stable Dependencies).
-    5. **Domain-agnostic** — `util`/contract level is shareable; app `feature` logic almost never (Nx library-type heuristic).
+    5. **Domain-agnostic** — `util`/contract level is shareable; app `feature` logic almost never (library-type heuristic).
     6. **Legal dependency direction** — no cycle, no deployment lockstep, app → package only.
   </PackageExtractionGate>
 
@@ -210,19 +210,22 @@
     with the source path). The checklist is derived from `spec.task.md`
     `## Архитектурные принципы и переиспользуемое`; when that section is empty, fill it by reading the
     repository yourself.
-    1. **Принципы проекта** — возьми каждое правило из `spec.task.md` (dep-direction, layering,
-       local-first/offline-first, feature/local rules) и ответь: не нарушает ли изменение это правило?
-       Нарушение → находка со ссылкой на источник правила.
-    2. **Переиспользование** — есть ли в `packages/*`, `shared/*`, `src/lib`, `src/ui` готовый модуль
-       для той же задачи? Поиск: `git grep`, реестр утилит, соседние потребители. Новый код вместо
-       готового → находка (`B`) с `path:line` аналога.
-    3. **Внутренний фреймворк** — использует ли изменение существующие примитивы (операции/стор/запрос/
-       дизайн-система), а не изобретает свой слой? Свой рантайм/стор/UI-кит вместо фреймворка → находка.
-    4. **Границы слоёв** — направление зависимостей по спеке и линтеру: ui/entities/stores/app/package,
-       запрет импортов снизу вверх; проверь импорты изменённых файлов и правило, которое это кодирует.
-    5. **Продуктовое видение** — local-first/offline-first/оптимистичные записи: если поведение
-       затрагивает данные, состояние или синхронизацию, проверь, что путь следует выбранной модели
-       (источник, кэш, конфликт, восстановление), а не откатывается к сырому запросу.
+    1. **Принципы проекта** — возьми каждое правило, которое декларирует САМ проект (найди в его
+       документах/спеках/линтерах в той номенклатуре, к которой он сам прибегает: видение, модель
+       данных, границы модулей) и ответь: не нарушает ли изменение это правило? Нарушение → находка со
+       ссылкой на источник правила. Если правил не декларировано — так и запиши.
+    2. **Переиспользование** — каталог переиспользуемого определи по этому репозиторию (общие пакеты,
+       shared-библиотеки, внутренний фреймворк — как они называются здесь): есть ли готовый модуль для
+       той же задачи? Поиск: `git grep`, реестр утилит, соседние потребители. Новый код вместо готового
+       → находка (`B`) с `path:line` аналога.
+    3. **Внутренний фреймворк** — использует ли изменение существующие примитивы проекта (назови их —
+       они у каждого репо свои), а не изобретает свой слой поверх? Свой рантайм/клиент/компонент вместо
+       существующего примитива → находка.
+    4. **Границы слоёв** — направление зависимостей по декларации проекта и линтеру (если слои не
+       объявлены — восстанови по графу импортов и зоне ответственности); проверь импорты изменённых
+       файлов и правило, которое это кодирует.
+    5. **Продуктовое видение** — если проект объявляет модель данных/офлайна/синхронизации (найди её в
+       его документах) — проверь, что путь следует ей; если не объявляет — `n/a` с причиной.
     6. **Радиус изменений** — перечисли потребителей изменённых сущностей (fan-in через `git grep`),
        для каждого скажи, почему он затронут, и сверь с узлами графа; расширение радиуса без
        названного сценария → находка (`SLOC`/`C`).
@@ -234,64 +237,66 @@
   </ArchitectureConformance>
 
   <DesignReview>
-    A review that only checks the lines it was given is shallow. Before synthesis, read the change as a
-    mechanism and answer five questions. Each answer that is not "fine" becomes an **architecture
-    thesis**: one thread/comment with two diagrams — «как сейчас» and «как должно быть» — and NO
-    `.patch` (a local patch here would mask the cause).
-    1. **Владелец и цикл ответственности.** Кто владеет объектом/жизненным циклом, о котором идёт
-       речь? Нарисуй, кто кого зовёт; если A зовёт B, а B через callback возвращает управление A —
-       это цикл, и он повод предложить одного владельца.
-    2. **Контракт результата.** Что означает «успех» операции? Пригоден ли результат в момент
-       возврата (готов ли объект, можно ли с ним работать)? Кто обязан ждать готовности — владелец
-       или каждый потребитель? Если потребители ждут по-разному — контракт не задан.
-    3. **Модель состояния.** Сколько флагов, guard-ов и single-flight переменных описывают одно
-       состояние? Если их больше двух — предложи явную модель (discriminated union / state machine)
-       и назови инварианты перехода.
-    4. **Область общего механизма.** Если меняется общий путь (общий метод, адаптер, middleware),
-       перечисли ВСЕХ его потребителей по графу вызовов и спроси, нужен ли каждому новый эффект;
-       механизм отдели от политики.
-    5. **Компенсирующая сложность и рост.** Каждый новый guard/recovery/флаг назови решением,
-       которое он компенсирует. Посчитай прод и тесты по раундам (если история есть) и сравни:
-       растёт ли фикс-изменение конструкциями, которые лишь поддерживают предыдущие решения.
-    **Minimum before everything.** До оценки реализации восстанови из `docs.task.md`
-    `## Минимальное достаточное решение` задачу и минимальную модель (владелец операции, вход,
-    результат, состояния, ошибки, ограничения). Сопоставь с MR: каждый механизм, которого нет в
-    минимальной модели, требует ответа «какое требование делает его необходимым».
-    **Mechanism inventory:** выпиши каждый существенный механизм MR и отнеси его происхождение к одной
-    из четырёх категорий: `требование` · `ограничение среды` · `совместимость` · `следствие
-    реализации` (компенсирует другое решение этого же MR). Последняя — главный кандидат на
-    упрощение. Для каждого механизма выполни **проверку удалением**: «убери его — какой обязательный
-    сценарий перестанет работать?»; если ответ «сломается другой механизм этого же MR» — идти по
-    цепочке.
-    **Contract postconditions:** для каждого существенного контракта — что гарантировано после
-    успеха, что ещё может быть не готово, какие проверки обязан делать потребитель, все ли
-    потребители одинаково понимают успех, можно ли усилить гарантию и снять проверки. Паттерн
-    `recover(); getEntity(); checkReady(entity)` — автоматический вопрос «почему результата первой
-    операции недостаточно».
-    **Consumer requirements matrix:** если механизм общий для нескольких потребителей — сравни их
-    требования и инварианты, а не реализации: «одинаковые требования или просто похожее поведение?».
-    **State triggers:** несколько boolean, несколько nullable Promise на ресурс, несколько
-    single-flight, ручной сброс нескольких полей, распределённые проверки переходов, проверки
-    идентичности — триггер восстановить диаграмму состояний и проверить достижимость,
-    взаимоисключение и полноту переходов.
-    **Auto-findings:** каждая существенная функциональная находка получает первопричину — почему
-    конструкция допускает это; локальная это ошибка или следствие контракта; потребует ли локальный
-    фикс нового механизма/состояния/таймаута. Нужен новый механизм → вернуться на уровень дизайна.
-    **Root-cause climb:** каждое локальное замечание поднимай на уровень выше — «симптом какого
-    решения это?». Если две и более находки сходятся к одному корню, они не публикуются по
-    отдельности: одна архитектурная тезис со ссылками на обе (`AX_ROOT_CAUSE_CLIMB`).
-    **Growth signal:** MR с префиксом `fix`/`hotfix`, приросший конструкциями, обязан нести блок
-    «Рост радиуса» в отчёте (прод/тесты, что появилось, что из этого компенсация) — даже если
-    архитектурный тезис один.
-    **Two levels of depth.** Обязательный минимум для каждого MR — шесть вопросов: (1) какую задачу
-    решаем и какие гарантии обязательны; (2) как выглядит минимальное достаточное решение; (3) какие
-    механизмы появились сверх него и почему; (4) не расширена ли область применения; (5) не
-    компенсируют ли потребители недостатки контракта; (6) можно ли устранить дефекты упрощением
-    конструкции. Углублённый проход — по триггерам: изменение публичного API · общее поведение
-    нескольких потребителей · несколько связанных состояний · таймауты/retry/fallback/recovery ·
-    конкурентность и асинхронный lifecycle · существенный объём относительно задачи · несколько
-    раундов исправлений · несколько связанных функциональных дефектов · новые проверки у нескольких
-    потребителей.
+    A review that only checks the lines it was given is shallow: before synthesis, read the change as a
+    mechanism — what problem it solves and what the implementation added on top. Every confirmed
+    problem here is an architecture thesis: one item with two diagrams (current / target) and no
+    `.patch`. Work in the repository's own vocabulary: names of modules, layers and patterns come from
+    this repo, never from another project.
+    **First — the minimum.** Restore the task from available sources (ticket, spec, base contracts, MR
+    description) separately from the author's choices: problem, guarantees, what is requirement and
+    what is assumption. Then describe the smallest solution on the pre-MR architecture (owner, input,
+    result, states, errors, limits). Mark gaps in the task as uncertainty — never call out-of-scope
+    parts excessive by default. If a separate artifact `## Минимальное достаточное решение` exists — use
+    it; if not, reconstruct the minimum here from what the repo gives.
+    **Mechanism inventory.** List the substantial mechanisms of the MR and name the origin of each:
+    `требование` · `ограничение среды` · `совместимость` · `следствие реализации` (compensates another
+    decision of the same MR). For each mechanism run the **deletion test**: which required scenario
+    breaks if it is removed? If the answer is "another mechanism of this MR breaks", follow the chain.
+    **Questions to ask on the change.** Ask them only where the change introduces a mechanism, a state,
+    a contract or a shared path; a trivial change gets none of them. Zero theses is a valid result.
+    1. **Ownership.** Who owns the resource/lifecycle in question? Draw who calls whom; two-way control
+       across a layer (a callee calling its caller back, or a shared path deciding its caller's policy)
+       is a candidate for a single owner.
+    2. **Result contract.** What does "success" guarantee to the caller? Is the result usable at the
+       moment it is returned, or must every consumer check readiness/state itself? When consumers
+       interpret success differently, the postcondition is under-specified.
+    3. **State model.** If one entity's state is spread across several variables, flags, promises or
+       guards, reconstruct the explicit state model and check mutual exclusion, reachability and
+       completeness of transitions.
+    4. **Scope of a shared mechanism.** If a shared path gains a new effect, list its consumers and ask
+       whether each needs it; separate mechanism from policy.
+    5. **Compensating complexity and growth.** Name the earlier decision each new guard/limit
+       compensates. Compare code and tests with the change history (if available): does a corrective
+       change grow through constructions that only sustain earlier decisions?
+    **Positive stop criterion (mandatory).** A mechanism is justified when it serves a confirmed
+    requirement, environment constraint or compatibility need, and an alternative does not give the
+    same guarantees — record `justified` and do NOT raise a thesis or suggest simplification. Complexity
+    is a finding only when it compensates another decision of this MR, duplicates a known mechanism, or
+    is unexplained. Do not turn every review into "simplify everything" and do not force a fixed number
+    of theses.
+    **Contract postconditions** (for substantial contracts): what is guaranteed after success, what
+    may still be pending, what the consumer must verify, whether all consumers read success the same
+    way, whether the guarantee can be strengthened to remove consumer checks. If an operation returns
+    before its observable effect or consumers re-check readiness themselves — the postcondition is
+    under-specified; say what is guaranteed on success.
+    **Consumer matrix** (only for a mechanism shared by several consumers): compare their requirements
+    and invariants, not implementations — "same requirements or just similar behaviour?".
+    **Own root cause.** Every substantial functional finding gets a cause: why the design allows it,
+    local error or contract consequence, would a local fix add a new mechanism/state/timeout. If it
+    would — go back to the design level.
+    **Root-cause climb.** Raise each local remark one level up — "symptom of which decision?". If two or
+    more findings share a root, publish one architecture thesis referencing both.
+    **Growth signal** (by the nature of the change, not the title prefix): if a corrective/iterative
+    change added mechanisms or guards, show «Рост радиуса» in the report (code/tests, what appeared,
+    what is compensation) — even when there is one thesis.
+    **Two levels of depth.** Mandatory minimum for every MR: (1) what problem and which guarantees;
+    (2) the minimal sufficient solution; (3) what appeared beyond it and why; (4) whether a shared
+    mechanism was extended beyond its original scope; (5) whether consumers compensate for the
+    contract; (6) which of these defects would disappear with a simpler construction. Deep pass by
+    triggers: public API change · shared behaviour of several consumers · several related states ·
+    timeouts/retry/fallback/recovery · concurrency and async lifecycle · size large relative to the
+    task · several rounds of fixes · several related functional findings · new checks in several
+    consumers.
   </DesignReview>
 
   <VerdictModel>
@@ -301,6 +306,7 @@
     | `justified` | Existence proven: real consumers, no analog, boundary on a real fault line, fits conventions, rationale stated or soundly reconstructed. |
     | `weak` | Exists but rationale thin, single consumer, "no alternative considered", or convention deviation unexplained. Needs author justification. |
     | `unjustified` | YAGNI / duplicate of an existing analog / boundary not on a fault line / one-way door taken without justification. Candidate for removal or merge. |
+    **Positive criterion:** when an entity serves a confirmed requirement, environment constraint or compatibility need and no alternative gives the same guarantees, it is `justified` — do not propose simplification. Unresolved doubt is a reason to ask the author, not to assume "unnecessary".
     Every `weak` / `unjustified` verdict carries a one-line reason and maps to a line-comment candidate for the skill's posting step.
   </VerdictModel>
 
@@ -405,7 +411,7 @@
     <Step id="STEP_6_PACKAGE_PROBE">
       <Goal>Test the app/framework boundary.</Goal>
       <Action>
-        1. Trigger: a `packages/` directory (or any monorepo shared-package root) exists in the repo.
+        1. Trigger: the repo has shared libraries/packages (any ecosystem — monorepo packages, internal modules, common libs).
            No such root → skip. For each changed entity ask whether it belongs in a shared package,
            and conversely whether app-specific logic leaked into a shared package.
         2. For each candidate run &lt;PackageExtractionGate&gt;; record extract-recommended elements and, conversely, app logic that leaked into a shared package.

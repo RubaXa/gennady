@@ -10,14 +10,14 @@
 
   <BeliefState>
     <Axiom id="AX_RULES_FROM_PHASE">
-      The bar is NOT hardcoded to one language. Each file was written under an SDD task, and the
-      coding rules it must obey are named in that task's phase Rules (e.g.
-      `ai/directives/coding/typescript-rules.xml` for `.ts`/`.tsx`, the Svelte component rules for
-      `.svelte`, the Go rules for `.go`, …). The orchestrator resolves «file → task → phase → coding
-      rules» while enriching the track and writes the applicable rule reference into each contract's
-      `## Контекст`. The lens checks the contract against THOSE rules. Fixing everything to
-      TypeScript is wrong; when no phase mapping exists, fall back to the repo's coding-rules
-      directive for that file's language. Cite the concrete rule you judged against.
+      The bar is NOT hardcoded to one language. Coding rules come from the repository itself: the
+      language/format/style the project declares (docs, lint config, `AGENTS.md`, per-language rule
+      files — for TS projects, for example, a JSDoc contract with tags `@purpose`/`@param`/`@returns`).
+      The orchestrator resolves «file → governing rules» while enriching the track and writes the
+      applicable rule reference into each contract's `## Контекст`. The lens checks the contract against
+      THOSE rules. Fixing everything to one language is wrong; when the repo declares no rules, apply
+      only the three universal questions (spec exists? comment restates code? changelog?) and say so.
+      Cite the concrete rule you judged against.
     </Axiom>
 
     <Axiom id="AX_SPEC_EXISTS">
@@ -30,16 +30,15 @@
     </Axiom>
 
     <Axiom id="AX_NO_BLOAT">
-      Apply the governing rules' contract budget (for TS: `typescript-rules.xml` `AX_CONTRACT_BUDGET`
-      + `AX_BASE_CONTRACT_SHAPE`). FIRST GATE: a comment/tag that restates what the code already says
-      — a name, a type, obvious control flow — is DELETED, not shortened; in-budget-and-redundant is
-      still a defect. Each tag value is one sentence within its word budget, stating the CONSTRAINT,
-      not a rationale clause (`because`/`so that`/`to avoid`/`historically`). Per-entity `@invariant`
-      cap (TS: ≤3) — a 4th, or prose to explain one, means the design belongs in the spec. Keep the
-      contract skeleton the rules mandate (TS: `@purpose`/`@param`/`@returns`); the prunable surface
-      is `@invariant`/`@pre`/`@post`/`@sideEffect` and plain comments. A giant multi-sentence
-      `@invariant`/`#region` description is almost always a mix — split it: rule → spec pointer, one
-      concentrated line of the non-obvious constraint → keep.
+      Apply the governing rules' contract budget from the repository (if it has one). FIRST GATE — the
+      universal one: a comment that restates what the code already says (a name, a type, obvious
+      control flow) is DELETED, not shortened; in-budget-but-redundant is still a defect. Each
+      statement states the CONSTRAINT, not a rationale clause (`because`/`so that`/`to avoid`/
+      `historically`). When the repo defines a per-entity cap on contract tags (e.g. a number of
+      invariants), exceeding it — or prose explaining one — means the design belongs in the spec. Keep
+      the contract skeleton the repo's rules mandate; the prunable surface is the extra tags and plain
+      comments. A giant multi-sentence contract description is almost always a mix — split it: rule →
+      spec pointer, one concentrated line of the non-obvious constraint → keep.
     </Axiom>
 
     <Axiom id="AX_NO_CHANGELOG">

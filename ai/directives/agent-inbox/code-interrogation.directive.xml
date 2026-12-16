@@ -10,7 +10,7 @@
   </Mission>
 
   <ScopeGuard>
-    Skip everything tsc / ESLint / the formatter already enforces in this repository. Raise only
+    Skip everything the project's compiler / type-checker / linter / formatter already enforces (determine the tools from the repository configs). Raise only
     logical and architectural judgements tools cannot make: WHY a literal is (or is not) a constant,
     WHY a dependency is global, whether the code is testable, whether it serves the business goal.
     Scope strictly to the diff. One `flag` = one real problem, attached to a finding ID (E/R/Q) in
@@ -37,15 +37,15 @@
 
     | Code     | Проба (один вопрос) | Flag когда |
     |----------|---------------------|------------|
-    | `NAT`    | Есть ли в stdlib языка готовый аналог тому, что написано руками? (промис-комбинаторы, `structuredClone`, `Intl`, `URL`, `crypto`, методы Array/Map) | Ручная реализация того, что уже есть в стандартной библиотеке |
-    | `IDIOM`  | Используются ли современные конструкции языка? (`?.`, `??`, деструктуризация, ранний return) | Многословная форма там, где короткая читается лучше — только если снижает ветвление/читаемость, не косметика |
+    | `NAT`    | Есть ли в stdlib языка готовый аналог тому, что написано руками? (например, для JS/TS: промис-комбинаторы, `structuredClone`, `Intl`, `URL`, `crypto`, методы Array/Map) | Ручная реализация того, что уже есть в стандартной библиотеке |
+    | `IDIOM`  | Используются ли современные конструкции языка? (например, для JS/TS: `?.`, `??`, деструктуризация, ранний return) | Многословная форма там, где короткая читается лучше — только если снижает ветвление/читаемость, не косметика |
     | `LIT`    | Литерал, похожий на конфиг/константу — обоснуй ОДНО: (a) нужна именованная константа; (b) намеренно локальна и очевидна | Вынесли бездумно ИЛИ захардкодили смысл/повтор/конфиг — без обоснования любой из сторон |
     | `DEP`    | Константа или зависимость? То, что конфигурируется снаружи (URL, таймаут, лимит, путь) — параметр, не `const` | Конфигурация зашита литералом/`const` вместо параметра/инъекции |
     | `GLOBAL` | Почему зависимость берётся глобально (singleton-import, env, `Date.now`, random, fs), а не аргументом? | Необоснованный global — бьёт по тестируемости; нет причины, почему именно глобально |
     | `TEST`   | Можно ли вызвать это в тесте без сети/времени/фс/случайности? | Скрытый сайд-эффект, который нельзя подменить; логика сцеплена с источником данных |
     | `SEC`    | Недоверенный вход (юзер/сеть/файл) валидируется? секрет в коде/логе? инъекция (SQL/shell/path)? | Есть вектор; строгость оценивать через бизнес-цель — что и зачем защищаем |
     | `BIZ`    | Понятна ли из MR бизнес-цель и служит ли ей код? | Цель НЕ ясна из описания → не угадывать: кандидат «попросить автора дописать цель». Код расходится с заявленной целью |
-    | `TYPO`   | Есть ли в изменённых строках опечатки? Проверить текст сообщений, комментариев, строковых литералов. | Найдена вероятная опечатка → suggestion-кандидат: line-comment с fenced-блоком ```suggestion:-0+0, новый текст строки внутри (формат — posting-rules §suggestion) |
+    | `TYPO`   | Есть ли в изменённых строках опечатки? Проверить текст сообщений, комментариев, строковых литералов. | Найдена вероятная опечатка → suggestion-кандидат: line-comment с suggestion-блоком целевой VCS (синтаксис — posting-rules §suggestion), новый текст строки внутри |
     | `DUP`    | Прогони `gennady dup-check`; нет ли нового копипаста в изменённых строках и дублей с существующим кодом? | Новый дубль в добавленных строках → находка `major` (крупный/смысловой — `blocker`); дубль, существовавший до MR, → техдолг, не блокер |
     | `SLOC`   | Если SLOC прирос — зачем? Назови **ID узла** `spec.task.md ## Граф сценариев` (достижим от точки входа, обязателен, не `[[synthetic]]`). Нельзя ли рефакторингом без прироста? | Рост SLOC/новое ветвление без названного ID узла или без обоснования → находка `major` |
     | `ORPHAN` | У нового или изменённого экспорта, параметра или флага есть продуктовый потребитель? Кто зовёт это, кроме тестов? | Единственный потребитель — тест-файл, либо seam/флаг добавлен только чтобы подменить поведение в тесте → находка `major`: код обслуживает синтетический тест. Доказательство — перечень потребителей `path:line` |
@@ -73,15 +73,13 @@
     - `## Дубли`: new duplicates overlapping added lines are findings (`DUP`, `major`; `blocker` only
       when large/semantic). Duplicates that predate the MR in a touched file are tech debt — note them,
       never block on them. No clones → «Дублей не найдено».
-    - `## Обоснование объёма`: hard whenever `volumeJustificationRequired` is true (net SLOC growth
-      ≥ 10% or ≥ 30 lines on an existing file, new branching in existing code, or a new file ≥ 30 SLOC).
-      For each such file, name the `spec.task.md ## Граф сценариев` node the code implements — it must
-      reach from the entry point and must exist — and explain why a refactor cannot avoid the growth.
-      The review worker need not fully prove it: if it is confident the added code is correct and maps
-      to a reachable required node, record the justification. The moment confidence drops at all, raise
-      a finding (`SLOC`, `major`) asking the author why the code is needed, what problem it solves, and
-      why no refactor avoids the growth. An open `DUP`/`SLOC` finding or an unfilled section keeps
-      approve closed until answered or the code shrinks.
+    - `## Обоснование объёма`: threshold is a SIGNAL to look, not an automatic finding. Name the
+      `spec.task.md ## Граф сценариев` node the code implements (or the requirement it serves) and
+      explain why a refactor cannot avoid the growth. If the growth follows from the task's
+      requirements, record that and do NOT open a `SLOC` finding. Raise `SLOC` (`major`) only when
+      growth does not correspond to the stated task, or when compensating constructions appear
+      (`<DesignReview>`): ask the author why the code is needed, what problem it solves, and why no
+      refactor avoids the growth.
   </DuplicationAndVolume>
 
   <WebSearchGuard>
