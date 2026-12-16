@@ -11,6 +11,8 @@ import { getHeadRef } from '../../../shared/common/changed-files.ts';
 import { sddCoverageIssue } from '../../../shared/sdd/coverage-repository.ts';
 import {
   buildGroupReceipt,
+  groupVerdictExpected,
+  groupVerdictIssue,
   upsertGroupReceipt,
   type GroupReceiptKind,
 } from '../../../shared/sdd/group-receipt.ts';
@@ -118,8 +120,8 @@ const MODES = [
   'decision',
   'replan',
 ] as const;
-/** @purpose Single-line verdict token accepted by the group-completion receipt modes. */
-const GROUP_VERDICT_RE = /^[^\r\n]{1,120}$/;
+/** @purpose Shape precondition for a verdict token: one single line of at most 120 characters. */
+const GROUP_VERDICT_SHAPE_RE = /^[^\r\n]{1,120}$/;
 const PHASE_ID_RE = /^P[0-9]+$/;
 const AXIOM_ID_RE = /^AX_[A-Z0-9_]+$/;
 
@@ -389,8 +391,10 @@ async function runCommand(
     let verdict = inlinePayload.trim();
     if (verdict === '') return badInvocation(`mode "${mode}" requires a <verdict>`);
     if (hasPlaceholder(verdict)) return placeholderError(verdict);
-    if (!GROUP_VERDICT_RE.test(verdict)) {
-      return badInvocation('verdict must be a single line of at most 120 characters');
+    if (!GROUP_VERDICT_SHAPE_RE.test(verdict)) {
+      return badInvocation(
+        `verdict must be a single line of at most 120 characters — allowed: ${groupVerdictExpected(kind)}`
+      );
     }
     // #region START_TOOL_GAP — validate the marker in ANY audit verdict; unknown/resolved/
     // malformed/residual stays operator-owned, review verdicts may not carry one, and a clean
@@ -435,6 +439,14 @@ async function runCommand(
       }
     }
     // #endregion END_TOOL_GAP
+    // #region START_VERDICT_TOKEN — terminal token after tool-gap normalization: PASS, PASS_RISK [note], reopened-Round-N; audit also PASS [tool-gap: <id>]
+    const verdictIssue = groupVerdictIssue(verdict, kind);
+    if (verdictIssue) {
+      return badInvocation(
+        `${verdictIssue} — allowed ${kind}-receipt verdicts: ${groupVerdictExpected(kind)}`
+      );
+    }
+    // #endregion END_VERDICT_TOKEN
     const resolution = resolveAuditGroup(ticket, root);
     if (!resolution.ok) {
       const detail =
@@ -844,7 +856,7 @@ async function runCommand(
     // Meta Reopens/`## Audit Rounds` causation (checkReopens) has no reliable reason to cite back.
     if (!isValidRoundReason(payload)) {
       return badInvocation(
-        `round reason must be one of the closed vocabulary: initial | fix: F-NNN | resume | new-audit-session (got "${payload}")`
+        `round reason must be one of the closed vocabulary: initial | resume | new-audit-session | fix: F-NNN | fix: <description> (got "${payload}")`
       );
     }
     insertText = buildRoundHeader(nextRoundNumber(content), date, payload);

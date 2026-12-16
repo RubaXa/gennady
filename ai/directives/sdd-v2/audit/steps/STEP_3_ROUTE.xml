@@ -1,4 +1,4 @@
-2.0.0-draft.3
+2.0.0-draft.4
 
 <Step id="STEP_3_ROUTE">
       <Goal>Route findings; summarize. Route only — leave the fix to its owner.</Goal>
@@ -38,6 +38,17 @@
           Decision Log acceptance yet (`phases_to_fix` left empty when the fix is administrative,
           per Path B, `STEP_7_RESOLVE`) — the orchestrator is the one with a channel to ask the
           operator; once accepted and logged, R2 re-runs this step and finds the Decision Log entry.
+
+        Terminal receipt verdicts the orchestrator records on the owning spec, never free prose:
+        `PASS` for a clean audit; `PASS [tool-gap: <id>]` for an otherwise-clean audit whose only
+        residual risk is a registered known tool-gap (see the STEP_1 carve-out); `PASS_RISK`
+        (`PASS_WITH_ACKNOWLEDGED_RISKS`) only with prior operator acceptance in the Decision Log; or
+        `reopened-Round-N` when this audit round reopened a member into Execution Round N. `FAIL` and
+        arbitrary text are rejected by the CLI. Hardening/limit-proposal (`type=HARDENING`) and
+        out-of-scope (`type=OUT_OF_SCOPE`) findings are `MINOR`/`INFO` with `route=backlog` — a
+        follow-up/backlog proposal, never a blocker and never a reopen; emit them in the same `@audit`
+        grammar (that `route=backlog` token is valid both in `AUDIT_SESSION_SUMMARY_FORMAT` and in a
+        recorded `## Audit Rounds` entry).
         Return this verdict to the orchestrator.
       </Action>
     </Step>
@@ -48,6 +59,8 @@
       - `spec-update` — concrete spec update (module or scope) with proposed diff.
       - `ticket-update` — ticket update (canonical case names, deferred scope, etc.).
       - `rule-file-fix` — shared rule/directive/tooling artifact; outside any task, goes to its own ticket.
+      - `backlog` — follow-up / backlog proposal for `HARDENING` (hardening / `limit-proposal`) or
+        `OUT_OF_SCOPE` observations; non-blocking, never a reopen.
     </Axiom>
 
 <Axiom id="AX_NEUTRAL_FINDINGS">
@@ -88,7 +101,7 @@
 <Contract id="FINDING_FORMAT">
       ```markdown
       ### <🔴|🟠|🟡|🔵> F-NNN — <short title>
-      - **Type:** CLOSED_WORLD_DRIFT | COMPLETENESS_GAP | RUNTIME_BACKING_VIOLATION | RULES_COMPLIANCE_VIOLATION | RULES_CASCADE_MISMATCH | TASK_ID_DRIFT | BDD_COVERAGE_MISMATCH | EXECUTION_LOG_INCOMPLETE | STALE_AFTER_PIVOT | INSIGHT_BACKFLOW | RULE_FILE_INCOMPLETE | LANGUAGE_QUALITY | YAGNI_WAIVER_INCOMPLETE | ENVIRONMENT_GATE_UNAVAILABLE | DEAD_CODE_SUSPECT
+      - **Type:** CLOSED_WORLD_DRIFT | COMPLETENESS_GAP | RUNTIME_BACKING_VIOLATION | RULES_COMPLIANCE_VIOLATION | RULES_CASCADE_MISMATCH | TASK_ID_DRIFT | BDD_COVERAGE_MISMATCH | EXECUTION_LOG_INCOMPLETE | STALE_AFTER_PIVOT | INSIGHT_BACKFLOW | RULE_FILE_INCOMPLETE | LANGUAGE_QUALITY | YAGNI_WAIVER_INCOMPLETE | ENVIRONMENT_GATE_UNAVAILABLE | DEAD_CODE_SUSPECT | HARDENING | OUT_OF_SCOPE
       - **Severity:** 🔴 BLOCKER | 🟠 MAJOR | 🟡 MINOR | 🔵 INFO
       - **Confidence:** HIGH | MEDIUM | LOW
       - **Status:** 📂 open | ⚠️ operator-acknowledged | ✅ resolved
@@ -96,11 +109,18 @@
       - 💬 **Detail:** <factual description, no value words>
       - 🔗 **Source-of-truth:** link to spec section / ticket section / rule axiom
       - 📝 **Proposed Remediation:**
-        - Route: `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task`
+        - Route: `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task` | `backlog` (follow-up, non-blocking)
         - Action: <concrete proposal, with diff if possible>
         - Routing: <per AX_FINDING_ROUTING — where this change goes>
       ```
       F-NNN IDs unique per audit session; do not reuse.
+
+      For a `BLOCKER` / `MAJOR` finding, `Detail` / `Action` must state the realistic scenario and
+      impact (who hits it, when, what breaks) and/or `Source-of-truth` must cite the violated
+      requirement/contract. A finding with neither a realistic scenario nor a recorded-contract
+      violation cannot be `BLOCKER`/`MAJOR`: emit it as `MINOR`/`INFO` (hardening / `limit-proposal`,
+      `Type: HARDENING`, route `backlog` / follow-up) or omit it. Out-of-scope findings are
+      `Type: OUT_OF_SCOPE`, `MINOR`/`INFO`, route `backlog` — proposals, never blockers.
 
       Usage: this verbose form is for in-session discussion / deep dive only. The canonical machine-readable record at session end is the compact `AUDIT_SESSION_SUMMARY_FORMAT`. Do NOT emit `FINDING_FORMAT` blocks in the final summary.
     </Contract>
@@ -113,7 +133,7 @@
 
       ```
       @audit task=<Task-ID|spec-path> round=<N|—> mode=<per-task|per-group> status=<PASS|PASS_RISK|FAIL> counts=B<n>·M<n>·m<n>·I<n> phases_to_fix=[<P<N>|Task-ID:P<N>>,...]
-      F-<NN> | sev=<B|M|m|I> | type=<TYPETOKEN> | conf=<H|M|L> | loc=<path:line|—> | phase=<P<N>|—> | src=<spec/ticket/rule anchor|—> | route=<spec-edit|ticket-reopen|ticket-update|decision-log|code-fix|operator-escalation|new-task> | act=<one-line action, no newlines>
+      F-<NN> | sev=<B|M|m|I> | type=<TYPETOKEN> | conf=<H|M|L> | loc=<path:line|—> | phase=<P<N>|—> | src=<spec/ticket/rule anchor|—> | route=<spec-edit|ticket-reopen|ticket-update|decision-log|code-fix|operator-escalation|new-task|backlog> | act=<one-line action, no newlines>
       F-<NN> | …
       @glossary suggestions=[]
       ```
@@ -121,8 +141,9 @@
       Token vocabulary:
       - `sev`: `B`=BLOCKER, `M`=MAJOR, `m`=MINOR, `I`=INFO.
       - `conf`: `H`=HIGH, `M`=MEDIUM, `L`=LOW.
-      - `type`: one of `CLOSED_WORLD_DRIFT` | `COMPLETENESS_GAP` | `RUNTIME_BACKING_VIOLATION` | `RULES_COMPLIANCE_VIOLATION` | `RULES_CASCADE_MISMATCH` | `TASK_ID_DRIFT` | `BDD_COVERAGE_MISMATCH` | `EXECUTION_LOG_INCOMPLETE` | `STALE_AFTER_PIVOT` | `INSIGHT_BACKFLOW` | `RULE_FILE_INCOMPLETE` | `LANGUAGE_QUALITY` | `YAGNI_WAIVER_INCOMPLETE` | `ENVIRONMENT_GATE_UNAVAILABLE` | `DEAD_CODE_SUSPECT`.
-      - `route`: one of `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task` (per `AX_FINDING_ROUTING`).
+      - `type`: one of `CLOSED_WORLD_DRIFT` | `COMPLETENESS_GAP` | `RUNTIME_BACKING_VIOLATION` | `RULES_COMPLIANCE_VIOLATION` | `RULES_CASCADE_MISMATCH` | `TASK_ID_DRIFT` | `BDD_COVERAGE_MISMATCH` | `EXECUTION_LOG_INCOMPLETE` | `STALE_AFTER_PIVOT` | `INSIGHT_BACKFLOW` | `RULE_FILE_INCOMPLETE` | `LANGUAGE_QUALITY` | `YAGNI_WAIVER_INCOMPLETE` | `ENVIRONMENT_GATE_UNAVAILABLE` | `DEAD_CODE_SUSPECT` | `HARDENING` | `OUT_OF_SCOPE`.
+      - `route`: one of `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task` | `backlog` (non-blocking follow-up; per `AX_FINDING_ROUTING`).
+      - `HARDENING` (hardening / `limit-proposal`: a bypass reachable only by valid-but-exotic code outside the declared classes/limits/threat model) and `OUT_OF_SCOPE` are non-blocking `MINOR`/`INFO` proposals with `route=backlog`; their `act` is a follow-up/backlog proposal, never a reopen. The same `backlog` route and type tokens are valid in `TICKET_AUDIT_ROUND_FORMAT` when the round is recorded in `## Audit Rounds`.
       - `act` text: Russian operator-facing per `AX_OPERATOR_LANGUAGE` (this is operator-facing artifact text), single line, no pipe character.
       - `status` `PASS_RISK` = PASS_WITH_ACKNOWLEDGED_RISKS.
       - `mode=per-group` (default, auto-dispatch, `AX_AUDIT_MODES`): `task` carries the group's spec path,

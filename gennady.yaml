@@ -10,6 +10,10 @@ verify:
         lint:
           command:
             npmScript: lint:contracts
+        # The deterministic corpus runs isolated real-process suites serially and can exceed the
+        # Node preset's 10m default under load; give unit the same 20m budget as coverage.
+        unit:
+          timeout: 20m
       phases:
         full:
           include: [code, unit, coverage]

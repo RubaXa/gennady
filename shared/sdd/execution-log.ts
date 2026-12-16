@@ -660,13 +660,44 @@ export function parseExecutionLog(content: string): ExecutionLog | null {
 // #region START_REOPEN_BY_CAUSE — invariant: Meta Reopens is causally honest (issue #13, D-20, B2-06)
 
 /**
- * @purpose True when `reason` matches the closed round-reason vocabulary (D-20 / issue #13) — free
- *   text is no longer accepted for a reopen's cause.
+ * @purpose True when `reason` matches the closed round-reason vocabulary (D-20 / issue #13, extended
+ *   with free-text `fix: <description>` for the process rules approved 2026-12-16).
  * @param reason The verbatim `sdd-log <ticket> round "<reason>"` payload.
- * @returns Whether `reason` (trimmed) matches the closed vocabulary.
+ * @returns Whether `reason` (trimmed) matches the closed vocabulary: `initial`, `resume`,
+ *   `new-audit-session`, `fix: F-NNN`, or `fix: <non-empty single-line description>`.
  */
 export function isValidRoundReason(reason: string): boolean {
-  return /^(?:initial|resume|new-audit-session|fix:\s*F-\d+)$/.test(reason.trim());
+  return /^(?:initial|resume|new-audit-session|fix:[ \t]*\S[^\r\n]*)$/.test(reason.trim());
+}
+
+/**
+ * @purpose Effective date of the round-reason check in `sdd-check` — operator-approved 2026-12-16.
+ *   Earlier rounds are immutable history and stay grandfathered; later rounds need a vocabulary reason.
+ */
+export const ROUND_REASON_VOCABULARY_EFFECTIVE_DATE = '2026-12-16';
+
+/** @purpose The date and reason parsed out of one canonical `### Round N — <date>, <reason>` heading. */
+export type ParsedRoundReason = {
+  /** @purpose ISO date (`YYYY-MM-DD`) written in the heading. */
+  date: string;
+  /** @purpose Reason text after `<date>, ` (trimmed; may be empty). */
+  reason: string;
+};
+
+/**
+ * @purpose Extract date + reason from one canonical `### Round N — <date>, <reason>` heading.
+ * @invariant Only the canonical writer shape yields a result; legacy headings without it (e.g.
+ *   `Round 1 — initial`, `Round 2 — 2026-05-30`, `Round 2 continuation — …`) return null so foreign
+ *   historical formats are not misread as reasons. An ISO datetime prefix (`…T…Z, reason`) is accepted.
+ * @param label The round heading's verbatim text (`Round <n> — <date>, <reason>`).
+ * @returns The parsed date/reason, or null when the heading is not in the canonical shape.
+ */
+export function parseRoundReason(label: string): ParsedRoundReason | null {
+  const match = /^Round\s+\d+\s*[—–-]\s*(\d{4}-\d{2}-\d{2})(?:T[^\s,]+)?,\s*(.*)$/i.exec(
+    label.trim()
+  );
+  if (!match) return null;
+  return { date: match[1] as string, reason: (match[2] ?? '').trim() };
 }
 
 /** @purpose One parsed `### Audit Round <N>` entry from a ticket's `## Audit Rounds` heading (TICKET_AUDIT_ROUND_FORMAT). */

@@ -392,4 +392,68 @@ describe('sdd-log group-completion receipt', () => {
       );
     });
   });
+
+  describe('terminal verdict token validation', () => {
+    it('rejects FAIL and arbitrary prose for both receipt kinds without touching the spec', async () => {
+      writeGroup(true, true);
+      const specFile = join(specDir, 'core.spec.md');
+      const before = readFileSync(specFile, 'utf8');
+      for (const [id, mode] of [
+        ['CORE-a', 'audit-receipt'],
+        ['CORE-b', 'review-receipt'],
+      ] as const) {
+        for (const verdict of ['FAIL', 'random text', 'PASS looks good to me']) {
+          const outcome = await mod.run(argv(id, mode, verdict), CLOCK, dir);
+          assert.equal(outcome.ok, false, `${mode}: ${verdict}`);
+          if (!outcome.ok) {
+            assert.equal(outcome.code, 'ERR_CLI_SDD_LOG_BAD_INVOCATION');
+            assert.match(outcome.message, /PASS \| PASS_RISK/);
+            assert.match(outcome.message, /reopened-Round-N/);
+          }
+          assert.equal(readFileSync(specFile, 'utf8'), before, `${mode}: ${verdict}`);
+        }
+      }
+    });
+
+    it('accepts reopened-Round-N for audit and review receipts and stores it verbatim', async () => {
+      writeGroup(true, true);
+      const audit = await mod.run(argv('CORE-a', 'audit-receipt', 'reopened-Round-2'), CLOCK, dir);
+      assert.equal(audit.ok, true, audit.ok ? '' : audit.message);
+      const review = await mod.run(
+        argv('CORE-b', 'review-receipt', 'reopened-Round-3'),
+        CLOCK,
+        dir
+      );
+      assert.equal(review.ok, true, review.ok ? '' : review.message);
+      const spec = readFileSync(join(specDir, 'core.spec.md'), 'utf8');
+      assert.equal(readReceipt(spec, 'audit')?.verdict, 'reopened-Round-2');
+      assert.equal(readReceipt(spec, 'review')?.verdict, 'reopened-Round-3');
+    });
+
+    it('accepts PASS_RISK with a one-line note for audit and review (operator-acknowledged risks)', async () => {
+      writeGroup(true, true);
+      const audit = await mod.run(
+        argv('CORE-a', 'audit-receipt', 'PASS_RISK 2 MAJOR findings accepted in CORE-DL-4'),
+        CLOCK,
+        dir
+      );
+      assert.equal(audit.ok, true, audit.ok ? '' : audit.message);
+      const review = await mod.run(
+        argv('CORE-b', 'review-receipt', 'PASS_RISK accepted in CORE-DL-5'),
+        CLOCK,
+        dir
+      );
+      assert.equal(review.ok, true, review.ok ? '' : review.message);
+      const spec = readFileSync(join(specDir, 'core.spec.md'), 'utf8');
+      assert.equal(
+        receiptOfKind(spec, 'audit'),
+        'PASS_RISK 2 MAJOR findings accepted in CORE-DL-4'
+      );
+      assert.equal(receiptOfKind(spec, 'review'), 'PASS_RISK accepted in CORE-DL-5');
+    });
+
+    function receiptOfKind(spec: string, kind: GroupReceiptKind): string | undefined {
+      return readReceipt(spec, kind)?.verdict;
+    }
+  });
 });

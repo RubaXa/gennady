@@ -18,6 +18,12 @@
 
     **Glossary.** Drift = code / ticket / spec disagree. Finding = a neutral, routed proposal — a
     proposal, MUST stay a proposal. Modes: per-group (default, auto-dispatch) · per-task (operator-manual).
+    A finding blocks only when it is provable per `AX_SEVERITY_TAGGING`: a reproducible, realistic
+    scenario in this project, an explicit violation of a recorded requirement/contract/limit, or a
+    security path within the declared threat model. Hardening / `limit-proposal` (a bypass of a
+    self-written heuristic reachable only by valid-but-exotic code outside declared
+    classes/limits/threat model; `type=HARDENING`) and out-of-scope observations (`type=OUT_OF_SCOPE`)
+    are `MINOR`/`INFO` `backlog`/follow-up proposals, never `BLOCKER`/`MAJOR` and never a reopen.
   </Mission>
 
   <BeliefState>
@@ -258,6 +264,15 @@
         Decision Log liveness in STEP_1, this step only checks the third leg); capture spec gaps as
         insights (`AX_INSIGHT_BACKFLOW_CAPTURE`); judge the operator-facing text as a document
         (`AX_LANGUAGE_QUALITY_CHECK` — flat technical Russian, readable by any engineer level).
+        Apply the `AX_SEVERITY_TAGGING` provability gate before ranking: `BLOCKER`/`MAJOR` only for a
+        reproducible realistic scenario in this project, an explicit violation of a recorded
+        requirement/contract/limit, or a security path inside the declared threat model. A bypass of a
+        self-written heuristic/static check reachable only through valid-but-exotic code outside the
+        declared classes/limits/threat model is hardening / `limit-proposal` (`type=HARDENING`,
+        `MINOR`/`INFO`, route `backlog`/follow-up — `AX_FINDING_ROUTING`), never a reopen. Respect
+        declared limits and operator-accepted risks in the Decision Log: re-litigating them is not a
+        finding, and out-of-scope findings (`type=OUT_OF_SCOPE`, `MINOR`/`INFO`, route `backlog`)
+        are proposals, not blockers.
         Classify each per `AX_DRIFT_TAXONOMY`, severity per `AX_SEVERITY_TAGGING`.
       </Action>
     </Step>
@@ -299,6 +314,17 @@
           Decision Log acceptance yet (`phases_to_fix` left empty when the fix is administrative,
           per Path B, `STEP_7_RESOLVE`) — the orchestrator is the one with a channel to ask the
           operator; once accepted and logged, R2 re-runs this step and finds the Decision Log entry.
+
+        Terminal receipt verdicts the orchestrator records on the owning spec, never free prose:
+        `PASS` for a clean audit; `PASS [tool-gap: <id>]` for an otherwise-clean audit whose only
+        residual risk is a registered known tool-gap (see the STEP_1 carve-out); `PASS_RISK`
+        (`PASS_WITH_ACKNOWLEDGED_RISKS`) only with prior operator acceptance in the Decision Log; or
+        `reopened-Round-N` when this audit round reopened a member into Execution Round N. `FAIL` and
+        arbitrary text are rejected by the CLI. Hardening/limit-proposal (`type=HARDENING`) and
+        out-of-scope (`type=OUT_OF_SCOPE`) findings are `MINOR`/`INFO` with `route=backlog` — a
+        follow-up/backlog proposal, never a blocker and never a reopen; emit them in the same `@audit`
+        grammar (that `route=backlog` token is valid both in `AUDIT_SESSION_SUMMARY_FORMAT` and in a
+        recorded `## Audit Rounds` entry).
         Return this verdict to the orchestrator.
       </Action>
     </Step>

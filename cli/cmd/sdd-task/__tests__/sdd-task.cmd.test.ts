@@ -2049,6 +2049,26 @@ describe('SddTaskCommand', () => {
       }
     }
 
+    /** @purpose Record one CLI-owned group receipt on `specName` for the named member files. */
+    function recordGroupReceipt(
+      gDir: string,
+      specName: string,
+      memberFiles: string[],
+      kind: 'audit' | 'review',
+      verdict: string
+    ): void {
+      const specPath = join(gDir, specName);
+      const members = memberFiles.map((name) => {
+        const file = join(gDir, name);
+        return { file, content: readFileSync(file, 'utf-8') };
+      });
+      const built = buildGroupReceipt(kind, specName, members, 'no-head', verdict, 'ts');
+      assert.ok(built.ok, `buildGroupReceipt refused ${kind}/${verdict}`);
+      if (!built.ok) return;
+      const spec = readFileSync(specPath, 'utf-8');
+      writeFileSync(specPath, upsertGroupReceipt(spec, built.receipt), 'utf-8');
+    }
+
     it('all group tickets DONE → audit due (N/N), next: dispatches the group audit', async () => {
       const gDir = mkdtempSync(join(tmpdir(), 'sdd-task-audit-due-'));
       writeFileSync(join(gDir, 'core.spec.md'), '# Core\n', 'utf-8');
@@ -2080,6 +2100,130 @@ describe('SddTaskCommand', () => {
       );
       try {
         const r = await withCwd(gDir, () => mod.run(argv('--audit-group', 'TSK-solo')));
+        assert.strictEqual(r.ok, true);
+        if (!r.ok) return;
+        assert.match(r.text, /^audit: due — все тикеты группы закрыты \(1\/1\)$/m);
+      } finally {
+        rmSync(gDir, { recursive: true, force: true });
+      }
+    });
+
+    it('a fully recorded group prints audit/review recorded (PASS) and is not due', async () => {
+      const gDir = mkdtempSync(join(tmpdir(), 'sdd-task-audit-recorded-'));
+      writeFileSync(join(gDir, 'core.spec.md'), '# Core\n', 'utf-8');
+      writeFileSync(join(gDir, 'core.task.TSK-a.md'), groupTicket('TSK-a', '[x] DONE'), 'utf-8');
+      writeFileSync(join(gDir, 'core.task.TSK-b.md'), groupTicket('TSK-b', '[x] DONE'), 'utf-8');
+      recordGroupReceipt(
+        gDir,
+        'core.spec.md',
+        ['core.task.TSK-a.md', 'core.task.TSK-b.md'],
+        'audit',
+        'PASS'
+      );
+      recordGroupReceipt(
+        gDir,
+        'core.spec.md',
+        ['core.task.TSK-a.md', 'core.task.TSK-b.md'],
+        'review',
+        'PASS'
+      );
+      try {
+        const r = await withCwd(gDir, () => mod.run(argv('--audit-group', 'TSK-a')));
+        assert.strictEqual(r.ok, true);
+        if (!r.ok) return;
+        assert.match(r.text, /^audit: recorded \(PASS\)$/m);
+        assert.match(r.text, /^review: recorded \(PASS\)$/m);
+        assert.doesNotMatch(r.text, /^audit: due/m);
+        assert.match(r.text, /^next: group complete — audit and code-review receipts are current/m);
+      } finally {
+        rmSync(gDir, { recursive: true, force: true });
+      }
+    });
+
+    it('audit recorded but review missing → audit recorded, review due, next dispatches code-review', async () => {
+      const gDir = mkdtempSync(join(tmpdir(), 'sdd-task-review-due-'));
+      writeFileSync(join(gDir, 'core.spec.md'), '# Core\n', 'utf-8');
+      writeFileSync(join(gDir, 'core.task.TSK-a.md'), groupTicket('TSK-a', '[x] DONE'), 'utf-8');
+      writeFileSync(join(gDir, 'core.task.TSK-b.md'), groupTicket('TSK-b', '[x] DONE'), 'utf-8');
+      recordGroupReceipt(
+        gDir,
+        'core.spec.md',
+        ['core.task.TSK-a.md', 'core.task.TSK-b.md'],
+        'audit',
+        'PASS'
+      );
+      try {
+        const r = await withCwd(gDir, () => mod.run(argv('--audit-group', 'TSK-a')));
+        assert.strictEqual(r.ok, true);
+        if (!r.ok) return;
+        assert.match(r.text, /^audit: recorded \(PASS\)$/m);
+        assert.match(r.text, /^review: due — все тикеты группы закрыты \(2\/2\)$/m);
+        assert.match(r.text, /^next: dispatch ONE code-review-subagent/m);
+        assert.doesNotMatch(r.text, /^audit: due/m);
+      } finally {
+        rmSync(gDir, { recursive: true, force: true });
+      }
+    });
+
+    it('shows operator-acknowledged PASS_RISK, audit tool-gap and reopened-Round-N verdicts verbatim (not due)', async () => {
+      const gDir = mkdtempSync(join(tmpdir(), 'sdd-task-audit-verdicts-'));
+      writeFileSync(join(gDir, 'core.spec.md'), '# Core\n', 'utf-8');
+      writeFileSync(join(gDir, 'core.task.TSK-a.md'), groupTicket('TSK-a', '[x] DONE'), 'utf-8');
+      writeFileSync(join(gDir, 'core.task.TSK-b.md'), groupTicket('TSK-b', '[x] DONE'), 'utf-8');
+      recordGroupReceipt(
+        gDir,
+        'core.spec.md',
+        ['core.task.TSK-a.md', 'core.task.TSK-b.md'],
+        'audit',
+        'PASS [tool-gap: N6]'
+      );
+      recordGroupReceipt(
+        gDir,
+        'core.spec.md',
+        ['core.task.TSK-a.md', 'core.task.TSK-b.md'],
+        'review',
+        'PASS_RISK'
+      );
+      try {
+        const r = await withCwd(gDir, () => mod.run(argv('--audit-group', 'TSK-a')));
+        assert.strictEqual(r.ok, true);
+        if (!r.ok) return;
+        assert.match(r.text, /^audit: recorded \(PASS \[tool-gap: N6\]\)$/m);
+        assert.match(r.text, /^review: recorded \(PASS_RISK\)$/m);
+        assert.doesNotMatch(r.text, /^audit: due/m);
+      } finally {
+        rmSync(gDir, { recursive: true, force: true });
+      }
+
+      const rDir = mkdtempSync(join(tmpdir(), 'sdd-task-audit-reopened-'));
+      writeFileSync(join(rDir, 'core.spec.md'), '# Core\n', 'utf-8');
+      writeFileSync(join(rDir, 'core.task.TSK-a.md'), groupTicket('TSK-a', '[x] DONE'), 'utf-8');
+      recordGroupReceipt(rDir, 'core.spec.md', ['core.task.TSK-a.md'], 'audit', 'reopened-Round-2');
+      recordGroupReceipt(rDir, 'core.spec.md', ['core.task.TSK-a.md'], 'review', 'PASS');
+      try {
+        const r = await withCwd(rDir, () => mod.run(argv('--audit-group', 'TSK-a')));
+        assert.strictEqual(r.ok, true);
+        if (!r.ok) return;
+        assert.match(r.text, /^audit: recorded \(reopened-Round-2\)$/m);
+        assert.match(r.text, /^review: recorded \(PASS\)$/m);
+      } finally {
+        rmSync(rDir, { recursive: true, force: true });
+      }
+    });
+
+    it('a stored receipt with an invalid verdict is not current → audit: due again', async () => {
+      const gDir = mkdtempSync(join(tmpdir(), 'sdd-task-audit-invalid-verdict-'));
+      writeFileSync(join(gDir, 'core.spec.md'), '# Core\n', 'utf-8');
+      writeFileSync(join(gDir, 'core.task.TSK-a.md'), groupTicket('TSK-a', '[x] DONE'), 'utf-8');
+      recordGroupReceipt(gDir, 'core.spec.md', ['core.task.TSK-a.md'], 'audit', 'PASS');
+      const specPath = join(gDir, 'core.spec.md');
+      writeFileSync(
+        specPath,
+        readFileSync(specPath, 'utf-8').replace('"verdict": "PASS"', '"verdict": "FAIL"'),
+        'utf-8'
+      );
+      try {
+        const r = await withCwd(gDir, () => mod.run(argv('--audit-group', 'TSK-a')));
         assert.strictEqual(r.ok, true);
         if (!r.ok) return;
         assert.match(r.text, /^audit: due — все тикеты группы закрыты \(1\/1\)$/m);

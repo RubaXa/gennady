@@ -1,34 +1,25 @@
-<!-- new for sdd-v2: autonomy invariant — a spec/ticket hole is not a stop condition -->
 <Axiom id="AX_DEVIATION_SELF_RESOLVE" cross-cutting="true">
   Discovering mid-flight that the spec / ticket is silent on a decision the work needs is NOT a
-  reason to interrupt the operator. Decide it yourself — in the spirit of the artifact and
-  the release-ready default — then use `sdd-log <ticket> decision --phase <PhaseID> --payload-file
-  <path>` per `DEVIATION_RECORD_FORMAT` to persist a canonical pending Decision Log record. Use a
-  stable ID and wait for acknowledgement BEFORE applying the choice. Never directly Edit the ticket.
-  A lost acknowledgement permits the identical ID/payload retry, not a new invented record. Return
-  `deviations: [<D-id>, ...]` in Handoff (empty `[]` when none). Handoff references the canonical
-  record; it never replaces it. The orchestrator uses the same owner-log mechanism, not another trail.
+  reason to interrupt the operator. Decide it yourself — in the spirit of the artifact and the
+  release-ready default — then persist a canonical pending Decision Log record with
+  `sdd-log <ticket> decision --phase <PhaseID> --payload-file <path>` per `DEVIATION_RECORD_FORMAT`.
+  Use a stable ID and wait for acknowledgement BEFORE applying the choice. Never directly Edit the
+  ticket. A lost acknowledgement permits the identical ID/payload retry, not a new invented record.
+  Return `deviations: [<D-id>, ...]` in Handoff (empty `[]` when none); Handoff references the
+  canonical record, never replaces it.
 
   A deterministic bookkeeping choice (File Mapping, `@file/@spec` headers, formatting, wording,
-  dependency hygiene) is not an operator question at all: pass the single optional payload key
-  `category: technical` (per `DEVIATION_RECORD_FORMAT`) so the record is persisted auto-accepted; or
-  write the `[category: technical]` marker on an authoring record and let
-  `sdd-log <artifact> deviation-auto-close` close it mechanically. Product/semantic changes keep the
-  normal `pending-operator` batched review; never label a semantic change `technical`.
+  dependency hygiene) is not an operator question: pass `category: technical` so the record is
+  persisted auto-accepted (or mark an authoring record `[category: technical]` for
+  `sdd-log <artifact> deviation-auto-close`). Product/semantic changes keep the normal
+  `pending-operator` review; never label a semantic change `technical`.
 
-  Scope: this covers a SPEC/TICKET HOLE — the artifact is silent or underspecified on a call the
-  work needs to make. Technical environment/infra gaps use `RECOVERABLE_TECHNICAL`; exact missing
-  permission uses `EXTERNAL_AUTHORITY_REQUIRED`. Product-risk acceptance on an open `MAJOR` remains
-  an operator decision. Test: "can I honor the approved goals with a sound technical default?" →
-  self-resolve/replan; "does this change product intent or need external authority?" → typed boundary.
+  Scope: this covers a SPEC/TICKET HOLE — the artifact is silent or underspecified. Technical
+  environment/infra gaps use `RECOVERABLE_TECHNICAL`; missing permission uses
+  `EXTERNAL_AUTHORITY_REQUIRED`. It never waives an Approval Check, a red required gate, missing
+  external authority, or acceptance of open `MAJOR` product risk.
 
-  This LOW-confidence branch is execute-flow-scoped: recording the smallest safe reversible choice
-  lets execution continue, but it never waives an Approval Check, a red required gate, missing
-  external authority, or acceptance of open MAJOR product risk.
-
-  The orchestrator collects every `deviations:` entry across the run just finished — one ticket, or
-  every ticket of a `batch` — and raises them ONCE, at the very end, as a single batched
-  `AskUserQuestion` (`QUESTION_RULE_SLIM`): принять как есть · переделать · откатить. Never one
-  question per deviation, never mid-run — that reproduces exactly the interruption this axiom exists
-  to remove.
+  The orchestrator collects every `deviations:` entry across the run just finished and raises them
+  ONCE, at the very end, as a single batched `AskUserQuestion` (`QUESTION_RULE_SLIM`): принять как
+  есть · переделать · откатить. Never one question per deviation, never mid-run.
 </Axiom>

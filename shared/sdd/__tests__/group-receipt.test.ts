@@ -6,11 +6,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   GROUP_RECEIPT_MARKER,
+  GROUP_VERDICT_TOKENS,
   buildGroupReceipt,
   checkGroupReceipts,
+  currentGroupReceiptVerdict,
   deriveGroupState,
   groupReceiptIssue,
+  groupVerdictIssue,
   hasValidGroupReceipt,
+  isGroupReceipt,
+  isValidGroupVerdict,
   upsertGroupReceipt,
   type GroupMemberInput,
   type GroupReceipt,
@@ -330,5 +335,106 @@ describe('checkGroupReceipts — blocking gate', () => {
     );
     assert.strictEqual(findings[0]?.severity, 'warn');
     assert.strictEqual(findings[0]?.file, specFile);
+  });
+});
+
+describe('group verdict validation — terminal tokens only', () => {
+  it('lists PASS, PASS_RISK and reopened-Round-N as the base terminal tokens', () => {
+    assert.deepEqual([...GROUP_VERDICT_TOKENS], ['PASS', 'PASS_RISK', 'reopened-Round-N']);
+  });
+
+  it('accepts PASS, PASS_RISK (with optional note) and reopened-Round-N for both kinds', () => {
+    for (const kind of ['audit', 'review'] as const) {
+      for (const verdict of [
+        'PASS',
+        'PASS_RISK',
+        'PASS_RISK reviewer accepted the residual risk',
+        'reopened-Round-2',
+        'reopened-Round-12',
+      ]) {
+        assert.equal(groupVerdictIssue(verdict, kind), null, `${kind}: ${verdict}`);
+        assert.equal(isValidGroupVerdict(verdict, kind), true, `${kind}: ${verdict}`);
+      }
+    }
+  });
+
+  it('accepts the normalized known-tool-gap form only for audit', () => {
+    assert.equal(groupVerdictIssue('PASS [tool-gap: N6]', 'audit'), null);
+    assert.notEqual(groupVerdictIssue('PASS [tool-gap: N6]', 'review'), null);
+    // Pre-normalization gate-risk + marker is NOT a stored form; sdd-log normalizes it first.
+    assert.notEqual(groupVerdictIssue('PASS_RISK [tool-gap: N6]', 'audit'), null);
+    assert.notEqual(
+      groupVerdictIssue('ENVIRONMENT_GATE_UNAVAILABLE [tool-gap: N6]', 'audit'),
+      null
+    );
+  });
+
+  it('rejects FAIL and arbitrary text with a message naming the allowed tokens', () => {
+    for (const verdict of [
+      'FAIL',
+      'FAIL [tool-gap: N6]',
+      'random text',
+      'PASS looks good to me',
+      'reopened-Round-0',
+      'ENVIRONMENT_GATE_UNAVAILABLE',
+      '',
+      'PASS\nPASS',
+    ]) {
+      const issue = groupVerdictIssue(verdict, 'audit');
+      assert.notEqual(issue, null, JSON.stringify(verdict));
+      assert.match(issue ?? '', /not a terminal token|single line/, verdict);
+      assert.match(issue ?? '', /PASS/);
+    }
+  });
+
+  it('isGroupReceipt and groupReceiptIssue reject an invalid verdict even when the shape is current', () => {
+    const members = [member('core.task.T1.md')];
+    const receipt = receiptOf(
+      buildGroupReceipt('audit', 'specs/core/core.spec.md', members, 'ref', 'PASS', 'ts')
+    );
+    assert.equal(isGroupReceipt({ ...receipt, verdict: 'FAIL' }, 'audit'), false);
+    assert.equal(isGroupReceipt({ ...receipt, verdict: 'random text' }, 'audit'), false);
+    assert.equal(isGroupReceipt({ ...receipt, verdict: 'PASS_RISK' }, 'audit'), true);
+    assert.equal(isGroupReceipt({ ...receipt, verdict: 'reopened-Round-3' }, 'audit'), true);
+    const forged = { ...receipt, verdict: 'FAIL' };
+    assert.match(
+      groupReceiptIssue(forged, deriveGroupState(members)) ?? '',
+      /not a terminal token/
+    );
+  });
+
+  it('hasValidGroupReceipt / currentGroupReceiptVerdict reject a stored FAIL verdict and accept old PASS', () => {
+    const members = [member('core.task.T1.md')];
+    const receipt = receiptOf(
+      buildGroupReceipt('audit', 'specs/core/core.spec.md', members, 'ref', 'PASS', 'ts')
+    );
+    const passSpec = upsertGroupReceipt(SPEC_BASE, receipt);
+    assert.equal(hasValidGroupReceipt(passSpec, members, 'audit'), true);
+    assert.equal(currentGroupReceiptVerdict(passSpec, members, 'audit'), 'PASS');
+
+    const failSpec = passSpec.replace('"verdict": "PASS"', '"verdict": "FAIL"');
+    assert.equal(hasValidGroupReceipt(failSpec, members, 'audit'), false);
+    assert.equal(currentGroupReceiptVerdict(failSpec, members, 'audit'), null);
+    const findings = checkGroupReceipts([
+      { specFile: 'specs/core/core.spec.md', specContent: failSpec, members },
+    ]);
+    const auditFinding = findings.find((f) => f.code === AUDIT_CODE);
+    assert.ok(auditFinding);
+    assert.match(auditFinding?.message ?? '', /invalid|not a terminal token/);
+
+    const reopenedSpec = upsertGroupReceipt(
+      SPEC_BASE,
+      receiptOf(
+        buildGroupReceipt(
+          'audit',
+          'specs/core/core.spec.md',
+          members,
+          'ref',
+          'reopened-Round-2',
+          'ts'
+        )
+      )
+    );
+    assert.equal(currentGroupReceiptVerdict(reopenedSpec, members, 'audit'), 'reopened-Round-2');
   });
 });

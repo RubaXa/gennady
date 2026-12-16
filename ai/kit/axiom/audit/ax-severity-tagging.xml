@@ -25,6 +25,24 @@
       | `MINOR` | mechanically fixable documentation, protocol, or style discrepancy that does not make behavior, scope, ownership, or verification ambiguous |
       | `INFO` | observation without mandatory action (often `INSIGHT_BACKFLOW`) |
 
+      **Provability gate for `BLOCKER` / `MAJOR`.** A finding may be `BLOCKER` or `MAJOR` only when it
+      is provable: (a) a reproducible defect with a realistic, reachable scenario in this project —
+      who hits it, when, and what breaks; (b) an explicit violation of a recorded requirement,
+      contract, or declared limit; or (c) a security path inside the declared threat model. A bypass
+      of a self-written heuristic or static check that is reachable only through valid-but-exotic code
+      outside the declared classes/limits/threat model is NOT a blocker: it is hardening / a
+      `limit-proposal` (`MINOR` or `INFO`; audit `type=HARDENING`), routed to `backlog` / follow-up,
+      never a reopen. Findings outside the declared scope (audit `type=OUT_OF_SCOPE`) are proposals,
+      not blockers. In the findings record a `BLOCKER` /
+      `MAJOR` must name its realistic scenario/impact in `act` (or the finding's Detail) and/or cite
+      the violated contract in `src` (or Source-of-truth); a finding with neither a scenario nor a
+      contract violation cannot be `BLOCKER`/`MAJOR` — emit it as `MINOR`/`INFO` or omit it.
+
+      Declared limits and risks accepted by the operator in the Decision Log are the boundary of the
+      review: re-litigating them is not a finding. An open `MAJOR` with explicit operator acceptance
+      recorded in the Decision Log is `Status: ⚠️ operator-acknowledged` and yields
+      `PASS_WITH_ACKNOWLEDGED_RISKS` (audit receipt `PASS_RISK`), never `FAIL`.
+
       Confidence constrains what severity may decide. `HIGH` and `MEDIUM` may participate in the
       verdict table. `LOW` is an unconfirmed observation: before summary, run one bounded independent
       check that can raise it to `MEDIUM`/`HIGH`; if it remains `LOW`, emit it only as `INFO`. A

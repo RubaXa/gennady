@@ -7,7 +7,7 @@
 
       ```
       @audit task=<Task-ID|spec-path> round=<N|—> mode=<per-task|per-group> status=<PASS|PASS_RISK|FAIL> counts=B<n>·M<n>·m<n>·I<n> phases_to_fix=[<P<N>|Task-ID:P<N>>,...]
-      F-<NN> | sev=<B|M|m|I> | type=<TYPETOKEN> | conf=<H|M|L> | loc=<path:line|—> | phase=<P<N>|—> | src=<spec/ticket/rule anchor|—> | route=<spec-edit|ticket-reopen|ticket-update|decision-log|code-fix|operator-escalation|new-task> | act=<one-line action, no newlines>
+      F-<NN> | sev=<B|M|m|I> | type=<TYPETOKEN> | conf=<H|M|L> | loc=<path:line|—> | phase=<P<N>|—> | src=<spec/ticket/rule anchor|—> | route=<spec-edit|ticket-reopen|ticket-update|decision-log|code-fix|operator-escalation|new-task|backlog> | act=<one-line action, no newlines>
       F-<NN> | …
       @glossary suggestions=[]
       ```
@@ -15,8 +15,9 @@
       Token vocabulary:
       - `sev`: `B`=BLOCKER, `M`=MAJOR, `m`=MINOR, `I`=INFO.
       - `conf`: `H`=HIGH, `M`=MEDIUM, `L`=LOW.
-      - `type`: one of `CLOSED_WORLD_DRIFT` | `COMPLETENESS_GAP` | `RUNTIME_BACKING_VIOLATION` | `RULES_COMPLIANCE_VIOLATION` | `RULES_CASCADE_MISMATCH` | `TASK_ID_DRIFT` | `BDD_COVERAGE_MISMATCH` | `EXECUTION_LOG_INCOMPLETE` | `STALE_AFTER_PIVOT` | `INSIGHT_BACKFLOW` | `RULE_FILE_INCOMPLETE` | `LANGUAGE_QUALITY` | `YAGNI_WAIVER_INCOMPLETE` | `ENVIRONMENT_GATE_UNAVAILABLE` | `DEAD_CODE_SUSPECT`.
-      - `route`: one of `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task` (per `AX_FINDING_ROUTING`).
+      - `type`: one of `CLOSED_WORLD_DRIFT` | `COMPLETENESS_GAP` | `RUNTIME_BACKING_VIOLATION` | `RULES_COMPLIANCE_VIOLATION` | `RULES_CASCADE_MISMATCH` | `TASK_ID_DRIFT` | `BDD_COVERAGE_MISMATCH` | `EXECUTION_LOG_INCOMPLETE` | `STALE_AFTER_PIVOT` | `INSIGHT_BACKFLOW` | `RULE_FILE_INCOMPLETE` | `LANGUAGE_QUALITY` | `YAGNI_WAIVER_INCOMPLETE` | `ENVIRONMENT_GATE_UNAVAILABLE` | `DEAD_CODE_SUSPECT` | `HARDENING` | `OUT_OF_SCOPE`.
+      - `route`: one of `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task` | `backlog` (non-blocking follow-up; per `AX_FINDING_ROUTING`).
+      - `HARDENING` (hardening / `limit-proposal`: a bypass reachable only by valid-but-exotic code outside the declared classes/limits/threat model) and `OUT_OF_SCOPE` are non-blocking `MINOR`/`INFO` proposals with `route=backlog`; their `act` is a follow-up/backlog proposal, never a reopen. The same `backlog` route and type tokens are valid in `TICKET_AUDIT_ROUND_FORMAT` when the round is recorded in `## Audit Rounds`.
       - `act` text: Russian operator-facing per `AX_OPERATOR_LANGUAGE` (this is operator-facing artifact text), single line, no pipe character.
       - `status` `PASS_RISK` = PASS_WITH_ACKNOWLEDGED_RISKS.
       - `mode=per-group` (default, auto-dispatch, `AX_AUDIT_MODES`): `task` carries the group's spec path,

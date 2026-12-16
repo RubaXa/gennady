@@ -3,12 +3,17 @@ of the agent's own making — "the fix is trivial" does not waive it; edits may 
 detectable only by a post-edit sensor pass. Whether a dispatch continues an existing worker or starts a
 fresh one belongs to the owning review step, not this global rule. The verdict handed to the operator MUST
 be the literal verdict text of the LAST dispatch actually run, shown as a direct quote — never a
-paraphrase, and never the verdict of a dispatch that was skipped.
+paraphrase or the verdict of a skipped dispatch.
 
-Re-dispatch is not unbounded, though. If a re-dispatch returns the SAME blocking finding set as the
-immediately preceding attempt on this same artifact — same ids, same substance — with no new evidence
-between the two attempts (no changed diff, no new tool output, no new fact the prior attempt did not
-already have), that repetition is provable non-progress, not further review: halt `H_NO_PROGRESS`
-instead of re-dispatching again on the identical set. A genuinely new edit, a new tool run, or a new
-fact resets the count and earns a fresh dispatch as above. Creating or restating the required
-`[verdict: pending-operator]` bookkeeping record is NOT new evidence and never resets this count.</Axiom>
+Targeted re-review: an in-scope fix that changes no spec, ticket, ownership, or declared contract
+needs only a targeted fresh-eyes review of the changed artifact and affected contract; a full audit +
+code-review re-run is required only when spec, ticket, ownership, or contract changed. Fresh-eyes
+review stays mandatory without exception; safety invariants are never weakened to skip a sensor pass.
+
+Re-dispatch is not unbounded. If a re-dispatch returns the same blocking finding CLASS as the
+immediately preceding attempt on this same artifact — same defect class, even with new finding ids or
+wording — with no new evidence between the two attempts (no changed diff, new tool output, or new
+fact the prior attempt lacked), that repetition is provable non-progress: halt `H_NO_PROGRESS` instead
+of re-dispatching on the same class. A genuinely new edit, tool run, or fact resets the count and earns
+a fresh dispatch. Creating or restating the required `[verdict: pending-operator]` bookkeeping record
+is NOT new evidence and never resets this count.</Axiom>

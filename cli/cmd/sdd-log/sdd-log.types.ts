@@ -96,7 +96,8 @@ export {
  * @param n Round number.
  * @param date `YYYY-MM-DD` date string.
  * @param reason Short reason from the closed vocabulary (`isValidRoundReason` — `initial`,
- *   `fix: F-NNN`, `resume`, `new-audit-session`); the caller validates before building the header.
+ *   `resume`, `new-audit-session`, `fix: F-NNN`, or `fix: <description>`); the caller validates
+ *   before building the header.
  * @returns The header text to splice before the section close marker.
  */
 export function buildRoundHeader(n: number, date: string, reason: string): string {
@@ -815,6 +816,7 @@ export function badInvocation(detail: string): LogOutcome {
       '         complete "artifacts: [...]; decisions: [...]; open: [...]; deviations: [...]" --phase P<N> |',
       '         authoring-complete   # exact scope/module *.spec.md path |',
       '         audit-receipt <verdict> | review-receipt <verdict>   # group-completion receipt on the owning spec',
+      '           verdict: PASS | PASS_RISK [<note>] | reopened-Round-N; audit also PASS [tool-gap: <id>]',
       '         deviation-verdict <D-id> <accepted|rework|rolled-back>   # exact ticket/module/tasks-index Decision Log entry',
       '         deviation-auto-close   # close explicit technical/superseded/obsolete pending records, no operator',
       '         decision --phase P<N> --payload-file .claude/tmp/<safe-name>.json   # canonical pending decision, before use',

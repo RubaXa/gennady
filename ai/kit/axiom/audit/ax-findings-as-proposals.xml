@@ -8,4 +8,6 @@
       - `spec-update` — concrete spec update (module or scope) with proposed diff.
       - `ticket-update` — ticket update (canonical case names, deferred scope, etc.).
       - `rule-file-fix` — shared rule/directive/tooling artifact; outside any task, goes to its own ticket.
+      - `backlog` — follow-up / backlog proposal for `HARDENING` (hardening / `limit-proposal`) or
+        `OUT_OF_SCOPE` observations; non-blocking, never a reopen.
     </Axiom>

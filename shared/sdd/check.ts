@@ -31,6 +31,9 @@ import {
   phaseIdsWithMarkedDone,
   parseExecutionLog,
   parseAuditRounds,
+  parseRoundReason,
+  isValidRoundReason,
+  ROUND_REASON_VOCABULARY_EFFECTIVE_DATE,
   META_REOPENS_RE,
   tokenVocabularyIssues,
 } from './execution-log.ts';
@@ -533,6 +536,22 @@ export function checkTicket(
     }
   }
   // #endregion END_EXEC_LOG
+
+  // #region START_ROUND_REASONS — closed vocabulary for Rounds opened on/after the process-rules
+  // effective date (initial | resume | new-audit-session | fix: F-NNN | fix: <description>);
+  // earlier rounds and non-canonical legacy headings stay grandfathered.
+  if (enforceV2JournalContract && logSec.status === 'ok') {
+    for (const round of parseExecutionLog(content)?.rounds ?? []) {
+      const parsedReason = parseRoundReason(round.label);
+      if (!parsedReason || parsedReason.date < ROUND_REASON_VOCABULARY_EFFECTIVE_DATE) continue;
+      if (isValidRoundReason(parsedReason.reason)) continue;
+      err(
+        'SDD_ROUND_REASON_INVALID',
+        `### ${round.label}: round reason "${parsedReason.reason}" is outside the closed vocabulary (initial | resume | new-audit-session | fix: F-NNN | fix: <description>) — open rounds with \`sdd-log <ticket> round "<reason>"\`.`
+      );
+    }
+  }
+  // #endregion END_ROUND_REASONS
 
   // #region START_REOPENS — Meta Reopens causally honest, per issue #13 / D-20 (B2-06).
   // WARN per L-3 (new codes stay warn until the B2-15/B2-20 flip) — same severity as every sibling

@@ -21,6 +21,12 @@ export function printHelp(): void {
     '  npx gennady sdd-log <ticket> round "<reason>"     # open a new Round (auto-numbered, dated)'
   );
   console.info(
+    '    reason vocabulary: initial | resume | new-audit-session | fix: F-NNN | fix: <description>'
+  );
+  console.info(
+    '    e.g. fix: Audit Round 3 findings — describe the class of findings the reopen addresses.'
+  );
+  console.info(
     '  npx gennady sdd-log <ticket> line "<content>" [--phase P<N>]     # append a timestamped event line'
   );
   console.info(
@@ -49,6 +55,15 @@ export function printHelp(): void {
   );
   console.info(
     '  npx gennady sdd-log <group> review-receipt <verdict>  # record the durable group-code-review fact on the owning spec'
+  );
+  console.info(
+    '    audit verdict:  PASS | PASS_RISK [<note>] | PASS [tool-gap: <id>] | reopened-Round-N'
+  );
+  console.info(
+    '    review verdict: PASS | PASS_RISK [<note>] | reopened-Round-N   (tool-gap marker is audit-only)'
+  );
+  console.info(
+    '    PASS_RISK = operator-acknowledged residual risk (Decision Log); reopened-Round-N = review reopened a member into Round N.'
   );
   console.info(
     '  npx gennady sdd-log <artifact> deviation-verdict <D-id> <accepted|rework|rolled-back>  # ticket, module spec, canonical tasks index'
@@ -133,6 +148,12 @@ export function printHelp(): void {
   );
   console.info(
     '    forge-resistant SDD_AUDIT_RECEIPT / SDD_REVIEW_RECEIPT block on the owning spec. A reopen invalidates it.'
+  );
+  console.info(
+    '    The verdict must be a terminal token: PASS, PASS_RISK [<note>], reopened-Round-N; audit additionally accepts'
+  );
+  console.info(
+    '    the normalized known-tool-gap form PASS [tool-gap: <id>]. FAIL and free-form text are rejected before any write.'
   );
   console.info(
     '  - deviation-verdict edits one exact ID in ticket DECISION_LOG, module MODULE_DECISION_LOG, or the canonical tasks-index Decision Log heading.'

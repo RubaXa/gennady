@@ -37,5 +37,5 @@
   - Append-only. Prior `### Audit Round` entries are immutable (mirrors Round-immutability in `phase-execution-protocol`).
   - PASS audits without reopen are NOT written here — output stays ephemeral.
   - `N` increments monotonically across the ticket's lifetime, independent of Execution Round numbers.
-  - The fenced code block inside each round is the same compact grammar as `AUDIT_SESSION_SUMMARY_FORMAT` — machines parse it without rewriting.
+  - The fenced code block inside each round is the same compact grammar as `AUDIT_SESSION_SUMMARY_FORMAT` — machines parse it without rewriting; its route/type vocabularies are identical, so a non-blocking `type=HARDENING`/`type=OUT_OF_SCOPE` proposal carries `route=backlog` here too and never implies a reopen.
 </Contract>

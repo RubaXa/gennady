@@ -12,6 +12,11 @@
       or `RESTART: reason`; if it made edits, CLEAN is unavailable because the changed bytes have not been
       reviewed, so only CONTINUE or RESTART are offered. A raised cap behaves identically when reached. The
     sensor cannot authorize continuation, and continuation is never readiness.</Axiom>
+    <Axiom id="AX_ROUND_BUDGET">Fix rounds are budgeted: at most TWO fix rounds per subsystem/ticket — or
+      THREE reopens total for the ticket — then the orchestrator stops and puts a decision card to the
+      operator: accept the residual risk (Decision Log), continue with an explicit new limit (Decision
+      Log), or move the finding class to follow-up/backlog. Once exhausted, the orchestrator never reopens
+    again automatically; a review/audit verdict never authorizes another round by itself.</Axiom>
     <Axiom id="AX_DEFAULT_ACCEPT">Uncertainty alone is NOT a blocking finding. ACCEPT only an artifact gap
       backed by concrete evidence — a cited requirement, invariant, or scenario, naming what concretely
       breaks, for whom, and when. A preference, alternative design, missing local convention, or question
@@ -89,6 +94,13 @@
         otherwise `CONTINUE THROUGH ROUND N` naming an explicit higher cap, or `RESTART: reason`. A
         raised cap is bounded the same way when it is in turn reached. The reviewer's verdict never
         authorizes continuation past the cap by itself.
+
+        The surrounding execute/audit/code-review fix loop has its own budget: per `AX_ROUND_BUDGET`,
+        at most two fix rounds per subsystem/ticket — or three reopens total — before the orchestrator
+        stops and gives the operator a decision card: accept the residual risk (Decision Log), continue
+        with an explicit new limit (Decision Log), or move the finding class to follow-up/backlog. The
+        orchestrator never reopens automatically past that budget, and no review/audit verdict
+        authorizes another round by itself.
       </Action>
     </Step>
     <Step id="STEP_4_OPERATOR_APPROVAL_1">
@@ -100,6 +112,9 @@
         Per `AX_OPERATOR_DIALOGUE_STYLE`, the card states each item's meaning in plain words with its
         token in parentheses.
         List the corrections made from review findings and the rejected findings, one line each.
+        An open `MAJOR`-level semantic risk the operator explicitly accepts is recorded in the
+        Decision Log and shown as an accepted risk: that outcome is `PASS_WITH_ACKNOWLEDGED_RISKS`,
+        never a silent pass and never a blocker once accepted.
         Ask `Approve specs` or `Return for correction`. On approval, update the human-readable
         approval #1 Decision Log markers exactly as `ARTIFACT_APPROVAL_MARKER` defines. Record durable
         product/architecture decisions in the same specs; do not record workflow state outside those

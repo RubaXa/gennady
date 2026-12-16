@@ -20,6 +20,7 @@
     {{> "axiom/process/ax-handoff-typed"}}
     {{> "axiom/process/ax-task-parallel"}}
     {{> "axiom/process/ax-re-dispatch"}}
+    {{> "axiom/process/ax-round-budget"}}
     {{> "axiom/process/ax-task-resolution"}}
     {{> "axiom/process/ax-deviation-self-resolve"}}
   </BeliefState>
@@ -41,8 +42,8 @@
     | `H_PHASE_BLOCKED` | Worker names a concrete missing external decision/capability after bounded diagnosis |
     | `H_REAL_GATE_RED` | A declared real verification command remains red after one evidence-based correction |
     | `H_REQUIREMENT_UNCOVERED` | A mandatory Requirement-ID is absent from implemented tests |
-    | `H_NO_PROGRESS` | Per `AX_RE_DISPATCH`, a re-dispatch returns the same blocking finding set as the immediately preceding attempt on the same artifact, with no new evidence between the two attempts |
-    | `H_ASK_WITHOUT_CARD` | The operator was asked mid-batch to resolve a spec/ticket hole without first recording its agent-owned Decision Log card with `[verdict: pending-operator]` |
+    | `H_NO_PROGRESS` | Per `AX_RE_DISPATCH`, a re-dispatch returns the same blocking finding class as the immediately preceding attempt on the same artifact (new ids or wording included), with no new evidence between the two attempts |
+    | `H_ASK_WITHOUT_CARD` | The operator was asked mid-batch to resolve a spec/ticket hole without first recording its Decision Log card with `[verdict: pending-operator]` |
   </HaltConditions>
 
   <ExecutionPlan>
@@ -53,12 +54,10 @@
         <ToolCall owner="this-step" result="executionMap">npx gennady sdd-task</ToolCall>
 
         Consume `executionMap`. Empty payload: show pickable Task-ID/path rows and wait. `next`/`pick`: proceed only when the
-        map identifies exactly one pickable ticket; otherwise ask for explicit selection and stop
-        with `H_AMBIGUOUS_TASK` if one intended set still cannot be identified. A concrete
+        map identifies exactly one pickable ticket; otherwise ask for explicit selection, stopping with `H_AMBIGUOUS_TASK` when no intended set can be identified. A concrete
         Task-ID resolves only that ticket. `all`/`batch`/`queue` uses every pickable ticket in DAG
         order per `AX_EXECUTION_ORDER`. Per `AX_TASK_PARALLEL`, parallelize only tickets with disjoint
-        target files and no dependency relation; otherwise serialize. Model session identity is
-        irrelevant to correctness.
+        target files and no dependency relation; otherwise serialize.
       </Action>
     </Step>
 
@@ -69,20 +68,18 @@
         spec references, dependency state, and verification declarations.
         <ToolCall owner="this-step" result="taskMap">npx gennady sdd-task &lt;ticket&gt;</ToolCall>
 
-        Consume `taskMap`, then read only the ticket, referenced spec anchors, declared rules, current Execution Log, and
-        relevant Git diff/status. Require a well-formed `approved` approval #2 marker in the owning
-        task index that lists the selected ticket. Mechanics check its shape and membership; use
-        semantic judgment over current artifacts and Git evidence for staleness, never a content hash.
-        Missing, malformed, or semantically stale approval stops with `H_TICKET_NOT_APPROVED`.
-        A completed phase is trusted only when its Execution Log fact and
-        repository evidence agree. Resume from the first incomplete/invalid phase. Do not infer
-        progress from agent memory or hidden scratch state (`AX_STATELESS_FLOW`). The ticket/index
-        ownership boundary remains authoritative per `AX_OWNER`.
-        For each existing Target File/Deleted File in `taskMap`, call ownershipQuery and consume the
-        shared relation model per `AX_TASK_RESOLUTION`. The selected ticket must be the applicable
-        `planned` or `active` relation; a `blocked` relation follows its state policy, and `history`
-        alone never authorizes dispatch or automatic reopen. The resolved semantic-owner must match
-        the ticket's referenced spec before a worker receives the target.
+        Consume `taskMap`; read only the ticket, referenced spec anchors, declared rules, current
+        Execution Log, and relevant Git diff/status. Require a well-formed `approved` approval #2 marker in the owning task index listing the selected ticket: mechanics check shape and
+        membership, semantic judgment checks staleness over current artifacts and Git evidence —
+        never a content hash. Missing, malformed, or stale approval stops with `H_TICKET_NOT_APPROVED`.
+        A completed phase is trusted only when its Execution Log fact and repository evidence agree;
+        resume from the first incomplete/invalid phase. Do not infer progress from agent memory or
+        hidden scratch state (`AX_STATELESS_FLOW`). The ticket/index ownership boundary remains
+        authoritative per `AX_OWNER`. For each existing Target File/Deleted File in `taskMap`, call
+        ownershipQuery and consume the shared relation model per `AX_TASK_RESOLUTION`: the selected
+        ticket must be the applicable `planned` or `active` relation (a `blocked` relation follows its
+        state policy; `history` alone never authorizes dispatch or automatic reopen), and the resolved
+        semantic-owner must match the ticket's referenced spec before a worker receives the target.
         <ToolCall owner="this-step" result="ownershipQuery">npx gennady orient --file &lt;existing-target&gt; --json</ToolCall>
         Inputs &lt;existing-target&gt;: one exact existing target from taskMap. Use ownershipQuery.
       </Action>
@@ -91,35 +88,31 @@
     <Step id="STEP_2_PLAN">
       <Goal>Check phase coherence and expose the immediate plan.</Goal>
       <Action>
-        Mentally simulate the declared phases against their dependencies, targets, requirements, and
-        verification commands. Confirm providers precede consumers and every phase has an observable
-        completion condition. A supported means-only target/edge correction follows the checked
-        replan transition in STEP_3_DISPATCH before worker dispatch; it is not automatically a new
-        product approval. A conflict with the approved goal/acceptance follows its typed boundary.
-        Never invent an arbitrary replacement ticket in JSON. Show the concise phase sequence and start.
+        Mentally simulate declared phases against dependencies, targets, requirements, and
+        verification commands: providers precede consumers, every phase has an observable completion
+        condition. A supported means-only target/edge correction follows the checked replan transition
+        in STEP_3_DISPATCH before dispatch — not automatically a new product approval; a conflict
+        with the approved goal/acceptance follows its typed boundary. Never invent a replacement
+        ticket in JSON. Show the concise phase sequence and start.
       </Action>
     </Step>
 
     <Step id="STEP_3_DISPATCH">
       <Goal>Execute one declared phase through one bounded worker.</Goal>
       <Action>
-        Load `phase-execution-protocol.directive.xml`, then obtain the canonical worker context:
+        Load `phase-execution-protocol.directive.xml`, then obtain canonical worker context:
         <ToolCall owner="this-step" result="phaseContext">npx gennady sdd-task &lt;ticket&gt; --phase &lt;PhaseID&gt;</ToolCall>
         Dispatch a fresh worker with the complete `phaseContext` output verbatim as the leading
-        prompt block, followed by exact resolved spec/rule excerpts and current Git evidence. Never
-        summarize, retype, or omit its lifecycle manifest and worker contract. The worker edits only its declared targets, runs the phase's real
-        verification, and returns a typed handoff. Apart from the runner-owned attempt evidence written by the `sdd-verify` facade, the
-        worker never manually edits the ticket. Its only additional lifecycle calls are the exact
-        ticket/phase's CLI-owned `sdd-log line | blocker | resolved | decision`; file-backed text,
-        no completion, verdict, audit/review receipt, new targets or new authority.
+        prompt block, then exact resolved spec/rule excerpts and current Git evidence. Never
+        summarize, retype, or omit its lifecycle manifest and worker contract. The worker edits only declared targets, runs the phase's real
+        verification, and returns a typed handoff. Apart from runner-owned attempt evidence from `sdd-verify`, it never manually edits the ticket; its only other lifecycle calls are the ticket/phase's CLI-owned `sdd-log line | blocker | resolved | decision` — file-backed text,
+        no completion, verdict, audit/review receipt, new targets or authority.
 
         Evaluate the typed handoff per `AX_HANDOFF_TYPED` against repository evidence. Per
-        `AX_HALT_VS_FAIL_DISTINCTION`, on a recoverable technical failure form one
-        new concrete hypothesis, correct the phase within its approved boundary, and redispatch a
-        fresh bounded worker. Do not require continuation of the same worker and do not serialize a
+        `AX_HALT_VS_FAIL_DISTINCTION`, a recoverable technical failure earns one new concrete
+        hypothesis, correction within the approved boundary, and a fresh bounded worker. Do not require continuation of the same worker and do not serialize a
         checkpoint. For an implementation neighbor, local dependency correction, or bounded provider
-        phase/test-target transfer that
-        preserves the approved behavior, first stop/await the old worker, refresh `sdd-task`, and
+        phase/test-target transfer preserving the approved behavior, first stop/await the old worker, refresh `sdd-task`, and
         prepare the bounded file-backed `replan` payload described by `sdd-log --help` using its
         exact `REPLAN_BASE`. The orchestrator, not the worker, calls `sdd-log <ticket> replan
         --phase <PhaseID> --payload-file <path>`. Consume the refusal or durable delta; after ACK,
@@ -129,11 +122,8 @@
         rules, exit and inputs; existing scenario/check obligations stay unchanged. Arbitrary phase
         deletion, weaker checks or rewritten test scenarios are unsupported; never improvise ticket edits. A change to
         approved product meaning, acceptance strength or authority returns to the appropriate boundary.
-        A concrete missing external decision or capability that remains
-        after bounded diagnosis stops with `H_PHASE_BLOCKED`.
-        If this step asks the operator about a spec/ticket hole before writing its
-        `[verdict: pending-operator]` Decision Log card, stop with `H_ASK_WITHOUT_CARD`; record first,
-        continue the bounded batch, and defer the one batched question to deviation-review.
+        A concrete missing external decision or capability remaining after bounded diagnosis stops with `H_PHASE_BLOCKED`.
+        Asking the operator about a spec/ticket hole before writing its `[verdict: pending-operator]` Decision Log card stops with `H_ASK_WITHOUT_CARD`: record first, continue the bounded batch, defer the one question to deviation-review.
       </Action>
     </Step>
 
@@ -141,63 +131,62 @@
       <Goal>Prove the phase's task-visible mechanics, then atomically close it before any dependent dispatch.</Goal>
       <Action>
         After the worker returns, verify its typed Handoff against Git, the declared Target Files, and
-        the successful CLI-owned receipt. Before closing the phase, run the ticket's mechanical check
-        against the worker's actual files:
+        the CLI-owned receipt; before closing the phase run the ticket's mechanical check on the
+        worker's actual files:
         <ToolCall owner="this-step" result="preCloseTaskGate">npx gennady sdd-check --task &lt;ticket&gt;</ToolCall>
-        Consume `preCloseTaskGate`. Existing future test files may still be absent, but any file this
-        worker created is checked immediately against its canonical Test Scenario Coverage names. A
-        red result is `RECOVERABLE_TECHNICAL`: correct and re-verify while the phase is still unchecked;
-        never persist DONE/Handoff for evidence already known to be inconsistent.
+        Consume `preCloseTaskGate`. Future test files may still be absent, but any file this worker
+        created is checked immediately against its canonical Test Scenario Coverage names. A red
+        result is `RECOVERABLE_TECHNICAL`: correct and re-verify while the phase is still unchecked;
+        never persist DONE/Handoff for inconsistent evidence.
 
-        Only after that gate is green, perform exactly one structural transition owned by this step:
+        Only after that gate is green, perform the one structural transition this step owns:
         <ToolCall owner="this-step" result="phaseClose">npx gennady sdd-log &lt;ticket&gt; complete "&lt;handoff payload&gt;" --phase &lt;PhaseID&gt;</ToolCall>
 
-        Consume `phaseClose` per `AX_EXECUTION_LOG_PLAN_VS_FACT`. Success means the current phase's
-        skeleton DONE and Handoff placeholders were replaced with facts and only that phase's
-        `Phases Overview` status became `[x]`. Failure
-        keeps the phase incomplete and is handled as `RECOVERABLE_TECHNICAL`; never dispatch a
-        dependent phase and never inspect CLI source to guess how to repair the state. Commands and
-        exact exit evidence remain in the CLI-owned receipt; do not duplicate them as prose. Commit
-        boundaries follow repository policy. The Execution Log plus Git is sufficient for a fresh
-        orchestrator to continue; no worker ID or hidden NEXT token is recorded.
-        Per `AX_DEVIATION_SELF_RESOLVE`, when the phase made a disputed autonomous choice, its typed Handoff carries one
-        `deviations: [<what> ← <why> @ <path#anchor>]` value per `DEVIATION_RECORD_FORMAT`; `phaseClose`
-        persists it in the existing Execution Log rather than a second journal.
+        Consume `phaseClose` per `AX_EXECUTION_LOG_PLAN_VS_FACT`: the current phase's DONE/Handoff
+        placeholders were replaced with facts and only that phase's `Phases Overview` status became
+        `[x]`. Failure keeps the phase incomplete (`RECOVERABLE_TECHNICAL`); never dispatch a dependent
+        phase or inspect CLI source to guess repairs. Commands and exit evidence stay in the CLI-owned
+        receipt, not duplicated as prose. Commit boundaries follow repository policy; Execution Log
+        plus Git suffices for a fresh orchestrator to continue — no worker ID or hidden NEXT token is
+        recorded.
+        Per `AX_DEVIATION_SELF_RESOLVE`, a disputed autonomous choice rides in the typed Handoff
+        `deviations:` per `DEVIATION_RECORD_FORMAT`; `phaseClose` persists it in the existing Execution
+        Log, never a second journal.
       </Action>
     </Step>
 
     <Step id="STEP_5_REAL_GATES">
       <Goal>Prove the implemented ticket, then make ticket and tracker state coherent before audit.</Goal>
       <Action>
-        Per `AX_VERIFICATION_BEFORE_HANDOFF`, after all phases confirm the durable post-transition
-        ticket state with the mechanical task check. Exact verification commands were already owned
+        Per `AX_VERIFICATION_BEFORE_HANDOFF`, confirm the durable post-transition ticket state with
+        the mechanical task check. Exact verification commands were already owned
         by each phase receipt and MUST NOT be run again here. Never replace real test/type/lint/coverage
         output with reviewer prose.
         <ToolCall owner="this-step" result="taskGate">npx gennady sdd-check --task &lt;ticket&gt;</ToolCall>
 
-        Consume `taskGate`. The mechanical check must prove that every mandatory Requirement-ID appears in an implemented
+        Consume `taskGate`. The mechanical check must prove every mandatory Requirement-ID appears in an implemented
         test and maps to a declared scenario; happy-path-only coverage is invalid when the ticket/spec
-        requires negative/failure behavior. Semantic judgment remains responsible for whether the
-        assertion actually demonstrates the requirement, but missing IDs or mappings stop with
+        requires negative/failure behavior. Semantic judgment owns whether the assertion demonstrates
+        the requirement, but missing IDs or mappings stop with
         `H_REQUIREMENT_UNCOVERED`. If a declared real gate remains red after one evidence-based
         correction, stop with `H_REAL_GATE_RED`.
 
         Freshness is order-sensitive: a spec/decision edit made AFTER a phase's `sdd-verify` stales
         that phase's receipt, so finish every remaining spec edit (Decision Log, Handoff, portal
-        markers) before the final phase gate. One-shot CLI payloads under `.claude/tmp/` are excluded
-        from the freshness digest and never stale a PASS.
+        markers) before the final phase gate; one-shot `.claude/tmp/` payloads are excluded from the
+        freshness digest and never stale a PASS.
 
-        Once `taskGate` is green, close the current Round and synchronize the resulting ticket status
-        into its owning task indexes before any audit reads the group:
+        Once `taskGate` is green, close the current Round and sync the resulting ticket status into
+        its owning task indexes before audit:
         <ToolCall owner="this-step" result="roundClose">npx gennady sdd-log &lt;ticket&gt; close</ToolCall>
         <ToolCall owner="this-step" result="trackerSync">npx gennady sdd-sync &lt;ticket&gt;</ToolCall>
         <ToolCall owner="this-step" result="coherentTreeGate">npx gennady sdd-check --all .</ToolCall>
-        Consume all three results. `roundClose` replaces the scaffolded Round-close skeleton exactly
+        Consume all three. `roundClose` replaces the scaffolded Round-close skeleton exactly
         once; never edit or delete that block manually. `trackerSync` is required even for a single
         ticket. Correct every red `coherentTreeGate` finding before audit except an exact
-        `SDD_DEVIATION_VERDICT_MISSING`: that one typed finding is deliberately deferred so all
-        selected tickets and their real audits can finish before the single final deviation review.
-        Never suppress any other code, and carry the deferred deviation identity to STEP_7.
+        `SDD_DEVIATION_VERDICT_MISSING`: deliberately deferred so all selected tickets and their real
+        audits finish before the one final deviation review. Never suppress any other code; carry the
+        deferred deviation identity to STEP_7.
       </Action>
     </Step>
 
@@ -209,53 +198,69 @@
         hunts behavioral bugs, negative paths, error handling, security, and concurrency. Neither
         role depends on or receives a saved session glossary or worker history.
 
-        Findings route to the owning artifact: code bug reopens the ticket; spec contradiction returns
-        to spec authoring and approval #1; decomposition/test-plan change returns to scaffold and
-        approval #2. Mechanical findings with no product semantics (per `AX_FINDING_ROUTING`: file
-        mapping, formatting, message wording, dependency hygiene) reopen the owning ticket and
-        re-execute without asking the operator — operator input is reserved for product/spec semantics. Rerun affected real gates after correction. Per `AX_RE_DISPATCH`, a correction
-        earns another fresh isolated audit/code-review dispatch — never the prior verdict reused. If
-        that fresh dispatch returns the same blocking finding set as the immediately preceding one,
-        with no new evidence between the two attempts, halt `H_NO_PROGRESS` rather than re-dispatching
-        again on the identical set.
+        Findings route to the owner: code bug reopens the ticket; spec contradiction returns
+        to authoring and approval #1; decomposition/test-plan change returns to scaffold and approval
+        #2. Mechanical findings with no product semantics (per `AX_FINDING_ROUTING`) reopen the owning
+        ticket and re-execute without asking the operator. Hardening/`limit-proposal` findings (a
+        self-written heuristic bypass reachable only via valid-but-exotic code outside declared
+        classes/limits/threat model) and out-of-scope findings are `backlog`/follow-up proposals,
+        never a reopen and never a blocker. Rerun affected real gates after correction.
 
-        The read-only audit/code-review workers persist NOTHING (`AX_EPHEMERAL_OUTPUT`). Per
-        `AX_GROUP_AUDIT_LEAVES_A_RECEIPT`, once the read-only audit has returned with no open reopen,
-        THIS orchestrator step — not the worker — records the durable ran+verdict fact on the owning
-        spec at the group-completion boundary (never at `sdd-log close`). The CLI re-derives the group,
-        refuses unless every member is `[x] DONE`, and writes a forge-resistant receipt:
+        Per `AX_RE_DISPATCH`, a correction earns another fresh isolated dispatch — never the prior
+        verdict reused. Targeted re-review: an in-scope fix changing no spec, ticket, ownership, or
+        declared contract needs only a targeted fresh-eyes review of the changed artifact and affected
+        contract; full audit + code-review re-run only when spec/ticket/ownership/contract changed.
+        Fresh-eyes review stays mandatory without exception. If a re-dispatch returns the same
+        blocking finding CLASS as the immediately preceding attempt with no new evidence between the
+        two attempts, halt `H_NO_PROGRESS` rather than re-dispatching on that class. Per
+        `AX_ROUND_BUDGET`, after two fix rounds per subsystem/ticket (or three reopens total), stop
+        and give the operator a decision card: accept the residual risk (Decision Log), continue with
+        an explicit new limit (Decision Log), or move the class to follow-up/backlog; never reopen
+        again automatically.
+
+        The read-only workers persist NOTHING (`AX_EPHEMERAL_OUTPUT`). Per
+        `AX_GROUP_AUDIT_LEAVES_A_RECEIPT`, once the audit returns with no open reopen, THIS step —
+        not the worker — records the durable ran+verdict fact on the owning spec at group completion
+        (never at `sdd-log close`). The CLI re-derives the group, refuses unless every member is `[x] DONE`, and writes a forge-resistant receipt:
         <ToolCall owner="this-step" result="auditReceipt">npx gennady sdd-log &lt;group&gt; audit-receipt &lt;verdict&gt;</ToolCall>
-        Then, per `AX_GROUP_REVIEW_LEAVES_A_RECEIPT`, after the code-review returns, record its receipt
-        the same way:
+        After the code-review returns, per `AX_GROUP_REVIEW_LEAVES_A_RECEIPT`, record its receipt the
+        same way:
         <ToolCall owner="this-step" result="reviewReceipt">npx gennady sdd-log &lt;group&gt; review-receipt &lt;verdict&gt;</ToolCall>
-        Consume `auditReceipt` then `reviewReceipt`. `&lt;group&gt;` is any member ticket path/Task-ID (it
-        resolves to the whole group); `&lt;verdict&gt;` is the terminal outcome (`PASS`, or `reopened-Round-N`
-        when the review reopened a member and it was re-executed and re-closed first). A refusal in either
-        `auditReceipt` or `reviewReceipt` means the group is not actually complete — resolve the still-open
-        member before retrying, never hand-write the block.
+        Consume `auditReceipt` then `reviewReceipt`. `&lt;group&gt;` is any member ticket path/Task-ID
+        resolving to the whole group; `&lt;verdict&gt;` is the terminal token: `PASS`; `PASS_RISK`
+        (open `MAJOR`/limits explicitly accepted by the operator in the Decision Log →
+        `PASS_WITH_ACKNOWLEDGED_RISKS`); `reopened-Round-N` only after Round N was re-executed,
+        re-closed, and the current state re-audited/re-reviewed; audit may also record normalized
+        `PASS [tool-gap: &lt;id&gt;]`. `FAIL` and arbitrary text are rejected. A refusal means the group
+        is incomplete — resolve the still-open member before retrying; never hand-write the block.
+
+        Durable review history: THIS step appends one `### Review Round <N> — <date>,
+        verdict=<PASS|PASS_RISK|reopened-Round-N>` entry with residual findings and accepted-risk
+        Decision Log ids under `## Review Rounds` in each reviewed ticket — append-only, next to
+        `## Audit Rounds`; a re-review appends, never edits; out-of-scope findings never reopen.
       </Action>
     </Step>
 
     <Step id="STEP_7_CLOSE">
       <Goal>Close the ticket group and choose the next durable queue item.</Goal>
       <Action>
-        The ticket and trackers were already transitioned to coherent DONE state in STEP_5 so audit
-        could inspect the actual final artifact graph. Do not repeat `sdd-log close` or `sdd-sync`.
+        Ticket and trackers were already transitioned to coherent DONE state in STEP_5 so audit
+        could inspect the final artifact graph. Do not repeat `sdd-log close` or `sdd-sync`.
         Refresh the map after STEP_6 and continue until every ticket in the bounded selection has
         finished execution and its group has real audit/review receipts. A pending deviation does not
-        authorize another ticket phase, but it also does not interrupt the remaining selected queue.
+        authorize another ticket phase, but does not interrupt the remaining selected queue.
         <ToolCall owner="this-step" result="refreshedExecutionMap">npx gennady sdd-task</ToolCall>
-        Consume `refreshedExecutionMap`; continue the bounded selection when execution/audit work
-        remains. Once it is complete, dynamically
+        Consume `refreshedExecutionMap`; continue the bounded selection while execution/audit work
+        remains. Once complete, dynamically
         `READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/deviation-review.directive.xml")` exactly once
-        for all collected deviations (a single group is a batch of size one). Never run that review
-        between tickets. After its verdict persistence and final integrity check, assert final closure:
+        for all collected deviations (a single group is a batch of size one); never run that review
+        between tickets. After its verdict persistence and final integrity check, assert closure:
         <ToolCall owner="this-step" result="groupReceiptGate">npx gennady sdd-check --all .</ToolCall>
         Consume `groupReceiptGate`; it must carry no `SDD_GROUP_AUDIT_MISSING` /
         `SDD_GROUP_REVIEW_MISSING` / `SDD_DEVIATION_VERDICT_MISSING` for any selected group. A
         stale/absent receipt returns to STEP_6; an unresolved deviation returns to the one review,
-        never to phase execution. Only then emit the execute summary and next concrete Task-ID/path,
-        or state that the queue is complete. No session close operation exists.
+        never to phase execution. Only then emit the execute summary and next Task-ID/path, or state
+        the queue is complete; no session close operation exists.
       </Action>
     </Step>
   </ExecutionPlan>
