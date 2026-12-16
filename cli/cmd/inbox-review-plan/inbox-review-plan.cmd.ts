@@ -749,6 +749,14 @@ function renderTaskTemplate(
         REACHABILITY_SEPARATOR +
         '\n'
       : '';
+  const gapSections =
+    track === 'tests' || track === 'review'
+      ? '\n## Почему тесты не поймали\n\n<!-- FILL: agent — одна строка на каждую находку из других дорожек: Находка | Вердикт | Почему не поймали | Что добавить. Вердикт ∈ no-test/wrong-assertion/mocked-away/synthetic/untestable-at-this-level. Тест, который покраснеет на этой находке, — одна строка. Находок нет → «n/a — находок нет». -->\n\n' +
+        GAP_HEADER +
+        '\n' +
+        GAP_SEPARATOR +
+        '\n'
+      : '';
 
   const dynamicRequirementsSection =
     dynamicRequirements && dynamicRequirements.length > 0
@@ -782,6 +790,7 @@ ${jiraMarkdown ?? ''}
 ${specificationSections}
 ${duplicationSections}
 ${reachabilitySections}
+${gapSections}
 ${yagniMarkdown ?? ''}
 ${dynamicRequirementsSection}
 ${focusSection}
@@ -1276,6 +1285,20 @@ const VALID_PROOF = new Set(['proven', 'plausible', 'refuted']);
 /** @purpose Candidate severity vocabulary. */
 const VALID_SEVERITY = new Set(['blocker', 'major', 'minor', 'trivial']);
 
+/** @purpose Test-gap table columns (test-interrogation AX_TEST_GAP_ANSWER, Check 6). */
+const GAP_COLUMNS = ['Находка', 'Вердикт', 'Почему не поймали', 'Что добавить'];
+const GAP_HEADER = `| ${GAP_COLUMNS.join(' | ')} |`;
+const GAP_SEPARATOR = `| ${GAP_COLUMNS.map(() => '---').join(' | ')} |`;
+
+/** @purpose Why the current suite stayed green on a finding. */
+const VALID_GAP_VERDICTS = new Set([
+  'no-test',
+  'wrong-assertion',
+  'mocked-away',
+  'synthetic',
+  'untestable-at-this-level',
+]);
+
 const REACHABILITY_COLUMNS = [
   'Тест',
   'Узел графа',
@@ -1390,6 +1413,76 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
   }
 }
 
+/**
+ * @purpose Gate the test-gap table (test-interrogation AX_TEST_GAP_ANSWER, Check 6).
+ * @param taskPath Task file path for error location.
+ * @param body Task file body.
+ * @param errors Accumulator, mutated in place.
+ */
+function validateGapTable(taskPath: string, body: string, errors: ValidateError[]): void {
+  const section = extractSection(body, 'Почему тесты не поймали');
+  if (!section || /^<!--\s*FILL:/.test(section)) {
+    errors.push({ file: taskPath, error: '## Почему тесты не поймали is empty' });
+    return;
+  }
+  if (/^n\/a\b/i.test(section)) {
+    if (!/^n\/a\s*[—-]\s*\S/i.test(section)) {
+      errors.push({
+        file: taskPath,
+        error: `## Почему тесты не поймали has 'n/a' without a reason`,
+      });
+    }
+    return;
+  }
+  const rows = section
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|'));
+  if (rows.length === 0) {
+    errors.push({ file: taskPath, error: 'Почему тесты не поймали: table header missing' });
+    return;
+  }
+  const header = rows[0]!
+    .split('|')
+    .slice(1, -1)
+    .map((c) => c.trim());
+  if (header.join('|') !== GAP_COLUMNS.join('|')) {
+    errors.push({
+      file: taskPath,
+      error: `Почему тесты не поймали header mismatch: expected [${GAP_COLUMNS.join(', ')}]`,
+    });
+    return;
+  }
+  const isEmptyCell = (c: string | undefined) =>
+    c === undefined || c === '' || c === '—' || c === '-';
+  for (const row of rows.slice(2)) {
+    const cells = row
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
+    if (cells.every(isEmptyCell)) continue;
+    const [finding, verdict, why, test] = cells;
+    if (isEmptyCell(finding)) {
+      errors.push({ file: taskPath, error: 'Почему тесты не поймали: «Находка» is required' });
+    }
+    if (verdict === undefined || !VALID_GAP_VERDICTS.has(verdict)) {
+      errors.push({
+        file: taskPath,
+        error: `invalid Вердикт: ${verdict ?? 'missing'} (${[...VALID_GAP_VERDICTS].join('|')})`,
+      });
+    }
+    if (isEmptyCell(why)) {
+      errors.push({
+        file: taskPath,
+        error: 'Почему тесты не поймали: «Почему не поймали» is required',
+      });
+    }
+    if (isEmptyCell(test)) {
+      errors.push({ file: taskPath, error: 'Почему тесты не поймали: «Что добавить» is required' });
+    }
+  }
+}
+
 function validateTaskFile(
   taskPath: string,
   stage: 'enriched' | 'filled',
@@ -1458,6 +1551,7 @@ function validateTaskFile(
   }
   if (stage === 'filled' && (track === 'tests' || track === 'review')) {
     validateReachabilityTable(taskPath, body, errors, docsNodeIds);
+    validateGapTable(taskPath, body, errors);
   }
 
   if (findUnclosedMermaidBlock(body)) {

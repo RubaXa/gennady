@@ -665,7 +665,9 @@
         > fill `## Находки`, `## Кандидаты`, `## Вердикт`; drop every `<!-- FILL -->` marker; `Ось` ∈
         > `A`–`G` or a probe code (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`/`SLOC`/`DUP`/`ORPHAN`), `Вид` ∈
         > `new-line-comment`/`reply-to-thread`/`correction-reply`/`awaiting-my-reply`/`suggestion`;
-        > for the `tests`/`review` track also fill `## Достижимость тестов` — one row per new or changed
+        > for the `tests`/`review` track also fill `## Почему тесты не поймали` — one row per finding
+        > (`Находка | Вердикт | Почему не поймали | Что добавить`, verdict ∈ `no-test`/`wrong-assertion`/
+        > `mocked-away`/`synthetic`/`untestable-at-this-level`), and `## Достижимость тестов` — one row per new or changed
         > test: `Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт`, where the entry
         > class is `user`/`app`/`backend`/`timer`/`system`/`synthetic` and the verdict is
         > `reachable`/`synthetic`; a test no real actor can reach is a `TEST` finding, not coverage;
@@ -850,6 +852,7 @@
     | воркер = (MR, одна единица), без переиспользования | □ |
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
     | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + вердикт); `synthetic` → находка `TEST`; код только под тесты → `ORPHAN` | □ |
+    | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки tests | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |

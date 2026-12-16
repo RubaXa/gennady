@@ -1233,7 +1233,14 @@ describe('inbox --reset clears reports', () => {
 const REACHABILITY_HEADER = '| Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт |';
 const REACHABILITY_SEPARATOR = '| --- | --- | --- | --- | --- |';
 
-function testsTaskContent(reachability: string, track = 'tests'): string {
+const GAP_HEADER = '| Находка | Вердикт | Почему не поймали | Что добавить |';
+const GAP_SEPARATOR = '| --- | --- | --- | --- |';
+
+function testsTaskContent(
+  reachability: string,
+  track = 'tests',
+  gap = 'n/a — находок нет'
+): string {
   return `---
 ref: group/project!1
 headSha: abc1234
@@ -1255,6 +1262,10 @@ status: filled
 
 ${reachability}
 
+## Почему тесты не поймали
+
+${gap}
+
 ## Находки
 
 Найдено 0 проблем.
@@ -1274,11 +1285,11 @@ ${CANDIDATES_SEPARATOR}
 `;
 }
 
-function setupTestsReportDir(reachability: string): string {
+function setupTestsReportDir(reachability: string, gap = 'n/a — находок нет'): string {
   const dir = mkdtempSync(join(tmpdir(), 'inbox-reach-'));
   mkdirSync(join(dir, 'tasks'), { recursive: true });
   writeFileSync(join(dir, 'PLAN.md'), planContent());
-  writeFileSync(join(dir, 'tasks', 'tests.task.md'), testsTaskContent(reachability));
+  writeFileSync(join(dir, 'tasks', 'tests.task.md'), testsTaskContent(reachability, 'tests', gap));
   writeFileSync(join(dir, 'README.md'), VALID_README);
   return dir;
 }
@@ -1325,6 +1336,53 @@ describe('inbox-review-plan --validate reachability gate', () => {
           /synthetic class cannot be reachable/.test(e.error)
         )
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gap table missing → {ok:false}', () => {
+    const dir = setupTestsReportDir(
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | код в поле | reachable |\n`,
+      ''
+    );
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /Почему тесты не поймали is empty/.test(e.error)
+        )
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gap table with a valid answer → {ok:true}', () => {
+    const dir = setupTestsReportDir(
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | код в поле | reachable |\n`,
+      `${GAP_HEADER}\n${GAP_SEPARATOR}\n| F-01 | wrong-assertion | тест проверяет поле, а не сохранённый запрос | проверить тело editMessage |\n`
+    );
+    try {
+      const r = runValidate(dir);
+      assert.strictEqual(r.status, 0, r.stdout);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gap table with an unknown verdict → {ok:false}', () => {
+    const dir = setupTestsReportDir(
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | код в поле | reachable |\n`,
+      `${GAP_HEADER}\n${GAP_SEPARATOR}\n| F-01 | не знаю | без причины | — |\n`
+    );
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(result.errors.some((e: { error: string }) => /invalid Вердикт/.test(e.error)));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

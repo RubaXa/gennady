@@ -68,7 +68,7 @@
     | T-01 | R1 | !241 | abc123 | src/x.ts:42 | @peer | no | краткая суть | fix |
 
     ## 4. Мои находки (same battery as reviewer)
-    | F-ID | Round | file:line | axis | severity | problem | proposed action | proof | triage | locus | patch | source |
+    | F-ID | Round | file:line | axis | severity | problem | proposed action | proof | triage | locus | test-gap | patch | source |
     | F-01 | R1 | src/y.ts:15 | NAT | blocker | … | … | proven | point-fix | — | patches/F-01.patch | mine |
     | F-02 | R1 | src/z.ts:7 | SEC | major | … | … | plausible | arch-suspect | src/boundary/x.ts | patches/F-02.patch | T-02 |
 
@@ -102,7 +102,10 @@
     | F-07 | !512 | https://… | вне scope этого MR; причина не локальна |
     ```
 
-    Rules: one problem = one ID; IDs are permanent (a closed `F-04` is never reused or renumbered);
+    Rules: one problem = one ID; every finding carries a `test-gap` answer from the tests track — why the
+current suite did not catch it (`no-test` / `wrong-assertion` / `mocked-away` / `synthetic` /
+`untestable-at-this-level`) and the one test that would turn red; a finding without it is incomplete and
+goes back to the tests track before handoff. IDs are permanent (a closed `F-04` is never reused or renumbered);
     `Round` = the round the row was FIRST emitted; current status is derived from §6 (latest row per
     ID wins); a finding re-raised by a reviewer after closure → NEW row in §6
     (`reopened`, referencing the reviewer T-ID), same F-ID. `proof` is the arch-interrogation STEP_4_DEFECT_PROOF verdict

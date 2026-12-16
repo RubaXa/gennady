@@ -19,6 +19,15 @@
       export, injected dependency or flag whose sole consumer is a test file — is the same defect one
       level up: it is codebase inflation, not a fix.
     </Axiom>
+    <Axiom id="AX_TEST_GAP_ANSWER">
+      Every finding from any track ends with one question the tests track MUST answer: «почему
+      текущие тесты это не поймали?». A finding without that answer is incomplete — it means nobody
+      checked whether the gap is a missing test, a test that asserts the wrong thing, a test that
+      mocks the failure away, a synthetic test, or a level that cannot be tested here. Name the verdict
+      (`no-test` | `wrong-assertion` | `mocked-away` | `synthetic` | `untestable-at-this-level`), why
+      the existing suite stays green on the defect, and the one test that would turn red. «Тестов
+      нет» is a valid answer only when you say which layer should own the test and why.
+    </Axiom>
   </BeliefState>
 
   <Checks>
@@ -48,11 +57,22 @@
        chain to a real actor cannot be named, is a finding (`TEST`, `major`) with the reason and the
        proof that the state is unreachable — unless the reviewer can show the chain. When the change
        adds no tests at all, write `n/a — тестовых файлов в MR нет` with the reason.
+
+    6. **Gap answer for every finding — mandatory.** For each finding in `docs.task.md`,
+       `logic.task.md`, `ui.task.md`, `contract.task.md` (and the review file when inline), answer
+       «почему текущие тесты это не поймали?» and fill `## Почему тесты не поймали`:
+       `Находка` | `Вердикт` | `Почему не поймали` | `Что добавить`. `Вердикт` ∈ `no-test` (такого
+       случая нет в наборе) | `wrong-assertion` (тест есть, но проверяет не тот результат) |
+       `mocked-away` (мок или пропуск убирает путь, на котором дефект виден) | `synthetic` (тест
+       проверяет придуманное состояние) | `untestable-at-this-level` (нужен другой уровень: e2e,
+       бэкенд, ручная проверка — назови его). В `Почему не поймали` — конкретный тест или его
+       отсутствие и что именно он утверждает/не утверждает. В `Что добавить` — один тест, который
+       покраснеет на этой находке. Нет находок — `n/a — находок нет`.
   </Checks>
 
   <Output>
     Record tested transitions, outcomes, and evidence gaps in the task file (`## Достижимость тестов`,
-    `## Находки` / `## Доказательства` / `## Вердикт`). For a blocker, show the minimal valid path and
+    `## Почему тесты не поймали`, `## Находки` / `## Доказательства` / `## Вердикт`). For a blocker, show the minimal valid path and
     what the test must observe so the developer can repair it. For a synthetic test, name the missing
     entry class, the impossible state or the test-only production code it forces, so the author can
     delete it instead of growing the codebase around it.
