@@ -853,6 +853,7 @@
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
     | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + вердикт); `synthetic` → находка `TEST`; код только под тесты → `ORPHAN` | □ |
     | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки tests | □ |
+    | у каждого кандидата в отчёте и в микрозадании есть «почему тесты не поймали» + одной командой перепроверяется; реляционная находка несёт Mermaid (`<FindingShape>`) | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |

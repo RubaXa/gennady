@@ -170,6 +170,23 @@
     gate on relational + the number of distinct questions, not on decoration.
   </Axiom>
 
+  <FindingShape>
+    Every posted finding — line comment, thread reply, or general comment — is self-sufficient for a
+    stranger (person or agent) and proves itself in four steps. A reader who opens only this comment
+    must see what is wrong, why the current tests did not notice, how to reproduce, and what to change.
+    1. **Problem** — one sentence, plain words, tied to a user/product scenario (not „synthetic").
+    2. **Proof** — the path `file:line → … → symptom` + trigger + counter-check (from
+       arch-interrogation STEP_4_DEFECT_PROOF).
+    3. **Why the current tests missed it** — the tests-track verdict (`no-test` / `wrong-assertion` /
+       `mocked-away` / `synthetic` / `untestable-at-this-level`), what the existing test asserts or
+       mocks away, and the one test that would turn red. Same for a peer's MR: the author must see
+       that the problem is in the tests too, not only in the code.
+    4. **How to re-check in one step** — a command or a click that reproduces the symptom.
+    Plus a Mermaid diagram whenever the finding is relational (>1 element in space): the defect path or
+    state transition, ≤7 nodes, caption — not a paragraph. A finding without step 3 is not posted; if
+    the tests track has not answered yet, the finding goes back to it (synthesis gate).
+  </FindingShape>
+
   <CommentFormat>
     В MR `body` начинается с `🤖` (без ссылки на MR); в DM — `🤖 <emoji-иконка MR> <abs-link>`. Затем содержимое.
     <Section name="general-comment">

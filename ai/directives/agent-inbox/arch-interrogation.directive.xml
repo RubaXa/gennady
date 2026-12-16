@@ -279,6 +279,9 @@
            deviates. A finding may carry TWO OR MORE diagrams (deviation path + было→стало); each
            answers a different question. TYPO/one-liner findings give a one-line proof and no diagram.
         A finding with no proof block does NOT reach `STEP_5_ROOT_CAUSE_TRIAGE`, `<OutputFormat>` §9, or posting.
+       The same holds for the test answer: a candidate without «почему текущие тесты не поймали»
+       (`no-test`/`wrong-assertion`/`mocked-away`/`synthetic`/`untestable-at-this-level`) and without
+       a one-step re-check is not a finished finding — it is a hunch.
       </Action>
     </Step>
 
@@ -425,6 +428,8 @@
        - Условия: Redis недоступен в момент flush; повторный запрос приходит до таймаута.
        - Контрпроверка: `try/catch` в `flush.ts:90` ловит ошибку, но не переключает writer — второй источник истины остаётся. Непроверенный шаг: `flush.ts:88` в ветке `catch` (worktree не содержит сгенерированный файл).
        - Схема: зелёный путь `api → store → flush → memory`, красный обрыв на `store → redis` при недоступности.
+       - Тесты: `wrong-assertion` — набор проверяет только успешный путь, `try/catch` не наблюдается; добавить тест «Redis недоступен → writer переключён». (Ответ дорожки tests, `AX_TEST_GAP_ANSWER`; без него находка не идёт в отчёт и не постится.)
+       - Как перепроверить: подменить Redis на падающий стаб в `flush.test.ts:40` и увидеть, что состояние не сбрасывается — команда одна, результат воспроизводим.
 
        **[E5] — arch-suspect → `src/boundary/session.ts`**
        - A (точечно): добавить откат в `store.ts:45` — закрывает симптом, но оставляет два источника истины.
