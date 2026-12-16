@@ -96,10 +96,9 @@
       - `verification` sits in A after `architecture` (coverage needs the logic context); `dependencies` sits in B with
         `security` (same interrogation vector); `security` reads the WHOLE diff. Empty groups are
         simply not spawned (fewer tracks → fewer workers, never worse than serial).
-      - Each worker is the capable model of the agent system this skill runs in; you cannot spawn a
-        foreign system's worker. Allowed workers: Claude Code (`claude`) → `sonnet`; Codex (`codex`) →
-        `Terra` (GPT-5-Codex tier); OpenCode (`opencode`/`oc`) → `flash` for the pass, `pro` for a
-        large/deep diff.
+      - Each worker is the capable model tier of the agent system this skill runs in; you cannot
+        spawn a foreign system's worker. Pick the per-host tier from that host's current model list,
+        preferring the stronger tier for a large/deep diff.
       - Workers do not see each other's findings; the ORCHESTRATOR reconciles them at synthesis and
         resolves any same-area contradiction by reading the code, never by averaging.
       - BINDING — every worker is scoped to EXACTLY ONE MR and EXACTLY ONE unit: the `spec` barrier or
@@ -133,11 +132,11 @@
       `gennady dup-check --path <worktree> --base <base> --json` and fill `## Дубли` +
       `## Обоснование объёма`. New duplicates in added lines are findings (`DUP`, `major`; `blocker`
       only when large/semantic); duplicates that predate the MR are tech debt, never blockers. SLOC
-      growth (net ≥ 10% or ≥ 30 lines on an existing file, or new branching inside existing code) MUST
-      be justified against a reachable, required node of `spec.task.md ## Граф сценариев` — the code
-      may not grow "just because", and the worker asks why it cannot shrink. The review worker need
-      not fully prove it: confident + reachable node → record the justification; any doubt → finding
-      (`SLOC`, `major`) asking the author why the code is needed and why no refactor avoids the growth.
+      growth above ~10% or ~30 lines on an existing file, or new branching inside existing code, is a
+      SIGNAL to check against a reachable, required node of `spec.task.md ## Граф сценариев`. If the
+      growth follows from the task's requirements, record the justification and do NOT raise a
+      finding; raise `SLOC` (`major`) only for unexplained growth or compensating constructions
+      (`<DesignReview>`), asking the author why the code is needed and why no refactor avoids it.
       While an open `DUP`/`SLOC` finding or an unfilled section remains, do NOT offer approve — offer
       post/fix first.
     </Axiom>
@@ -236,9 +235,7 @@
       NEVER put aggregate diff-size numbers in the MR description — file count, `+N/−M` line totals,
       "K файлов изменено" and the like, whether in the TL;DR, a table, or a `<details>` summary.
       GitLab's own diff view already shows this, live, updated on every push — the description's copy
-      is a snapshot that goes stale the moment the next commit lands (exactly what happened on
-      MR!177: "4 коммита · 30 файлов · +1001/−115" was already wrong before the round that added it
-      finished). This is distinct from review-outcome counts (findings per track, verdict tallies for
+      is a snapshot that goes stale the moment the next commit lands. This is distinct from review-outcome counts (findings per track, verdict tallies for
       a completed round) — those describe what happened in a review, not the current diff's size, and
       stay in scope. Per-file category tables that exist ONLY to restate diff numbers (file → path,
       +lines, −lines) are redundant with GitLab's diff tab — drop them; name specific files in prose
@@ -258,7 +255,7 @@
       Сначала ответы в тредах, потом личка. DM при непокрытых тредах запрещён.
     </Axiom>
     <Axiom id="AX_TOOL_TRUTH">
-      Нет команды/флага в таблице инструментов → сказать «нет», не изобретать (xmllint, «!993 Draft» и т.п.).
+      Нет команды/флага в таблице инструментов → сказать «нет», не изобретать (напр. несуществующий флаг или статус MR).
     </Axiom>
     <Axiom id="AX_ACCESS_FENCE">
       Читать только worktree MR и его отчёты; не заходить в ~/дом и чужие пути.
@@ -347,7 +344,9 @@
        chat (Mermaid is for posting to the VCS, which renders it natively). Do not emit markup the
        chat cannot render.
        **Реляционное без диаграммы — дефект:** описываешь процесс/поток/состояние/решение → дай
-       `sequenceDiagram`/`stateDiagram`/`flowchart` (или ASCII-эквивалент), а не сплошной текст.
+       диаграмму выбранным медиумом (`AX_VISUAL_TRANSPORT`/action 0: виджет хоста, иначе
+       ASCII-эквивалент); имена типов (`sequenceDiagram`/`stateDiagram`/`flowchart`) — только как
+       название интента, не как разметка чата.
        Текст — для мотивации, не для пересказа процесса.
        **The change map (invariant 1) and the comprehension ladder (change map + C4 + behaviour +
        scenarios) are DIFFERENT diagrams — all four are emitted in chat as separate blocks. The change
@@ -397,7 +396,7 @@
       idempotent via the registry `~/.gennady/inbox-registry.json` (shows only the delta).
     - `reset` — `npx tsx ~/Developer/gennady/cli/gennady.ts inbox --reset` (wipes local state only:
       registry + worktrees). Does NOT touch server-side drafts — those are removed only by an explicit
-      `vcs-draft-note --delete-all` on operator request (AI-08).
+      `vcs-draft-note --delete-all` on operator request.
     - **`outdate`** — ONE word, alone, any case (also `outdate!`/`outdate.`). Not a review and not a
       reply: a sync-and-route command for the MR already in this conversation. Re-read the delta,
       classify what changed, route it, record it — see `<OutdateProcedure>`. If the operator sent the
@@ -453,7 +452,7 @@
        `author-handoff.directive.xml`, where `&lt;reportsDir&gt;` is the per-MR report directory
        (`mrReportsDir` = `&lt;state-dir&gt;/agent-inbox/mrs/&lt;group__proj-iid&gt;/report/`) that also holds
        the review pipeline artifacts (`PLAN.md`, task files, `README.md`, `HISTORY.md`) — created by
-       `inbox-review-plan --scaffold` (AI-36), wiped by `inbox --reset`. `inbox-registry.json` is
+       `inbox-review-plan --scaffold`, wiped by `inbox --reset`. `inbox-registry.json` is
        internal command state — do not touch it.
     9. **No candidate without proof; no patch without a check.** A finding without a proof block
        (`arch-interrogation STEP_4_DEFECT_PROOF`) never reaches the report. A `.patch` is attached only after
@@ -640,7 +639,7 @@
        **Always a plan:** first review → full plan (`--base <worktree.base>`); fast_forward → delta plan
        (`--base <lastReviewedHeadSha>`); rewritten → full plan again.
        **Repeat visit** (`headChanged.kind != "none"`) → read the prior `README.md`/`HISTORY.md` from
-       `<state-dir>/agent-inbox/reports/…` for this MR BEFORE analysis — input to the delta block
+       the per-MR report directory `<reportsDir>` for this MR BEFORE analysis — input to the delta block
        (invariant 5).
        **Always drafts:** BEFORE review — `vcs-discussions --my --with-drafts` (investigation vector);
        AFTER review — `vcs-draft-note --delete-all` + `vcs-discussions --all` (reconcile).
@@ -734,9 +733,11 @@
          STOP-CHECK there). Via `vcs-reply` (reply/line/discussion/suggestion/edit/delete/resolve) as one
          JSON array; approve — `vcs-approve [--revoke]`. Command unavailable — tell me.
     10. **Messenger summary — after all VCS actions, before close.** **GATE (AX_THREADS_BEFORE_DM):** есть непокрытые треды → сначала ответы, потом сводка. Offer to send a short
-        summary to the people we interacted with via VK Teams messenger. Any role, any review.
+        summary to the people we interacted with via the host's messenger/DM tool (capability probe:
+        list chats by person, read and send DM; e.g. MCP `vk-ws` with `messenger-*` tools). Any role,
+        any review. No messenger tool in the host → skip with a note.
 
-        - **Probe:** инструменты мессенджера (например, MCP `vk-ws` — `vk-ws_list-chats` / `vk-ws_send-message`) отсутствуют в доступных инструментах →
+        - **Probe:** инструменты мессенджера (list-chats by person, read/send DM) отсутствуют в доступных инструментах →
           «Инструменты мессенджера недоступны, отправка сводки пропущена.» → Step 11.
 
         - **Candidates** from loaded MR data: `review_needed`/`reply_needed` → the MR author;
@@ -753,14 +754,14 @@
           «если согласен, закрой треды», «поставь апрув, пожалуйста», «посмотри» — plus explanations of
           our own policy («чужие треды не резолвлю»). He knows his job better than we do; such a line is
           pure noise. A real question or decision is the only thing worth a final line.
-          Plain text only — VK Teams does NOT render markdown. Format:
+          Plain text only — messenger clients do NOT render markdown. Format:
           ```
           🤖 <icon by meaning> <abs webUrl>
           по твоим замечаниям к <область>: <что изменилось по сути — одной фразой, группами>
           <что нужно от него — одной строкой, только если реально нужно>
           ```
-          **First line — exactly `🤖 <icon> <abs webUrl>`**: the absolute address in that line (VK Teams
-          links it itself), no tagline before it. Below — at most three lines; `<область>` называет
+          **First line — exactly `🤖 <icon> <abs webUrl>`**: the absolute address in that line (the
+          client links it itself), no tagline before it. Below — at most three lines; `<область>` называет
           предмет его замечаний (блок кода, отправка с вложениями, галерея), а не количество. Если
           человек ничего не поднимал и от него ничего не нужно — сводку не отправлять: сказать нечего.
           `<icon>` — значок, зафиксированный в отчёте MR (`AX_MR_ICON_BY_MEANING`); тот же в описании
@@ -772,13 +773,13 @@
           together with recipients — skip takes priority (nothing is sent). Operator can
           also edit summary text via Other.
 
-        - **Resolve person → VK Teams chat.** For each checked candidate, extract the
+        - **Resolve person → messenger chat.** For each checked candidate, extract the
           GitLab login (`author.username`) — this is more stable than display name.
           Fall back to `author.name` if username is unavailable. Probe:
-          `vk-ws_list-chats(people=["<login>"])` → pick most recently active. Not found →
+          call the messenger's chat lookup by person (`<login>`) → pick the most recently active chat. Not found →
           «⚠️ <имя> не найден в мессенджере», continue with remaining candidates.
 
-        - **Send.** `vk-ws_send-message(chat_sn="...", text="...")` per resolved candidate.
+        - **Send.** one DM per resolved candidate via the messenger tool.
           Report results to operator — one line per recipient («📨 Отправлено: …» /
           «⚠️ Не отправлено: …»). Send failures do NOT block the flow — report and proceed
           to Step 11.

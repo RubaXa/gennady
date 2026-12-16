@@ -8,7 +8,7 @@
   <BeliefState>
     <Axiom id="AX_OWNER_CLOSES">
       Бот/сервисный тред закрываем мы; человеческий — только его автор. Исключения «я автор MR» НЕТ.
-      Бот = `username` по маске `/(^|_)(bot|service)\d*$/i` (напр. `group_163_bot2`) или известный сервисный аккаунт; display name («Юра») НЕ признак бота.
+      Бот = `username` по маске `/(^|_)(bot|service)\d*$/i` (напр. `ci_bot`, `deploy_service`) или известный сервисный аккаунт; display name (напр. «Алексей») НЕ признак бота.
     </Axiom>
     <Axiom id="AX_ANSWER_COVERS_CHANGE">
       Тронут код/строка → по КАЖДОМУ треду обязателен содержательный текстовый ответ (один из <ReplyTypes>).
@@ -279,7 +279,7 @@
       # flag still exists in the CLI for manual debugging, but the skill does not use it).
       npx tsx ~/Developer/gennady/cli/gennady.ts vcs-reply --url=&lt;webUrl&gt; &lt; comments.json
     </Command>
-    <Requirement>GITLAB_PERSONAL_TOKEN environment variable.</Requirement>
+    <Requirement>Provider token: `GITLAB_PERSONAL_TOKEN` for GitLab, `GITHUB_PERSONAL_TOKEN`/`GITHUB_TOKEN` for GitHub.</Requirement>
     <Requirement>host from --vcs-host; project and iid from the MR ref (group/project!iid).</Requirement>
     <Alternative>Равноправно `glab` для raw REST: `glab api "projects/&lt;id&gt;/merge_requests/&lt;iid&gt;/discussions/&lt;did&gt;/notes" -f body=…` — тот же Envelope/🤖/Ask; структурированные MR-операции предпочтительнее через `vcs-*` (см. inbox-flow `AX_TOOL_CHOICE`).</Alternative>
   </VcsReplySyntax>
@@ -287,7 +287,7 @@
   <HaltConditions>
     | ID | Trigger |
     |---|---|
-    | `H_NO_TOKEN` | GITLAB_PERSONAL_TOKEN not set |
+    | `H_NO_TOKEN` | Provider token (GitLab/GitHub) not set |
     | `H_NO_CANDIDATES` | No comment candidates to post (all dropped by dedup or operator skip) |
     | `H_NO_PATCH_UPLOAD` | A patch was requested but neither `glab` (GitLab) nor `gh` (GitHub) is available — report to operator; do NOT paste the patch as a code block |
     | `H_PATCH_NOT_APPLICABLE` | The generated patch fails `git apply --check` against reviewed HEAD — do not attach it; post the finding without a patch and say why |

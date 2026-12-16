@@ -53,7 +53,7 @@
       RESTORE my approval automatically: `vcs-approve --url &lt;webUrl&gt;`, WITHOUT the finalization Ask.
       I already agreed to this exact state; the reset was mechanical, so restoring it is not a new
       decision. Still report, briefly, what changed and that the approval was restored. This is the ONE
-      operator-authorized exception to the mandatory finalization Ask (spec D62). If the delta
+      operator-authorized exception to the mandatory finalization Ask. If the delta
       introduces ANY new functionality or behavioral code change, or the triviality is uncertain — do
       NOT auto-approve: run the normal update analysis and go through the Ask.
     </Axiom>

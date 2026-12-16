@@ -97,15 +97,15 @@
 
     <Example id="mr-finding">
       <After><![CDATA[
-🤖 **F1 🟠 P2 · Ответ на доставленное может висеть из-за несвязанной загрузки** — `send-chat-message.handler.ts:299`
-**цепочка:** order-only → `:299` не ставит release для forward/sticker → отказ файла → `wedged` | триггер: pending `attachments.send` + forward-ответ | контрпроверка: `attachments-send:201` исключения нет, иной ветки нет | вердикт: proven
+🤖 **F1 🟠 P2 · Ответ на операцию может зависнуть из-за несвязанной доставки** — `order-service.ts:88`
+**цепочка:** order-only → `:88` не снимает зависимость для отложенной оплаты → отказ очереди → `awedged` | триггер: pending `payments.authorize` + отложенный платёж | контрпроверка: `payments-send:201` исключения нет, иной ветки нет | вердикт: proven
 
 <details><summary>Схема · где обрыв</summary>
 
 ```mermaid
 flowchart LR
-  F[Отказ независимого файла] --> A{forward/sticker?}
-  A -- да --> W[wedged]
+  F[Отказ независимой доставки] --> A{отложенная оплата?}
+  A -- да --> W[awedged]
   A -- нет --> OK[освобождён]
   classDef break fill:#ffebe9,stroke:#cf222e,color:#24292f
   classDef ok fill:#dafbe1,stroke:#2da44e,color:#24292f

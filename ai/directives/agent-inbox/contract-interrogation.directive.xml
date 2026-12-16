@@ -61,17 +61,16 @@
     </Axiom>
     <Axiom id="AX_OPERATOR_LANGUAGE">
       This directive's prose is English (prompt language). Findings the OPERATOR reads are in Russian.
-      But the code contracts themselves stay in the language the governing rules require — for this
-      repo's TS rules, that is English (`typescript-rules.xml`: «JSDoc … strictly in English»). Never
-      recommend a Russian rewrite of a contract the rules say must be English; propose the concentrated
-      replacement in the contract's own language.
+      But the code contracts themselves stay in the language the governing rules for that file require
+      (`AX_RULES_FROM_PHASE` — the repo decides). Never recommend rewriting a contract contrary to
+      those rules; propose the concentrated replacement in the contract's own language.
     </Axiom>
   </BeliefState>
 
   <Checks>
     For each file in the `contracts` track's Scope, read the WHOLE contract surface of the file (not
-    just the diff hunks — a changed contract is re-judged as a whole, `typescript-rules.xml` ON-EDIT
-    rule), then per changed JSDoc block / `#region` / comment emit a verdict:
+    just the diff hunks — a changed contract is re-judged as a whole, as the governing rules require),
+    then per changed JSDoc block / `#region` / comment emit a verdict:
     1. **spec** — does a rule it states have a spec? restates one that exists → cut to pointer;
        states one with none → flag as undocumented (`AX_SPEC_EXISTS`).
     2. **bloat** — restates code/type/obvious flow → delete; over budget or `@invariant` over cap →

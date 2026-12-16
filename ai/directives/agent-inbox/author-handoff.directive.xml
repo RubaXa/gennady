@@ -124,11 +124,12 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Источник: ./findings.md (round history inside). Append a NEW round; do not edit previous rounds.
 
     ## Как работать (обязательно)
-    0. **До любых изменений — проверь конфликт с `master`.** `git fetch origin` и сухая проверка
-       слияния (`git merge-tree --write-tree HEAD origin/master` либо `git merge --no-commit --no-ff`
+    0. **До любых изменений — проверь конфликт с target-веткой MR** (`origin/<targetBranch>`, обычно
+       `master`/`main`). `git fetch origin` и сухая проверка слияния (`git merge-tree --write-tree
+       HEAD origin/<targetBranch>` либо `git merge --no-commit --no-ff`
        в отдельной копии). Конфликта нет — так и напиши одной строкой в ответе и работай дальше.
        Конфликт есть — разбирай ПО СМЫСЛУ, а не «resolve conflicts»: посмотри коммиты обеих сторон в
-       конфликтующих файлах (`git log <база>..origin/master -- <файл>`, свои коммиты), найди задачи и
+       конфликтующих файлах (`git log <база>..origin/<targetBranch> -- <файл>`, свои коммиты), найди задачи и
        спеки, из которых они выросли, прочитай намерение каждой стороны и реши, чьё намерение
        сохраняется и почему. Если оба намерения продуктовые и противоречат друг другу — НЕ выбирай
        сам: остановись, спроси оператора, приложив оба намерения, файлы и коммиты. После сведения
@@ -173,7 +174,7 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     | F-03 | disagree point-fix (я считаю: локально) | rejected | — | guard `src/z.ts:20` делает путь недостижимым; приложен контрпример | почему: … |
     | F-04 | agree, вне scope | deferred | — | — | issue: https://… |
     ### Итог раунда
-    конфликт с master: нет / разобран по смыслу (чьё намерение сохранилось и почему) ·
+    конфликт с target-веткой: нет / разобран по смыслу (чьё намерение сохранилось и почему) ·
     root-cause summary · changed files · tests run · specs synced · remaining risks · scope changes
     ```
 
@@ -217,11 +218,11 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
          (`invalid round`, one line naming what is missing) instead of re-analysing it, and never marks
          a finding `closed` on the strength of it. A local commit SHA without a push is `unpushed` —
          report it as such to the operator, not as progress.
-      8. **Blocked is a valid answer; silence is not.** A red local gate (pre-push / `verify:push`) is
+      8. **Blocked is a valid answer; silence is not.** A red local gate (pre-push / the repo's verify script) is
          answered with status `blocked` and: the exact command, the failing suites/jobs, whether the
          failure predates the change (evidence — green CI on the same commit, or failures only in files
          the diff does not touch), what was already tried, and what is needed to proceed (re-run on the
-         required Node version, an idle machine, a decision from the operator). "I stopped the run" with
+         required runtime version, an idle machine, a decision from the operator). "I stopped the run" with
          no names is not an answer, and bypassing the hook with `--no-verify` is forbidden — it never
          substitutes for a blocker report.
     </Rules>
@@ -346,8 +347,8 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Твой результат проверяется в УДАЛЁННОЙ ветке MR, а не в твоём рабочем каталоге.
     Локальный коммит без пуша задачу не закрывает.
 
-    ПЕРВЫМ ДЕЛОМ, до любых правок — проверь конфликт с master:
-      git fetch origin && git merge-tree --write-tree HEAD origin/master
+    ПЕРВЫМ ДЕЛОМ, до любых правок — проверь конфликт с target-веткой MR:
+      git fetch origin && git merge-tree --write-tree HEAD origin/<targetBranch>
     Конфликта нет — подтверди строкой и работай. Конфликт есть — разбирай ПО СМЫСЛУ, а не
     «resolve conflicts»: посмотри коммиты обеих сторон в конфликтующих файлах, найди задачи и
     спеки, из которых они выросли, прочитай намерение каждой стороны и реши, чьё намерение

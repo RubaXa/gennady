@@ -346,7 +346,7 @@
       <Action>
         1. For each element apply axes `A`–`G` at the depth set by its reversibility tag.
         2. Axes `B` and `D` REQUIRE repo search (analogs, prior examples) — record path+symbol or "inconclusive". Never assert a convention without a reference (`AX_GROUNDED_IN_REPO`).
-        3a. Run `<ArchitectureConformance>` — six concrete items, one row each in
+        3a. Run `<ArchitectureConformance>` — all listed items, one row each in
             `## Соответствие архитектуре`; a violation becomes a finding with the source path of the rule.
         3. Name the quality attribute each non-trivial entity serves and the tradeoff it makes
            (lightweight ATAM): sensitivity point vs tradeoff point. An entity that serves no nameable
@@ -503,7 +503,7 @@
        - 💥 **Blast-radius** — кто зависит от изменённых сущностей (см. [R-IDs]).
        - 🖐 **Проверить руками** — затронутые флоу, критические границы/условия.
        - 🚀 **Риски релиза** — миграции, обратная совместимость, смена API, деп-бамп, env/конфиг.
-       - 📊 **Уровень риска** — 🟢 low / 🟡 medium / 🔴 high (mandatory conclusion, ссылается на [E-IDs] и [R-IDs] выше).
+       - 📊 **Уровень риска** — 🟢 низкий / 🟡 средний / 🔴 высокий (mandatory conclusion, ссылается на [E-IDs] и [R-IDs] выше).
     ---
     7. **Итог и рекомендации [verdict + extraction].** Per `AX_SAY_IT_ONCE`: reference E-IDs and R-IDs, never retell. Table: verdict summary (✅ N / ⚠️ N / ❌ N), package-extraction recommendations per `AX_PACKAGE_EXTRACTION_PROBE`, explicit app↔framework boundary line.
     ---
