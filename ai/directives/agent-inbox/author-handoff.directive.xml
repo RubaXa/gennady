@@ -129,21 +129,27 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Источник: ./findings.md (round history inside). Append a NEW round; do not edit previous rounds.
 
     ## Как работать (обязательно)
-    0. **Сначала — разбор и согласование с оператором, до любых правок.** Прочитай `findings.md` и
-       проверь КАЖДЫЙ ID по коду (не на слово). Вынеси оператору фактуру и варианты:
-       - по каждому ID: подтверждается проблема или нет, что реально происходит, воспроизводится ли;
-       - что ты предлагаешь: делать / не делать / отложить / нужен вопрос; какие есть варианты
-         решения и чем они отличаются (объём, риски, цена);
-       - если считаешь, что это не проблема — докажи по коду; если проблема — покажи, как её
-         исправлять и какие альтернативы.
-       Сведи это в компактную таблицу в чате и задай вопрос нативным Ask-инструментом/вариантами:
-       `ID | проверка по коду | мой вывод | варианты | что предлагаю`. Оператор может не согласиться
-       с твоей оценкой или выбрать другой вариант — это нормально; зафиксируй его решение в
-       `### Решение оператора` в `response.md` и следуй ему. **Не начинай правки, коммиты и push, пока
-       оператор не подтвердит план** (исключение — явное «делай без обсуждения» от оператора,
-       зафиксированное в `### Решение оператора`). Если оператор говорит «не проблема» — статус
-       `not fixed` с причиной «решение оператора: не считать проблемой»; если выбрал вариант —
-       реализуй выбранный вариант.
+    0. **Сначала — разбор ВСЕХ находок и согласование с оператором ПО ОДНОМУ, до любых правок.**
+       Прочитай `findings.md` и проверь КАЖДЫЙ ID по коду (не на слово), воспроизведи, если возможно.
+       Затем — два шага, не смешивая их:
+       а) **Анализ всего набора.** Разбери все находки, сгруппируй общие по корню/смыслу в кластеры
+          (если у нескольких ID одно решение — это один вопрос), но не вываливай оператору всё сразу.
+       б) **Вопросы по одному.** Задавай оператору ОДИН вопрос за раз (один кластер/ID за вопрос),
+          строго последовательно: задал → получил ответ → записал решение → следующий. Нельзя
+          отправлять один Ask/сообщение с пачкой вопросов на все находки, даже если инструмент умеет
+          multiple/multiSelect — режим по одному обязателен.
+       В каждом вопросе — фактура и варианты:
+       - ID/кластер и что реально происходит по коду; подтверждается или нет, воспроизводится ли;
+       - варианты: (1) предложение ревьюера, (2) альтернативный/лучший способ решения, если он есть,
+         (3) не делать / отложить / нужен ещё вопрос — с объёмом, рисками и ценой каждого;
+       - твоя рекомендация и почему.
+       Если считаешь, что это не проблема — докажи по коду; если проблема — покажи, как исправлять и
+       какие есть альтернативы. Оператор может не согласиться с твоей оценкой или выбрать другой
+       вариант — зафиксируй его решение в `### Решение оператора` в `response.md` и следуй ему.
+       **Не начинай правки, коммиты и push, пока не получены ответы по всем вопросам** (исключение —
+       явное «делай без обсуждения» от оператора, зафиксированное в `### Решение оператора`). Если
+       оператор говорит «не проблема» — статус `not fixed` с причиной «решение оператора: не считать
+       проблемой»; если выбрал вариант — реализуй выбранный вариант.
     0а. **После согласования, до любых изменений — проверь конфликт с target-веткой MR**
        (`origin/<targetBranch>`, обычно `master`/`main`). `git fetch origin` и сухая проверка слияния
        (`git merge-tree --write-tree HEAD origin/<targetBranch>` либо `git merge --no-commit --no-ff`
@@ -240,29 +246,36 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
 
   <OperatorAlignmentContract ver="1.0">
     <Mission>
-      The development agent never starts fixing silently. Review results are a proposal: the dev agent
-      first verifies every finding against the code, states the facts, says what it proposes to do / not
-      do / defer, offers options with tradeoffs, and aligns with the operator before editing.
+      The development agent never starts fixing silently and never batches decisions. Review results
+      are a proposal: the dev agent first verifies ALL findings against the code, clusters shared
+      causes, then aligns with the operator one question at a time before editing.
     </Mission>
     <Rules>
       1. **Verify every ID first.** Read `findings.md`; check each finding against the code; reproduce
          when possible. Do not treat findings as orders.
-      2. **Bring facts + options to the operator.** For each ID: confirmed or not; what happens; your
-         verdict; what you propose (do / not do / defer / question); solution options with scope and
-         risks. Compact table in chat: `ID | проверка по коду | мой вывод | варианты | что предлагаю`.
-         If you think it is not a problem, prove it by code; if it is a problem, show the proposed fix
-         and alternatives.
-      3. **Ask and wait.** Ask the operator through the host's native Ask/question tool (single-select /
-         multi-select options) or numbered options in chat. Never start edits, commits or push before the
-         operator confirms the plan (unless the operator explicitly said «делай без обсуждения» — record
-         that words in `### Решение оператора`).
-      4. **Operator can disagree.** Operator may disagree with your verdict or reject your chosen option.
-         Record their decision in `### Решение оператора` in `response.md` and follow it: a refused
-         finding becomes `not fixed` with reason «решение оператора: не считать проблемой»; a chosen
-         option is implemented as chosen.
-      5. **Evidence of alignment.** Each `response.md` round contains `### Решение оператора` (table
-         with the verified facts and the operator's choice) before the result rows; without it the
-         round is incomplete. If the operator has not answered yet — stay waiting and do not edit code.
+      2. **Analyze everything, then cluster.** Work through the whole set before contacting the
+         operator; group findings with one root cause / one solution into a cluster (one decision = one
+         question), but never dump all questions at once.
+      3. **Ask ONE question at a time, strictly sequentially.** One cluster/ID per question; use the
+         host's native Ask/question tool in single-question mode (radio/single-select or plain options)
+         or numbered options in chat. Never send a multi-question Ask or one message with several
+         decisions to approve — even if the host supports batching/multiSelect. Asked → got answer →
+         recorded decision → next question. Wait for each answer before asking the next.
+      4. **Each question carries facts + options.** For the cluster/ID: what actually happens by code,
+         confirmed/reproduced or not; options — (a) the reviewer's proposed fix, (b) an alternative or
+         better solution if one exists, (c) do not fix / defer / need more info — with scope, risks and
+         cost; your recommendation and why. If not a problem, prove it by code; if a problem, show how
+         to fix and alternatives.
+      5. **Operator can disagree.** Operator may disagree with your verdict or reject/choose any option.
+         Record each decision as it arrives in `### Решение оператора` in `response.md` and follow it:
+         refused finding → `not fixed` with reason «решение оператора: не считать проблемой»; chosen
+         option → implemented as chosen.
+      6. **Start only after all answers.** No edits, commits or push until every question has an
+         operator answer (unless the operator explicitly said «делай без обсуждения» — record those
+         words in `### Решение оператора`). If an answer is missing, stay waiting and do not edit code.
+      7. **Evidence of alignment.** Each `response.md` round contains `### Решение оператора` (table
+         with verified facts, options and the operator's choice per cluster/ID) before the result
+         rows; without it the round is incomplete.
     </Rules>
   </OperatorAlignmentContract>
 
@@ -469,7 +482,7 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Читать: <abs findings.md> — разбор, находки, доказательства и границы работы.
     Писать: <abs response.md> — новый раунд R<N> (append, прошлые не правь): по каждому ID
     запушенная правка с head SHA либо причина по коду.
-    До правок: проверь находки по коду и согласуй с оператором, что делаем и что не делаем.
+    До правок: проверь находки по коду и согласуй с оператором по одному вопросу за раз.
     Проверяется удалённая ветка MR; локальный коммит без пуша результат не подтверждает.
     Порядок работы, дифф и минимизация — в шапке response.md.
     Статус в чат короткими строками: 📊 R<N> · взято в работу · 0 из <всего> · начинаю с <ID>,
