@@ -66,8 +66,11 @@
     - break / deleted: `fill:#ffebe9,stroke:#cf222e,color:#1f2328`
     - related / outside: `fill:#f6f8fa,stroke:#8c959f,color:#1f2328`
     Defect-path: рабочий путь зелёный, непроверенный шаг жёлтый, обрыв красный. Лимит узлов: ≤7 (в комментарии ≤5).
-    PlantUML: `skinparam backgroundColor #FFFFFF`, `skinparam defaultFontColor #1f2328` (или
-    `componentFontColor`), заливки узлов — те же светлые тона; текст всегда явный тёмный.
+    Подложку/фон диаграммы НЕ задаём: никаких белых карточек и `backgroundColor` — диаграмма
+    рисуется на фоне темы чата/GitLab; контраст обеспечивают заливки узлов, явный `color:#1f2328` и
+    средние линии/стрелки `#64748b`. PlantUML: `skinparam backgroundColor transparent`
+    (если движок требует явного), `skinparam component { FontColor #1f2328 ... }`, заливки узлов — те
+    же светлые тона; для подписей на стрелках/вне узлов — средний `#64748b`.
     Для Mermaid: в каждом `classDef` обязателен `color:#1f2328`; при использовании светлых заливок
     без `color` валидатор `inbox-review-plan --validate` падает.
   </ColorCoding>

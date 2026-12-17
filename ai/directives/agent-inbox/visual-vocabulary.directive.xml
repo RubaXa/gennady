@@ -273,8 +273,9 @@
       GitLab PlantUML (preferred combined one-image form; universal light/dark colors):
         ```plantuml
         @startuml
-        skinparam backgroundColor #FFFFFF
-        skinparam defaultFontColor #1f2328
+        skinparam backgroundColor transparent
+        skinparam defaultFontColor #64748b
+        skinparam arrowColor #64748b
         skinparam componentStyle rectangle
         skinparam component {
           BackgroundColor #f6f8fa
