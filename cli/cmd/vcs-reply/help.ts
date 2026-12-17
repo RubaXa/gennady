@@ -12,6 +12,12 @@ export function printHelp(): void {
   console.info('  Reads a JSON array of items from stdin. Each item is one of:');
   console.info('   - reply:      {"discussionId":"<id>","body":"..."}');
   console.info('   - discussion: {"body":"..."}                       (new general thread)');
+  console.info(
+    '   - cluster:    {"body":"...summary...","position":{...},"replies":["...","..."]}'
+  );
+  console.info(
+    '                                                   (root summary thread + detail replies in it)'
+  );
   console.info('   - line:       {"body":"...","position":{"baseSha","startSha","headSha",');
   console.info('                  "newPath","newLine"|"oldLine"}}      (comment on a diff line)');
   console.info('   - delete-note: {"noteId":"<id>","delete":true}      (delete single note)');

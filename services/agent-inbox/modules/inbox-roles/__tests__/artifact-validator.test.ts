@@ -24,9 +24,10 @@ import {
 // itself, so a small hand-written fixture is enough to drive validateReviewReports' gate). ───────
 
 const CANDIDATES_HEADER =
-  '| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |';
-const CANDIDATES_SEPARATOR = '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
-const EMPTY_CANDIDATES_ROW = '| - | - | - | - | - | - | - | - | - | - |';
+  '| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство | Пример | Схема |';
+const CANDIDATES_SEPARATOR =
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
+const EMPTY_CANDIDATES_ROW = '| - | - | - | - | - | - | - | - | - | - | - | - |';
 
 function taskContent(
   opts: {
@@ -59,6 +60,10 @@ status: ${status}
 ## Контекст
 
 Контекст задачи.
+
+## Примеры
+
+n/a — поведенческих изменений нет.
 
 ## Находки
 
@@ -111,6 +116,10 @@ ${mermaidBody}
 
 n/a — тривиально
 
+## API/DX
+
+n/a — публичный API не менялся.
+
 ## Сценарии
 
 n/a — тривиально
@@ -118,6 +127,10 @@ n/a — тривиально
 ## Рост радиуса
 
 n/a — прироста нет.
+
+## Исследование
+
+n/a — ресерч не проводился.
 
 ## Вердикты
 
@@ -517,6 +530,10 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
           /## Архитектурные принципы и переиспользуемое\n\n<!-- FILL: agent[^\n]*-->/,
           '## Архитектурные принципы и переиспользуемое\n\nПравило: чистые утилиты в shared (AGENTS.md).'
         )
+        .replace(
+          /## Примеры\n\n<!-- FILL: agent[\s\S]*?-->/,
+          '## Примеры\n\nn/a — поведенческих изменений нет.'
+        )
         .replace(/## Находки\n\n<!-- FILL: agent -->/, '## Находки\n\nПротиворечий не найдено.')
         .replace(
           /## Доказательства\n\n<!-- FILL: agent[\s\S]*?-->/,
@@ -533,19 +550,23 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
       // problem cell intentionally omits the symbol name — grounding here must come from the
       // file reference alone, not fall back to the symbol-substring match path.
       const goodRow =
-        '| C1 | `src.ts` | 2 | Обработка ошибок не покрыта | NAT | new-line-comment | minor | point-fix | — | proven |';
+        '| C1 | `src.ts` | 2 | Обработка ошибок не покрыта | NAT | new-line-comment | minor | point-fix | — | proven | src.ts:2 | defect-path |';
       const badRow =
-        '| C1 | `does-not-exist.ts` | 2 | Обработка ошибок не покрыта | NAT | new-line-comment | minor | point-fix | — | proven |';
+        '| C1 | `does-not-exist.ts` | 2 | Обработка ошибок не покрыта | NAT | new-line-comment | minor | point-fix | — | proven | src.ts:2 | defect-path |';
 
       const filled = scaffolded
         .replace('status: scaffolded', 'status: filled')
         .replace(
           '<!-- FILL: agent -->\n\n## Доказательства\n\n<!-- FILL: agent — один блок на каждую находку (arch-interrogation STEP_4_DEFECT_PROOF): Путь file:line → … → симптом;\n     Условия (триггер); Контрпроверка (что искали и почему не спасает); Вердикт proven|plausible|refuted;\n     Схема для алгоритмических/архитектурных находок (зелёный OK / жёлтый suspect / красный break).\n     refuted сюда не попадает как кандидат: он уходит в «Отозвано при проверке». Без блока находка не\n     становится кандидатом. -->',
-          'В файле `src.ts` обнаружена находка по символу realFn.\n\n## Доказательства\n\n[C1] — proven: `src.ts:2` → симптом; контрпроверка: guard не найден.'
+          'В файле `src.ts` обнаружена находка по символу realFn.\n\n## Доказательства\n\n[C1] — proven: `src.ts:2` → симптом; контрпроверка: guard не найден.\n\n```mermaid\nflowchart LR\n  A --> B\n```'
         )
         .replace(
           `${CANDIDATES_HEADER}\n${CANDIDATES_SEPARATOR}\n`,
           `${CANDIDATES_HEADER}\n${CANDIDATES_SEPARATOR}\n${goodRow}\n`
+        )
+        .replace(
+          /## Примеры\n\n<!-- FILL: agent[\s\S]*?-->/,
+          '## Примеры\n\nn/a — поведенческих изменений нет.'
         )
         .replace(/## Вердикт\n\n<!-- FILL: agent -->\n$/, '## Вердикт\n\nОдобрено.\n')
         .replace(/## Дубли\n\n<!-- FILL: agent[^\n]*-->/, '## Дубли\n\nДублей не найдено.')

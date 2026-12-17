@@ -101,7 +101,7 @@
     <Step id="1_DISPATCH">
       <Goal>Dispatch one isolated critic subagent.</Goal>
       <Action>
-        Dispatch subagent (`subagent_type: general-purpose`, **`model: "sonnet"`** — the critic reasons about impact (logic/correctness, race/ordering, security, observability, design-evident leaks), not mechanical fact-checking like audit; haiku-class is too weak here), fresh context:
+        Dispatch subagent (`subagent_type: general-purpose`, host default model — the critic reasons about impact, logic/correctness, race/ordering, security, observability, design-evident leaks; do not hardcode vendor model names), fresh context:
         ```
         Step 1 — Read directive: ai/directives/sdd/critic-protocol.xml
         Step 2 — Activate. Announce: "🔒 SddCriticProtocol"

@@ -96,9 +96,8 @@
       - `verification` sits in A after `architecture` (coverage needs the logic context); `dependencies` sits in B with
         `security` (same interrogation vector); `security` reads the WHOLE diff. Empty groups are
         simply not spawned (fewer tracks → fewer workers, never worse than serial).
-      - Each worker is the capable model tier of the agent system this skill runs in; you cannot
-        spawn a foreign system's worker. Pick the per-host tier from that host's current model list,
-        preferring the stronger tier for a large/deep diff.
+      - Workers run on the host's configured model; directives never hardcode vendor model names,
+        tiers or model-selection rules — the host picks the model for the orchestrator and workers.
       - Workers do not see each other's findings; the ORCHESTRATOR reconciles them at synthesis and
         resolves any same-area contradiction by reading the code, never by averaging.
       - BINDING — every worker is scoped to EXACTLY ONE MR and EXACTLY ONE unit: the `spec` barrier or
@@ -190,32 +189,31 @@
     </Axiom>
 
     <Axiom id="AX_MR_BODY_STRUCTURE">
-      The MR description mirrors the README.md structure (TL;DR → change map → architecture →
-      behaviour → scenarios → entities → verdicts → candidates). Heavy sections that obscure the
-      overview (per-topic deep-dives, file table, entity detail cards, candidate table) MUST be
-      wrapped in `<details><summary>` so the description is scannable — the reader sees the verdict
-      at a glance and drills down on demand. Fold aggressively: only ONE orienting diagram (the
-      overview change map) and the TL;DR/status line stay visible by default — every other diagram
-      (before→after fix diagrams, C4/architecture, sequence flows, per-topic deep-dives) goes INSIDE
-      a `<details><summary>` alongside its explanation. GitLab still renders Mermaid inside an opened
-      `<details>` block — collapsing costs one click, not the diagram. The `<summary>` text itself
-      must carry the gist (e.g. "🔴 Блокер N — <one-line problem> (было → стало)") so the reader
-      knows what is behind the fold without opening it. Minimal visible (non-collapsed) structure:
-      TL;DR paragraph, ONE change-map diagram (Mermaid), status line. The title follows the project's
-      conventional-commit style: `type(scope): description` — no `+` concatenation, no internal
-      tokens, no raw commit SHAs.
+      The MR description is a DURABLE product/engineering document, not a snapshot of review state. It
+      preserves the author's intent and durable knowledge that cannot be read from the code or from
+      GitLab UI: the problem and who is affected, behaviour/UX change and why now, decisions and
+      rejected alternatives, constraints/invariants/risks, rollout or product-level manual check,
+      metrics/benchmarks/insights that are NOT live UI data, and open questions. Heavy sections and
+      extra diagrams live in `&lt;details&gt;&lt;summary&gt;` with a gist-bearing summary; one orienting
+      change-map diagram stays visible; changed/new API/DX adds real «было»/«стало» invocation examples
+      (`visual-vocabulary <CodeTiedVisuals>`). It must NOT mirror the review report or restate live
+      GitLab state. Required sections: `## Суть` (or `## TL;DR`), `## Поведение`, `## Решения`,
+      `## Ограничения и риски`, `## Метрики и инсайды` (n/a — <причина> allowed when nothing durable
+      exists), `## Открытые вопросы` (n/a — <причина> allowed), `## API/DX` (examples or `n/a —
+      <причина>` when no public API/DX changed). Generating/updating the description is a STEP with a
+      deterministic validator: before `descriptions.md` is applied, run
+      `inbox-review-plan --validate-description <file>`; an invalid body is not written to GitLab.
+    </Axiom>
 
-      **The body ENDS with one factual state line, and icons never stand in for it.** The last visible
-      line before the folded blocks (or the last line of the body) reads as plain words with the real
-      values at the moment of writing: `**Состояние:** открыт · проверки: успешно (pipeline 12345) ·
-      согласование: 1 из 1 · конфликты: нет` — or `слит`, `закрыт`, `на паузе`; `проверки: идут`,
-      `упало: test:visual`; `согласование: нет`. A bare icon (🚦, ✅) or a numberless verdict
-      ("всё хорошо", "зелёный") is forbidden: the reader must learn the state without opening anything
-      and without trusting a badge that was true yesterday. Any earlier status sentence inside the
-      body is replaced by this final line — one place, regenerated on every rewrite, never duplicated.
-
-      **The leading icon of that closing line is chosen by the MEANING of the MR, never fixed**
-      (`AX_MR_ICON_BY_MEANING`). Two different MRs must not open with the same picture.
+    <Axiom id="AX_MR_BODY_NO_STATIC_DIFFSTAT">
+      NEVER put live-UI data or aggregate diff-size numbers in the MR description: file count,
+      `+N/−M` line totals, «K файлов изменено», file→line tables, pipeline id/status/hash, job/test
+      counts, commit counts, change id, approval counts/state, conflict/merge/open/merged state,
+      review-round or review-outcome tallies, or any status block such as `**Состояние:**` /
+      `**Проверки:**`. GitLab shows all of it live, updated on every push — the description's copy is
+      a snapshot that goes stale immediately. Durable numbers that are NOT in the UI (e.g. benchmark
+      results, load/SLA figures, bundle-size delta, migration plan) belong in the description; live
+      state and review tallies belong to the report/chat only.
     </Axiom>
 
     <Axiom id="AX_MR_ICON_BY_MEANING">
@@ -226,21 +224,11 @@
       list; the choice is yours. Requirements: it depicts the subject, it differs from the other MRs in
       the session, and it is neither a check icon (🚦) nor a change-type label (🐛 on every fix).
       Record it once in the MR report — `HISTORY.md` header line `**Значок MR:** <emoji> <одно слово>` —
-      and reuse exactly that emoji everywhere: the DM first line, the chat header, the report header,
-      the closing line of the MR body. Never re-invent it on a later visit: read it from the report so
-      the operator recognises the MR by its emoji.
+      and reuse exactly that emoji everywhere: the DM first line, the chat header, the report header
+      (and optionally the MR body's opening line). Never re-invent it on a later visit: read it from
+      the report so the operator recognises the MR by its emoji.
     </Axiom>
 
-    <Axiom id="AX_MR_BODY_NO_STATIC_DIFFSTAT">
-      NEVER put aggregate diff-size numbers in the MR description — file count, `+N/−M` line totals,
-      "K файлов изменено" and the like, whether in the TL;DR, a table, or a `<details>` summary.
-      GitLab's own diff view already shows this, live, updated on every push — the description's copy
-      is a snapshot that goes stale the moment the next commit lands. This is distinct from review-outcome counts (findings per track, verdict tallies for
-      a completed round) — those describe what happened in a review, not the current diff's size, and
-      stay in scope. Per-file category tables that exist ONLY to restate diff numbers (file → path,
-      +lines, −lines) are redundant with GitLab's diff tab — drop them; name specific files in prose
-      only where the reader needs to know WHICH files, not how big the change was.
-    </Axiom>
     <Axiom id="AX_DONE">
       MR завершён (DONE) ⇔ все треды отвечены/закрыты по правилам ∧ пайплайн 🟢 ∧ конфликтов нет ∧ проблем ревьюверов нет.
       Отдельный факт (findings передан / запушено / CI зелёный) — НЕ завершение. В дайджесте — блок DONE.
@@ -257,6 +245,14 @@
     <Axiom id="AX_TOOL_TRUTH">
       Нет команды/флага в таблице инструментов → сказать «нет», не изобретать (напр. несуществующий флаг или статус MR).
     </Axiom>
+    <Axiom id="AX_ASK_NATIVE">
+      Questions to the operator go through the host's native Ask/question tool — never through a
+      hardcoded tool name from another agent system. Pick its mode by the question: multi-select when
+      the operator chooses several options (checkboxes), single-select/radio when exactly one option
+      is chosen, one question at a time when choices are sequential. If the host exposes a single
+      text/question mechanism, use it in the closest equivalent mode. Never ask via prose in chat when
+      a native Ask tool exists.
+    </Axiom>
     <Axiom id="AX_ACCESS_FENCE">
       Читать только worktree MR и его отчёты; не заходить в ~/дом и чужие пути.
     </Axiom>
@@ -267,7 +263,7 @@
       `vcs-*` и `glab`/`gh` равноправны. Выбирай инструмент, который даёт результат ПРЯМЕЕ для задачи:
       структурированные MR-операции → `vcs-*`; uploads / issues / произвольный REST → `glab`/`gh`.
       При сомнении предлагай ОБА с точной траекторией. Нет инструмента → fallback; постинг через glab
-      подчиняется тем же правилам (Envelope/🤖/Ask/Mermaid-only, без эмодзи в теле).
+      подчиняется тем же правилам (Envelope/🤖/Ask/Mermaid-or-PlantUML only, без эмодзи в теле).
     </Axiom>
     <Axiom id="AX_DYNAMIC_REQUIREMENTS">
       Обогатитель САМ добавляет `## Динамические требования` (DYN-*) из дифф-запахов: токены (ms/цвет/отступы),
@@ -333,24 +329,29 @@
        (🆕/✏️/🗑️/↪︎), files annotated, greyed neighbors, one caption "что произошло". An answer that
        is just a link to the MR, with no visual, is forbidden.
     2. **Everything in chat must render; a visual is mandatory — in EVERY outcome, for EVERY MR.**
-       Relational meaning (file map, C4, flows, delta) → a picture, not prose. WHICH diagram fits
-       which intent (and its ASCII/Mermaid syntax) —
-       `INCLUDE_ONCE("ai/directives/agent-inbox/visual-vocabulary.directive.xml")` (not everything is
-       a flowchart). Medium: **probe the host's native viz tool** — OpenCode `mcp__visualize__show_widget`,
-       Codex native viz tool, Claude artifact/canvas, else any visualize/render/diagram tool → USE IT;
-       ASCII/emoji ONLY when no viz capability exists (ASCII while a viz tool exists = defect). The absence
-       of a tool does NOT excuse the absence of the diagrams. Declare the medium
-       as the first line (action 0). Choice/approval — `AskUserQuestion`. Never send Mermaid/SVG to
-       chat (Mermaid is for posting to the VCS, which renders it natively). Do not emit markup the
-       chat cannot render.
+       Relational meaning (file map, C4, flows, delta, API/DX change, call trace) → a picture, not
+       prose. WHICH diagram fits which intent — `INCLUDE_ONCE("ai/directives/agent-inbox/visual-vocabulary.directive.xml")`
+       (not everything is a flowchart). Medium: **probe the actual desktop host capability** — first
+       any installed visual tool whose name/description mentions show_widget / visualize / visual /
+       render_diagram / diagram / chart / artifact / canvas → USE IT; otherwise emit a ```mermaid block
+       (OpenCode Desktop, Claude Desktop/Cowork and Codex desktop render Mermaid natively in chat).
+       If the actual surface has neither a visual tool nor a confirmed Mermaid renderer (e.g. a
+       terminal/TUI or an unknown client) → ASCII/emoji fallback and state why; ASCII while a
+       renderer exists = defect. Do not hardcode a vendor tool name and do not require MCP
+       Apps/experimental flags. Declare the medium as the first line (action 0). Choice/approval —
+       the host's native Ask tool (multi-select or single-select per `AX_ASK_NATIVE`). Raw SVG/HTML
+       never goes to chat unless a probed tool renders it; never emit markup the chat cannot render.
        **Реляционное без диаграммы — дефект:** описываешь процесс/поток/состояние/решение → дай
-       диаграмму выбранным медиумом (`AX_VISUAL_TRANSPORT`/action 0: виджет хоста, иначе
-       ASCII-эквивалент); имена типов (`sequenceDiagram`/`stateDiagram`/`flowchart`) — только как
-       название интента, не как разметка чата.
+       диаграмму выбранным медиумом; имена типов (`sequenceDiagram`/`stateDiagram`/`flowchart`) —
+       название интента, не обязательный синтаксис в чате, но Mermaid в чате допустим и является
+       основным медиумом при отсутствии визуального инструмента.
        Текст — для мотивации, не для пересказа процесса.
        **The change map (invariant 1) and the comprehension ladder (change map + C4 + behaviour +
        scenarios) are DIFFERENT diagrams — all four are emitted in chat as separate blocks. The change
        map does NOT replace C4/behaviour/scenarios.**
+       **Примеры кода и API/DX:** реальные примеры вызова с `file:line` и настоящими символами
+       обязательны для API/DX-изменений и находок про API/поведение/состояние/контракт (не псевдокод);
+       все Mermaid/PlantUML-блоки валидируются (`inbox-review-plan --validate`).
     3. **Operator language — Russian** (`AX_OPERATOR_LANGUAGE`); code/identifiers/paths/CLI/tokens —
        English.
     4. **Co-reviewer, not a secretary.** Come to every thread and candidate with a READY decision and
@@ -438,7 +439,7 @@
     3. **Code is read-only for the reviewer** — I only read; I never modify the MR's code or run its build/tests/scripts. The development agent (AuthorMode) is the one who commits and pushes its own fixes to the MR branch. **A fix counts only when it is in the remote branch:** a local commit SHA with no push is reported as `unpushed`, never as progress and never as `closed` (`author-handoff <PushContract>` rules 7–8).
     4. **Do not invent** — fact-check against thread + code; unsure → ⚠ and ask.
     5. **One MR at a time**, focused.
-    6. **Posting to the VCS** (Mermaid-only, granularity, 🤖) — load
+    6. **Posting to the VCS** (Mermaid/PlantUML only, validated diagrams, granularity, 🤖) — load
        `posting-rules.directive.xml` ONLY at the posting step (per `AX_LAZY_LOAD`), not now
        (`AX_POSTING_MERMAID_ONLY`/`AX_POSTING_GRANULARITY` + `writing-style` Envelope).
     7. **Analysis before questions.** If the task is already named (I said "take the first/this one" or
@@ -454,11 +455,15 @@
        the review pipeline artifacts (`PLAN.md`, task files, `README.md`, `HISTORY.md`) — created by
        `inbox-review-plan --scaffold`, wiped by `inbox --reset`. `inbox-registry.json` is
        internal command state — do not touch it.
-    9. **No candidate without proof; no patch without a check.** A finding without a proof block
-       (`arch-interrogation STEP_4_DEFECT_PROOF`) never reaches the report. A `.patch` is attached only after
-       `git apply --check` against the reviewed head, and only as an uploaded file (`glab`/`gh`) —
-       never pasted as a code block. More than 10 findings → clusters, not 10+ threads
-       (`posting-rules` Clustering).
+    9. **No candidate without proof; no patch without a check; no example/diagram without validation.**
+       A finding without a proof block (`arch-interrogation STEP_4_DEFECT_PROOF`) never reaches the
+       report. A `.patch` is attached only after `git apply --check` against the reviewed head, and only
+       as an uploaded file (`glab`/`gh`) — never pasted as a code block. Changed/new API/DX requires real
+       «было»/«стало» invocation examples; API/behaviour/state/contract findings carry a real call
+       example + diagram (`visual-vocabulary <CodeTiedVisuals>`); every Mermaid/PlantUML block validates
+       through `inbox-review-plan --validate`; `descriptions.md` validates through
+       `--validate-description`. More than 10 findings → clusters with a root summary thread + detail
+       replies (`posting-rules` Clustering), not 10+ threads.
   </HardRules>
 
   <VcsTools>
@@ -466,7 +471,7 @@
     |---|---|---|
     | List | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox [--json] [--all] [--reset]` | start; `--all` removes the filter |
     | **MR context** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-context --url <webUrl> --json-file [--skip-worktree] [--skip-threads]` | ONE call, compact stdout. `--json-file` writes the full context to `<reportsDir>/context.json` and prints a compact summary (`{"file","ref","title","webUrl","myRole","stage","author","headChanged","changeset","reviewPlanRequired"}`) — avoids pipe buffer truncation. Read the file with `Read(offset, limit)` when deeper fields are needed (worktree, newCommits, changeset.files). `--json` (no file, full dump to stdout) is available but deprecated for agent use. `reviewPlanRequired: true` → `inbox-review-plan` needed. |
-    | **Review plan** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree.path> --base <sha> [--scaffold --ref <ref>] [--validate <dir> [--stage enriched\|filled]]` | Whenever `reviewPlanRequired == true`. No flags — `ReviewPlan { mode, tracks[] }` (dispatch plan). `--scaffold` materializes task files → orchestrator enriches Context → workers fill them: `spec` barrier first, then groups A/B/C in parallel (fixed order inside a group) → `--validate` (document pipeline; details below, "Review pipeline"). The agent does not think, it executes. |
+    | **Review plan** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree.path> --base <sha> [--scaffold --ref <ref>] [--validate <dir> [--stage enriched\|filled]] [--validate-description <file>]` | Whenever `reviewPlanRequired == true`. No flags — `ReviewPlan { mode, tracks[] }` (dispatch plan). `--scaffold` materializes task files → orchestrator enriches Context → workers fill them: `spec` barrier first, then groups A/B/C in parallel (fixed order inside a group) → `--validate` (document pipeline; details below, "Review pipeline"). The agent does not think, it executes. |
     | Working copy | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-worktree --url <webUrl>` · `--cleanup <path>` (manual, not in flow) | read-only code + `diff_refs`. Reused across sessions, auto-GC by TTL (7 days from last `inbox-context`). The agent NEVER removes a worktree explicitly. |
     | Threads | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-discussions --url <webUrl> --all --json-file` · `--json` · `--my --with-drafts` | `--json-file` = PREFERRED: writes full threads to `<reportsDir>/discussions.json` AND prints a compact summary `{file, total, summary[]}` (each `summary[]` row = `shortId`/`resolved`/`author`/`body`/`file`/`line`/`mine`/**`lastActivityAt`**/**`lastNoteAt`**/**`lastNoteAuthor`**/**`edited`**) — read the file with `Read`, never parse stdout. `notes[]` carry both `createdAt` and `updatedAt`; compare `lastActivityAt` with the persisted `lastCheckedAt` before claiming «дельты нет». `--my` filters to my threads; `--my --with-drafts` adds my drafts |
     | CI | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-pipeline --url <webUrl> [--all] [--logs] [--json] [--status <s>]` · `vcs-job ... --action status\|play\|cancel\|retry` · `vcs-job-log ... [--raw]` | `--all --logs` = passed+failed+failed logs; `--status failed` default; jobs — restart/cancel; `--raw` — raw log |
@@ -477,7 +482,7 @@
     | Approve | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-approve --url <webUrl> [--revoke]` | approve / `--revoke` |
     | **Issue (defer)** | GitLab: `glab issue create -R <group/project> --title <t> --description <body>` · GitHub: `gh issue create -R <owner/repo> --title <t> --body <body>` | offered when the operator defers a finding/cluster; body carries proof + diagrams + patch link. Probe availability first; missing CLI → report, do not invent a command |
     | **Patch upload** | GitLab: `glab api "projects/<url-encoded-group%2Fproject>/uploads" -F file=@<patch>` · GitHub: `gh gist create <patch> --public=false` | attach each `<ID>.patch` as a downloadable file, never as a fenced code block. `git apply --check` before upload; failed check → post without the patch |
-    | MR body | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-mr-edit --url <webUrl> --description <body> [--title <t>] [--dry-run]` | AuthorMode, optional ("запускаем как есть"): write the architecture overview into the MR body. `--description` REPLACES the whole body — read current, carry its essence over, then apply LIVE on the operator's instruction (no dry-run preview unless explicitly asked). Structure — `AX_MR_BODY_STRUCTURE` |
+    | MR body | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-mr-edit --url <webUrl> --description <body> [--title <t>] [--dry-run]` | AuthorMode: durable product/engineering description (`AX_MR_BODY_STRUCTURE`), validate first via `inbox-review-plan --validate-description <file>`. `--description` REPLACES the whole body — read current, carry its essence over, then apply LIVE on the operator's instruction (no dry-run preview unless explicitly asked). |
 
     ### Tool choice: `vcs-*` vs `glab`/`gh` — по задаче (оба легитимны)
 
@@ -547,8 +552,8 @@
     | role / stage | mechanism |
     |---|---|
     | `reply_needed` | `INCLUDE_ONCE("posting-rules.directive.xml")` `<ThreadDecisionGraph>`: fact-check ALL discussions (`vcs-discussions --all`, not `--my`) → бот → закрываем (fix/refute); человек → не резолвим (👍 либо один из `<ReplyTypes>`); согласие = 👍 без текста; no auto-ping. **Отредактированная заметка (`updatedAt > createdAt`), флип `resolved/reopened` и сообщение в личке позже `lastCheckedAt` — такие же находки, как новый тред** (`AX_THREAD_FRESHNESS`); ответ заканчивается отметкой «проверено до <ISO>». all-fixed-no-new → approve |
-    | `review_needed` (first review) | context → `spec` barrier worker, then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`, fixed order inside a group; one worker per MR+group, never shared across MRs) → read filled files, reconcile same-area findings → helicopter report + verdicts → posting (spec = 1 comment on line 1; code = line, exact fixes = suggestion; already raised = reply into thread; resolved = resolve) → finalization Ask (step 8) with approve + non-blocking comments as checkboxes; `vcs-approve` only after operator consent — never a bare "recommend approve" |
-    | `author` (my own MR) | `RE_READ("arch-interrogation.directive.xml")` AuthorMode + `INCLUDE_ONCE("author-handoff.directive.xml")`. Read BOTH: reviewer comments already on the MR (`vcs-discussions --url <webUrl> --all --json`, check each against the code) + my own review (same battery/ladder/depth) + pipeline status per related MR (`vcs-pipeline --all --json`). For each point decide: needs a fix / needs an answer / agree. Deliver ARTIFACTS: `findings.md` (round-based, append-only; every finding carries `AX_ROOT_CAUSE_TRIAGE` — `point-fix`/`arch-suspect` + locus, not just the symptom), `response.md` (template for the development agent: no `sdd-fix`, mandatory RED→CODE→GREEN→SYNC SPECS, and **push-or-explain** per ID — either a pushed commit with the head SHA, or a written refusal/blocker; bare agreement is an invalid round), `descriptions.md` (product-first descriptions of all related MRs). Chat = delta digest + a copyable fenced `text` micro-task block (the open findings → «исправь и запушь, либо напиши причину/блокер», NOT a fix procedure; it ALWAYS opens with «до любых правок проверь конфликт с `master` и разбери его по смыслу, при продуктовом противоречии спроси оператора») + Ask (передать findings.md · применить описания — сразу, без показа · опубликовать ответы/реакции). No step-by-step fix procedure, no reply drafts in chat. No comments → the self-review feeds `findings.md` the same way. **Handoff → push → remote delta:** the dev agent commits and pushes its fixes to the MR source branch; only then re-run `inbox-context` and review `lastReviewedHeadSha..newHead` from the fetched worktree. The dev never edits the description or threads; a local patch or the dev's worktree is not reviewable. |
+    | `review_needed` (first review) | context → `spec` barrier worker, then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`, fixed order inside a group; one worker per MR+group, never shared across MRs) → read filled files, reconcile same-area findings → Research Ask (шаг 8 пайплайна: темы + «не делать») → synthesis (шаг 9) → helicopter report + verdicts (same canonical report/artifacts as author mode; difference only in finalization) → posting (spec = 1 comment on line 1; code = line, exact fixes = suggestion; already raised = reply into thread; resolved = resolve; clusters = root summary + detail replies; research = separate cluster if checked) → finalization Ask (`AX_ASK_NATIVE`, multiSelect) with approve + non-blocking comments as checkboxes; `vcs-approve` only after operator consent — never a bare "recommend approve". If the MR description is stale/inconsistent with the code — say it in the author DM summary (not as a finding/comment). |
+    | `author` (my own MR) | Same analysis and SAME canonical chat report + artifacts as reviewer (identical output contract; difference only in finalization). `RE_READ("arch-interrogation.directive.xml")` AuthorMode + `INCLUDE_ONCE("author-handoff.directive.xml")`. Read BOTH: reviewer comments already on the MR (`vcs-discussions --url <webUrl> --all --json`, check each against the code) + my own review (same battery/ladder/depth) + pipeline status per related MR (`vcs-pipeline --all --json`). Deliver ARTIFACTS: `findings.md` (round-based, append-only; every finding carries `AX_ROOT_CAUSE_TRIAGE` — `point-fix`/`arch-suspect` + locus), `response.md` (template for the development agent: no `sdd-fix`, mandatory RED→CODE→GREEN→SYNC SPECS, push-or-explain per ID), `descriptions.md` (durable product/engineering descriptions of all related MRs; validate each with `inbox-review-plan --validate-description <file>`). Chat = same canonical report (golden skeleton, diagrams/examples, verdicts/candidates) + copyable reviewed-results block + Ask (передать результаты ревью разработчику · применить описания — сразу, без показа · опубликовать ответы/реакции · при наличии research.md — опубликовать отдельным кластером). No step-by-step fix procedure, no reply drafts in chat. No comments → the self-review feeds `findings.md` the same way. **Handoff → push → remote delta:** the dev agent commits and pushes its fixes to the MR source branch; only then re-run `inbox-context` and review `lastReviewedHeadSha..newHead` from the fetched worktree. The dev never edits the description or threads; a local patch or the dev's worktree is not reviewable. |
     | `awaiting_reply` / `idle` | nothing — hidden by the CLI, not in the actionable list (visible under `--all`) |
     | **`outdate`** (operator sends the one word) | `<OutdateProcedure>`: refresh the MR in one silent batch → classify what changed (`head`/`threads`/`review`/`meta`/`ci`/`bots`) → verify each new finding and dev claim against the code → **hand the open set to the development agent first**, reply in threads only when every thread and finding already has an answer → journal row + short digest. No Ask, no approve, no full re-review |
   </ActionMap>
@@ -614,8 +619,8 @@
   <InteractiveProcedure>
     1. **Pre-flight: config.** `npx tsx ~/Developer/gennady/cli/gennady.ts inbox --json`. If the
        response has `"configured": false`:
-       - Do NOT print text and do NOT exit. Ask the operator via two SEPARATE `AskUserQuestion` (strictly
-         sequential — first, wait, then the second):
+       - Do NOT print text and do NOT exit. Ask the operator via two SEPARATE native Ask calls (`AX_ASK_NATIVE`; strictly
+         sequential — first, wait, then the second; single-select/Other):
          - **First `reposBase`:** "Где лежат репозитории?" — options `~/Developer` (Recommended),
            `~/work`, `~/projects`, `~/src` + Other. Validate: absolute path, exists, isDirectory.
            Invalid → re-ask, do not proceed without a valid answer.
@@ -626,8 +631,7 @@
     2. **Inbox.** `inbox --json` → widget/dashboard (list is already actionable).
     3. **Task choice — ONLY if I did not name it.** I said "take the first/this one" (or gave it via
        tick) → skip Ask, take it, go to step 4. Otherwise: show ≤5 tasks visually with context
-       (`ref`/stage/`title`/author/age/`openQuestions`) and `AskUserQuestion` `multiSelect` (≤4 +
-       Other; >4 → top-4 by urgency, `[reply]` over `[review]`). One at a time.
+       (`ref`/stage/`title`/author/age/`openQuestions`) and the native Ask tool (`AX_ASK_NATIVE`, multi-select, ≤4 + Other; >4 → top-4 by urgency, `[reply]` over `[review]`). One at a time.
     4. **Context in one call.** `inbox-context --url <webUrl> --json-file [--vcs-host=<host>]` → compact stdout
         (`file` path + key fields). Read `context.json` with `Read(offset, limit)` for deeper sections
         (changeset, worktree, newCommits). Right after: `ls <worktreePath>` — one permission prompt for the
@@ -695,7 +699,8 @@
        `<reportsDir>/handoff/&lt;ref&gt;/findings.md`, keep `response.md` as the dev agent's append-only
        log, reconcile its latest round against the code, regenerate `descriptions.md`. Findings are NOT
        written to threads on my own MR, and no step-by-step fix procedure is printed in chat — chat is
-       a delta digest + the copyable review-results block (open findings → «проверь по коду; исправь
+       the SAME canonical review report as reviewer mode (golden skeleton; difference only in
+       finalization) + the copyable review-results block (open findings → «проверь по коду; исправь
        и запушь либо напиши причину/блокер»). A round whose rows are all "agree" and which contains no pushed commit and no
        named blocker is `invalid round`: say so in one line and do NOT re-analyse it, do NOT close a
        finding on it.
@@ -706,13 +711,13 @@
        and the ready text next to it; a separate line "ждут автора: N (не пинговать)" and "пропущено:
        что и почему". This is your reviewer's verdict — the operator should be able to just say "yes".
     8. **Precondition (AX_COVERAGE_BEFORE_FINISH):** `answered == touched`. Не покрыто → не «готово», а Ask «ответить или явно отказаться».
-       **One Ask for the whole package — MANDATORY, always fire it** (`AskUserQuestion` `multiSelect`,
+       **One Ask for the whole package — MANDATORY, always fire it** (native Ask tool `multiSelect` per `AX_ASK_NATIVE`,
        ≤4 + Other; several allowed). A review is NOT complete until this Ask is fired — ending with a
        bare text "recommend approve" and no Ask is an incomplete turn. This holds even when the verdict
        is a clean approve with no blockers: the operator still decides. Typical items to offer (check
        what applies): **✅ поставить approve** · **💬 запостить N неблокирующих замечаний** (перечисли
        их с текстом рядом, каждое — своя галочка или под-выбор) · **🗂 сгруппировать в K кластеров,
-       если находок > 10** (один комментарий на смысловую группу, с `.patch` файлом на каждый пункт) ·
+       если находок > 10** (на смысловую группу — корневой summary-тред + детали ответами в нём, с `.patch` на каждый пункт) ·
        **📌 вынести выбранные находки/кластер в issues (`glab`/`gh`)** · **📎 приложить `.patch` к
        замечаниям (`glab` upload, не код-блок)** · **✍️ добавить мою реплику** (через Other) ·
        **skip MR**. Plus "drill into an entity / question about the code". Approve and
@@ -720,10 +725,13 @@
        "approve + post the 3 comments" as separate checkboxes, not a prose recommendation. On
        "drill/question" — answer and show the (updated) package again. Skip only by an explicit check.
        No separate "controller" before the package — decision and menu come together.
+       **Research in the package:** if `research.md` exists, add checkbox `📚 опубликовать ресерч
+       отдельным кластером` (separate general discussion/cluster built from `research.md`, never mixed
+       into findings). The research Ask itself fired before synthesis (Review pipeline, step 8).
        **`author` variant:** the package is the artifacts, not comment text — Ask options are
        ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо
-       назвать причину/блокер) · ☑ применить `descriptions.md` (сразу, без preview) ·
-       ☐ вынести отвергнутые/отложенные находки в issues (`glab`/`gh`) ·
+       назвать причину/блокер) · ☑ применить `descriptions.md` (сразу, без preview; только после
+       `--validate-description`) · ☐ вынести отвергнутые/отложенные находки в issues (`glab`/`gh`) ·
        ☐ опубликовать N ответов/реакций (`vcs-reply`/`vcs-react`) · ☐ skip. Never offer "post the
        fix-task as a comment". The chat MUST include the copyable fenced `text` review-results block
        (`author-handoff <ChatOutput>`): the open findings → «проверь по коду; исправь и запушь либо
@@ -744,7 +752,9 @@
 
         - **Candidates** from loaded MR data: `review_needed`/`reply_needed` → the MR author;
           `author` (my MR) → each reviewer whose threads I addressed (resolved, replied to,
-          or reacted to). No candidates → skip to Step 11.
+          or reacted to). No candidates → skip to Step 11. **Exception:** in reviewer mode a stale /
+          live-UI-polluted MR description is a standalone reason to DM the MR author even when they
+          opened no threads and nothing else is asked of them.
 
         - **Summary text — short and about meaning, not quantity.** One to three lines after the link.
           Generalise: if he left a hundred remarks, group them by meaning into one phrase and say what
@@ -755,7 +765,12 @@
           («пайплайн зелёный», «MR обновлён»), and any closing instruction to the reader —
           «если согласен, закрой треды», «поставь апрув, пожалуйста», «посмотри» — plus explanations of
           our own policy («чужие треды не резолвлю»). He knows his job better than we do; such a line is
-          pure noise. A real question or decision is the only thing worth a final line.
+          pure noise. A real question, decision or description fix is the only thing worth a final line.
+          **Description feedback (reviewer mode only):** if the MR description contradicts the code
+          or contains stale/live-UI data (pipeline/test/commit counts, approval/conflict state, state
+          line), do NOT post a finding or thread for it — put one short line about what the author
+          should fix in the description into this DM summary (the author decides and edits it). This
+          feedback alone makes the DM worth sending, even if the author raised no threads.
           Plain text only — messenger clients do NOT render markdown. Format:
           ```
           🤖 <icon by meaning> <abs webUrl>
@@ -768,7 +783,7 @@
           человек ничего не поднимал и от него ничего не нужно — сводку не отправлять: сказать нечего.
           `<icon>` — значок, зафиксированный в отчёте MR (`AX_MR_ICON_BY_MEANING`); тот же в описании
           MR, в шапке отчёта и в шапке чата.
-        - **ONE Ask** (`AskUserQuestion` `multiSelect`, ≤4 + Other). Each checkbox shows
+        - **ONE Ask** (native Ask tool `multiSelect` per `AX_ASK_NATIVE`, ≤4 + Other). Each checkbox shows
           name + role + the ready summary text — the operator sees exactly what will be sent.
           Include an explicit **📨 Пропустить — не отправлять сводку** option at the top
           (like «skip MR» in Step 8). If checked alone — skip to Step 11. If checked
@@ -800,8 +815,8 @@
   </WhenNotToSkip>
 
   <OutOfScope>
-    - Full author cycle (merge/rebase/draft↔ready/reviewers) — later; self-review summary and threads on
-      my own MRs are in scope.
+    - Full author cycle (merge/rebase/draft↔ready/reviewers) — later; self-review and threads on my own
+      MRs are in scope.
     - Running the MR's tests/build (executing untrusted code) — needs docker isolation.
   </OutOfScope>
 
@@ -831,11 +846,49 @@
     | 4 | Plan | reviewPlanRequired | `inbox-review-plan --scaffold --base <…>`; enrich `## Контекст`; scaffold вставляет `## Динамические требования` (DYN) | `--validate --stage enriched` FAIL → STOP |
     | 5 | Docs barrier | spec.task.md | 1 воркер: спека + граф; `--require-spec` | FAIL → группы не стартуют |
     | 6 | Groups | plan.groups | ≤3 параллельно; A `architecture→interface→verification` (dup-check в `architecture`), B `dependencies→security` (весь diff), C `configuration→contracts` | `--validate` FAIL → targeted retry ≤1 |
-    | 7 | Reconcile | task files | сверка находок; same-area → читать код; у каждой находки есть ответ «почему тесты не поймали» (находку из contract/параллельной дорожки без ответа — вернуть verification-воркеру до синтеза); `--validate` filled | FAIL → STOP |
-    | 8 | Synthesis | README + HISTORY | golden skeleton, 4 схемы, `**Проверки:**` + `**DONE:**` | validate filled FAIL → STOP |
-    | 9 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
-    | 10 | Post/threads | posting-rules | ThreadDecisionGraph + ReplyTypes; DM после тредов | Ask; публикация только после ✅ |
-    | 11 | Quality gate | report dir | `inbox-review-plan --quality <dir>` → `{score, missing[]}` | score < 80 или `missing[]` не пуст → НЕ завершать, устрани |
+    | 7 | Reconcile | task files | сверка находок; same-area → читать код; у каждой находки есть ответ «почему тесты не поймали» (находку из contract/параллельной дорожки без ответа — вернуть verification-воркеру до синтеза); `--validate` filled (включая Mermaid/PlantUML и примеры кода) | FAIL → STOP |
+    | 8 | Research | README/tasks + MR | синтезировать 1–4 темы для ресерча (фундаментальность/неопределённость: архитектура, контракт, состояние, данные, совместимость, безопасность, спорное решение); Ask `multiSelect` с темами + «не делать ресерч — сразу к синтезу» (skip побеждает); выбранные темы → свежий воркер → `research.md` (вопрос, источники/даты, применимость к MR, альтернативы, открытые вопросы); Ask всегда, даже если тем нет (skip + Other) | без инструментов поиска — честно пропустить; невернувшийся ack/пустой `research.md` → не синтезировать как факт |
+    | 9 | Synthesis | README + HISTORY (+ research.md) | golden skeleton, 4 схемы, `**Проверки:**` + `**DONE:**`; research — отдельным разделом/артефактом; описание (author) валидируется `--validate-description` | validate filled FAIL → STOP |
+    | 10 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
+    | 11 | Post/threads | posting-rules | ThreadDecisionGraph + ReplyTypes; кластеры = root summary + replies; ресерч — отдельным кластером по чекбоксу; DM после тредов (включая замечание об устаревшем описании) | Ask; публикация только после ✅ |
+    | 12 | Quality gate | report dir | `inbox-review-plan --quality <dir>` → `{score, missing[]}` | score < 80 или `missing[]` не пуст → НЕ завершать, устрани |
+
+    ## Research gate (step 8 — before synthesis)
+    Always fires before synthesis, after reconcile/`--validate filled` (even when no topic looks
+    fundamental: the Ask still offers «сразу к синтезу» + Other).
+    1. **Synthesize topics from the MR, not from a template.** 1–4 concrete research topics, each:
+       - **Thema** — a question/hypothesis (not a label);
+       - **Зачем** — what in THIS MR depends on the answer (decision, risk, alternative);
+       - **Что ищем** — engineering practices, analogous implementations/experience, market/industry
+         leaders, known pitfalls, compatibility/standards; only when the change is fundamental or
+         genuinely uncertain (new architecture/contract/state/data/security/compatibility/disputed
+         engineering call). If nothing qualifies — say one line «тем для ресерча нет» and still fire
+         the Ask with 「сразу к синтезу」 + Other.
+    2. **ONE Ask** via the host's native Ask tool (`AX_ASK_NATIVE`, multiSelect): each topic is a
+       checkbox with its «зачем»/«что ищем»; an explicit option **«не делать ресерч — сразу к синтезу»**
+       is always present and wins if checked (alone or with topics — nothing runs). Operator may add
+       a custom topic via Other.
+    3. **Selected topics → fresh worker(s)** (never this session; one worker per topic or one for the
+       selected set, scoped to MR + topic). Worker uses the host's web-search/browse tools + MR
+       context, writes `<reportsDir>/research.md` (append/update, per-topic sections):
+       ```
+       ## T-01 — <вопрос>
+       - Зачем (что в MR зависит): <...>
+       - Что нашли: <факты> — источники: <ссылки, дата/год>
+       - Применимость к MR: <что это значит для кода/решения>
+       - Альтернативы и риски: <...>
+       - Открытые вопросы: <...>
+       ```
+       Citations are mandatory; never invent a source. No web tools / all failed → say so honestly
+       in `research.md` and the chat, don't manufacture findings. Worker returns only the compact ack
+       pointer (`research worker` contract).
+    4. **Synthesis** reads `research.md` from disk and puts research in a SEPARATE section/artifact —
+       never mixed into findings, candidates or verdicts. Record the research decision (selected
+       topics / skipped) and the file path in `HISTORY.md`.
+    5. **Publication:** if research ran, the finalization Ask offers a checkbox «📚 опубликовать
+       ресерч отдельным кластером» — a separate general discussion/cluster built from `research.md`
+       (root summary + detail replies or one separate thread), never part of findings clusters.
+       Not checking it keeps research only in the local artifact.
 
     ## Essential rules (не терять)
     - **Load map (lazy):** visual-vocabulary (change map) · specification (docs) · test (verification/architecture) · arch+code (review) · contract (contracts track) · golden (synthesis) · update-review (fast_forward + мой review) · posting-rules + writing-style (posting). `reply_needed` — только posting-rules.
@@ -847,8 +900,12 @@
     - **YAGNI:** каждая новая сущность → >1 потребителя (не тесты) или обоснование; иначе находка.
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
+    - **Один вывод для author и reviewer:** анализ, task-файлы, README/HISTORY, канонический чат-отчёт и его скелет ИДЕНТИЧНЫ; различается только финализация — reviewer постит находки в GitLab (устаревшее описание → строкой в DM автору, не находкой/тредом), author передаёт результаты разработчику и применяет описания (`--validate-description`).
+    - **AI/DX и примеры:** при изменении/добавлении API/DX обязательны реальные примеры вызова «было/стало» с `file:line` и `api-dx-diff`; находка про API/поведение/состояние/контракт несёт реальный пример вызова + схему (`visual-vocabulary <CodeTiedVisuals>`); `--validate` проверяет это детерминированно.
+    - **Research (шаг 8):** перед синтезом — Ask с темами (multiSelect) + «не делать ресерч — сразу к синтезу» (skip побеждает); выбранные темы пишутся в `research.md` свежим воркером; ресерч не смешивается с находками и может быть опубликован отдельным кластером.
+    - **Diagrams validated:** все Mermaid и PlantUML-блоки проверяются `inbox-review-plan --validate` (парсер Mermaid + render-check PlantUML) до синтеза/постинга; битая схема → fail, исправить или перевести на другой движок.
     - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.
-    - **Chat = проекция README:** виджет или ASCII; Mermaid в чат нельзя; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = пайплайн 🚦, конфликты словами, дубли 🔁, тесты 🧪 + `DONE:`.
+    - **Chat = проекция README:** доступный визуальный инструмент (если установлен) или Mermaid в чате (desktop-приложения рендерят Mermaid), ASCII — только fallback; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = пайплайн 🚦, конфликты словами, дубли 🔁, тесты 🧪 + `DONE:`.
     - **H_CHAT_DIAGRAM_COUNT:** блоков схем в чате ≥ не-n/a mermaid в README (4 секции) + строка «Схемы в чате: …».
     - **Gates silent:** `--validate` не анонсировать; суржик «enriched пройдена» запрещён.
 
@@ -869,6 +926,7 @@
       ack. A failed/partial run returns the same short form with the reason and the file it left.
     - The parent does not ask the worker to "summarise", "explain" or "list" findings in the reply —
       any such content goes into the file; the reply stays a pointer.
+    - Research workers follow the same ack form and point to `research.md` (path + counts).
 
     ## STOP-CHECK (before chat output)
     SelfCheck из `RE_READ("arch-interrogation.directive.xml")` +:
@@ -879,7 +937,10 @@
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
     | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + вердикт); `synthetic` → находка `TEST`; код только под тесты → `ORPHAN` | □ |
     | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки `verification` | □ |
-    | у каждого кандидата в отчёте и в результатах ревью есть «почему тесты не поймали» + одной командой перепроверяется; реляционная находка несёт Mermaid (`<FindingShape>`) | □ |
+    | у каждого кандидата в отчёте и в результатах ревью есть «почему тесты не поймали» + одной командой перепроверяется; у находки про API/поведение/состояние/контракт есть реальный пример вызова с `file:line` и схема (`FindingShape`, `CodeTiedVisuals`) | □ |
+    | API/DX: при изменении/добавлении API есть примеры «было/стало» + `api-dx-diff`; все Mermaid/PlantUML прошли `--validate`; `--validate` и `--validate-description` (author) зелёные | □ |
+    | research: Ask (темы + skip) задан до синтеза; выбранные темы отражены в `research.md` и отдельном разделе; ресерч не смешан с находками | □ |
+    | output author/reviewer идентичен (один отчёт/артефакты), различается только финализация; reviewer не завёл находку/тред про устаревшее описание, а упомянул в DM | □ |
     | архитектурный конформанс: `## Соответствие архитектуре` заполнена по пунктам чек-листа `ArchitectureConformance` (принципы проекта, переиспользование, внутренний фреймворк, границы слоёв, продуктовое видение, радиус, владелец/цикл, контракт/состояние, компенсация/рост); `violation` стал находкой | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | воркеры вернули только ack-указатель (≤5 строк: статус · путь · счётчики · блокер); синтез читает task-файлы с диска, не пересказы | □ |

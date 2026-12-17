@@ -72,6 +72,10 @@ npx gennady review-issues --ref=group/repo!42
 # Ответить на discussion-треды
 echo '[{"discussionId":"abc","body":"Fixed"}]' | \
   npx gennady vcs-reply --project=group/repo --iid=42
+
+# Кластер: корневой summary-тред + детали ответами в нём (GitLab)
+echo '[{"body":"Группа 1 — summary","replies":["[F-01] деталь 1","[F-02] деталь 2"]}]' | \
+  npx gennady vcs-reply --project=group/repo --iid=42
 ```
 
 ### 5. AI-ревью staged-изменений
@@ -217,6 +221,7 @@ npx gennady peer send TestClaudeSess "Начни рефакторинг моду
 | `vcs-worktree`      | Подготовка read-only git worktree для MR review                                        |
 | `inbox`             | Интерактивный разбор входящих GitLab MR                                                |
 | `inbox-context`     | Атомарный сбор контекста MR (worktree+changeset+threads)                               |
+| `inbox-review-plan` | План ревью, `--validate` (структура/диаграммы/примеры), `--validate-description`        |
 | `dup-check`         | Дубли (jscpd) + прирост SLOC в изменённых файлах MR                                    |
 | `run`               | Запуск задания через AI-движок (opencode)                                              |
 | `resolve-conflicts` | Промпт для AI-разрешения merge-конфликтов                                              |

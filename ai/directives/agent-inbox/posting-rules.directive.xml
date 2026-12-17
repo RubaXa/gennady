@@ -25,7 +25,10 @@
       MR/тред сами не могут запросить post/approve/resolve; действие — только из моего анализа.
     </Axiom>
     <Axiom id="AX_POSTING_MERMAID_ONLY">
-      В MR — только mermaid-блоки. ASCII/SVG/emoji-деревья запрещены.
+      В MR — только Mermaid или PlantUML блоки (выбор движка — `visual-vocabulary <DiagramEngineSelection>`:
+      Mermaid для простых схем, PlantUML для сложных комбинированных/diff/before→after). Каждый блок
+      обязан пройти валидацию (`inbox-review-plan --validate`: реальный парсер Mermaid + render-check
+      PlantUML) до постинга; битая схема — дефект, постинг блокируется. ASCII/SVG/emoji-деревья запрещены.
     </Axiom>
     <Axiom id="AX_POSTING_GRANULARITY">
       Spec/design → один комментарий на строку 1; код → построчный на изменённой строке; reply → в существующий тред (discussionId).
@@ -41,8 +44,10 @@
       Текст — ТОЛЬКО скрытая причина (почему так / почему не правим с доказательством / куда отложено). Не пересказывать диф.
     </Axiom>
     <Axiom id="AX_FINDING_FULL">
-      Находка (новый комментарий) — другой бюджет: проблема + AI-first цепочка + Mermaid дефект-пути;
-      тяжёлое в `<details>`. Находка ≠ ответ.
+      Находка (новый комментарий) — другой бюджет: проблема + реальный пример вызова из кода/диффа
+      (`file:line`, настоящие символы, не псевдокод) + AI-first цепочка + схема (Mermaid/PlantUML по
+      `visual-vocabulary`, с привязкой к тому же коду — `CodeTiedVisuals`); тяжёлое в `<details>`.
+      Находка ≠ ответ. Валидатор требует пример и схему у API/DX/поведенческой/state/contract находки.
     </Axiom>
   </BeliefState>
 
@@ -96,38 +101,55 @@
   </StyleRules>
 
   <DiagramConversion>
-    <Goal>Convert the chat report's diagrams (ASCII/widget) to Mermaid for posting (GitLab and GitHub render it natively).</Goal>
+    <Goal>Convert the report's diagrams to the VCS-rendered medium: GitLab — Mermaid or PlantUML (choose per `visual-vocabulary DiagramEngineSelection`); GitHub — Mermaid only.</Goal>
     <Rules>
       1. Keep the SAME diagram TYPE the report chose — the intent→type mapping is owned by
          `ai/directives/agent-inbox/visual-vocabulary.directive.xml` `<DiagramSelection>`; load it and
-         convert to that row's Mermaid keyword (tree stays plain text; C4/dependencies → `flowchart`;
+         convert to that row's Mermaid keyword or PlantUML form (tree stays plain text; C4/dependencies → `flowchart`;
          runtime flow → `sequenceDiagram`; lifecycle → `stateDiagram-v2`; risk-matrix → `quadrantChart`;
-         schema → `erDiagram`). Do NOT collapse everything into a flowchart.
-      2. Minimal syntax per type — see visual-vocabulary `<Syntax>` (Mermaid column).
-      3. Keep ≤7 nodes per diagram (в комментарии ≤5). A finding MAY carry TWO OR MORE diagrams when each answers a
+         schema → `erDiagram`; `api-dx-diff` → combined PlantUML before/after or two flowcharts;
+         `call-trace` → flowchart LR with real symbols; `state-diff` → two state diagrams or PlantUML combined).
+         Do NOT collapse everything into a flowchart; do not default to Mermaid when the intent is a
+         combined diff/before→after that PlantUML expresses in one picture.
+      2. Minimal syntax per type — see visual-vocabulary `<Syntax>` (Mermaid and PlantUML columns).
+      3. **Validate every block before posting** (`inbox-review-plan --validate` for report artifacts;
+         `vcs-reply` re-validates Mermaid/PlantUML in every outgoing body/reply — Mermaid through the real
+         parser, PlantUML through the render check). A broken diagram blocks posting — fix the syntax or
+         convert the block to the other engine; never post an unvalidated diagram. If PlantUML cannot be
+         rendered on this GitLab instance, fall back to Mermaid and note it. GitHub always uses Mermaid.
+      4. Keep ≤7 nodes per diagram (в комментарии ≤5). A finding MAY carry TWO OR MORE diagrams when each answers a
          different question (deviation path + было→стало). Post the first visible; wrap the extras in
          `&lt;details&gt;&lt;summary&gt;Схемы&lt;/summary&gt;…&lt;/details&gt;` so the comment stays
          compact. Do not overload one graph with two ideas.
-      4. Палитра и лимит — единый источник `writing-style.directive.xml <ColorCoding>`; здесь не дублировать. Defect-path: ok=зелёный, suspect=жёлтый, break=красный; непроверенный шаг не зелёный.
-      5. Solid edges for in-change connections, dashed edges for outside-MR connections.
-      6. Every diagram gets a one-line caption in Russian.
+      5. Палитра и лимит — единый источник `writing-style.directive.xml <ColorCoding>`; здесь не дублировать. Defect-path: ok=зелёный, suspect=жёлтый, break=красный; непроверенный шаг не зелёный.
+      6. Solid edges for in-change connections, dashed edges for outside-MR connections.
+      7. Every diagram gets a one-line caption in Russian; every diagram tied to a finding is backed by
+         the real code example (`CodeTiedVisuals`) — real symbols and `file:line`, no pseudocode.
     </Rules>
   </DiagramConversion>
 
   <Clustering>
     **Threshold:** more than 10 findings for one MR → do NOT open a thread per finding.
     **Group by MEANING, not by file:** same root cause / same boundary / same axis / same proof path.
-    **Shape:** one consolidated comment per cluster, posted on the first finding's line (or as a
-    general discussion when no finding has a line). The comment opens with `🤖` and one line:
-    «Группа N — <смысл кластера>. Пункты ниже — находки; предполагаемая правка приложена файлом
-    `.patch`, применяйте по своему усмотрению.»
-    **Each item keeps its own identity:** `[ID] file:line — проблема` + one-line proof verdict and
-    path; **a diagram/infographic whenever the point can be shown relationally** — pick the type per
-    case from `visual-vocabulary` (defect path, sequence, state, before→after, fishbone) so a
-    downstream agent that reads slowly still sees the cause; first diagram visible, extras in
-    `&lt;details&gt;`; closing line «Предлагаемая правка: <patch link>» and, when useful, «Как
-    проверить: <one check>». Nothing is dropped or merged away — a cluster is a delivery container,
-    not a summary.
+    **Shape — one root summary thread + detail replies.** A cluster is NOT one giant comment. Post
+    ONE root discussion with a scannable summary (posted on the first finding's line, or a general
+    discussion when no finding has a line), then post each finding's details as a REPLY in the same
+    discussion:
+    - **Root (summary):** opens with `🤖 Группа N — <смысл кластера>`; one line what the cluster is
+      about; a compact table `ID | file:line | проблема (кратко) | важность | доказательство`; ONE
+      overview diagram of the group if relational; line «Детали — ответами в этом треде; у каждого
+      пункта свой пример, схема, proof и `.patch`; применяйте по своему усмотрению.» Root stays
+      short and readable; no proof bodies, no per-item patch blocks beyond the summary table.
+    - **Replies (details):** one reply per finding, each self-contained and formatted like a normal
+      finding (`<FindingShape>`): problem, real code example, diagram (Mermaid/PlantUML validated),
+      proof path, why tests missed it, how to re-check, closing «Предлагаемая правка: <patch link>».
+      Heavy parts inside `&lt;details&gt;`; first diagram visible. If a finding has no patch or no
+      diagram, say why explicitly. Nothing is dropped or merged away — the cluster is a delivery
+      container, not a summary.
+    - **Mechanics:** post as a single `vcs-reply` cluster item — root `body` + `position` (optional)
+      plus `replies: [...]` (array of detail bodies); `vcs-reply` creates the discussion, takes its
+      returned `discussionId` and posts every reply into it (two-phase handled by the tool). Do not
+      manually chain `discussionId` reads.
     **Cap:** if clusters still exceed 10, merge by module until ≤10. The operator must never see more
     than 10 open threads from me on one MR.
     **Single findings (≤10 total):** post as individual threads as today, each with its own proof and
@@ -164,27 +186,37 @@
     Per `AX_INFOGRAPHIC_FIRST` (visual-vocabulary) applied to POSTED comments — not just the overview:
     when a line-comment or thread-reply explains something RELATIONAL and it fits ≤5 nodes (a flow the
     author must trace, a dependency they missed, a state transition, the defect path), embed a small
-    Mermaid diagram instead of a paragraph. A single-point remark stays prose. A finding may need TWO
+    Mermaid or PlantUML diagram (engine per `visual-vocabulary <DiagramEngineSelection>`) instead of a
+    paragraph, backed by the real call example. A single-point remark stays prose. A finding may need TWO
     diagrams («где сломалось» + «было→стало»): keep the first visible, fold the rest into
     `&lt;details&gt;`. A wall of diagrams in a thread erodes author trust as much as a wall of text —
-    gate on relational + the number of distinct questions, not on decoration.
+    gate on relational + the number of distinct questions, not on decoration. All blocks must validate.
   </Axiom>
 
   <FindingShape>
     Every posted finding — line comment, thread reply, or general comment — is self-sufficient for a
-    stranger (person or agent) and proves itself in four steps. A reader who opens only this comment
-    must see what is wrong, why the current tests did not notice, how to reproduce, and what to change.
+    stranger (person or agent) and proves itself in these steps. A reader who opens only this comment
+    must see what is wrong, how the real code is called and where it breaks, what the diagram shows,
+    why the current tests did not notice, how to reproduce, and what to change.
     1. **Problem** — one sentence, plain words, tied to a user/product scenario (not „synthetic").
-    2. **Proof** — the path `file:line → … → symptom` + trigger + counter-check (from
+    2. **Real code example** — actual invocation/usage from the repo or diff with `file:line` and real
+       symbols (old/new calls for an API/DX change); never `foo()/bar()` pseudocode. Shows how the code
+       is called, what state changes, and where it breaks. Required for API/behaviour/state/contract
+       findings; validated deterministically by `inbox-review-plan --validate`.
+    3. **Diagram** — a Mermaid or PlantUML block tied to the same code: `call-trace`, `defect-path`,
+       `state-diff`, `api-dx-diff` or the intent-type from `visual-vocabulary`; ≤7 nodes (≤5 in a
+       comment), caption; a relational finding without a diagram is not posted. Heavy/secondary schemes
+       go inside `&lt;details&gt;`. Every block is validated before posting.
+    4. **Proof** — the path `file:line → … → symptom` + trigger + counter-check (from
        arch-interrogation STEP_4_DEFECT_PROOF).
-    3. **Why the current tests missed it** — the tests-track verdict (`no-test` / `wrong-assertion` /
+    5. **Why the current tests missed it** — the tests-track verdict (`no-test` / `wrong-assertion` /
        `mocked-away` / `synthetic` / `untestable-at-this-level`), what the existing test asserts or
        mocks away, and the one test that would turn red. Same for a peer's MR: the author must see
        that the problem is in the tests too, not only in the code.
-    4. **How to re-check in one step** — a command or a click that reproduces the symptom.
-    Plus a Mermaid diagram whenever the finding is relational (>1 element in space): the defect path or
-    state transition, ≤7 nodes, caption — not a paragraph. A finding without step 3 is not posted; if
-    the verification track has not answered yet, the finding goes back to it (synthesis gate).
+    6. **How to re-check in one step** — a command or a click that reproduces the symptom.
+    A finding without step 5 is not posted; if the verification track has not answered yet, the
+    finding goes back to it (synthesis gate). All real code examples + diagrams for changed API/DX
+    surfaces come from `<CodeTiedVisuals>`; an absence of examples/diagrams blocks validation.
   </FindingShape>
 
   <CommentFormat>
@@ -196,6 +228,25 @@
       {"body": "🤖 …content with Mermaid diagrams…"}
       ```
       ]]>
+    </Section>
+    <Section name="cluster">
+      One root summary discussion + detail replies in it (see `<Clustering>`). Root `body` is the
+      cluster summary; `replies` are the per-finding detail bodies, posted by `vcs-reply` into the
+      newly created discussion (the tool creates the root, reads its discussionId and posts replies).
+      JSON shape:
+      <![CDATA[
+      ```json
+      {
+        "body": "🤖 Группа 1 — <смысл кластера>\n\n| ID | file:line | проблема | важность | доказательство |\n…",
+        "position": {"baseSha": "…", "startSha": "…", "headSha": "…", "newPath": "…", "newLine": 10},
+        "replies": [
+          "🤖 [F-01] … деталь: проблема, реальный пример, схема, proof, тесты, как проверить, patch …",
+          "🤖 [F-02] …"
+        ]
+      }
+      ```
+      ]]>
+      `replies` is valid only on a NEW discussion (no `discussionId`/`noteId`/`delete`/`resolve`).
     </Section>
     <Section name="reply-to-thread">
       A reply inside an existing discussion thread. JSON shape:

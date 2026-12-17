@@ -23,16 +23,29 @@
     </Axiom>
 
     <Axiom id="AX_DEST_DECIDES_MEDIUM">
-      Destination + HOST CAPABILITY decide the medium; intent decides the diagram TYPE.
-      Probe the ACTUAL tool — never assume ASCII is the only option. Matrix:
-      - **OpenCode:** `mcp__visualize__show_widget` (widget). Present → use it.
-      - **Codex:** native visualization tool (probe `show_widget`/`visualize`/`render_diagram`/`mermaid`/`artifact`
-        — whichever exists). Codex has full viz tools → use them; ASCII for relational is FORBIDDEN.
-      - **Claude:** artifact/canvas tool if present (probe by name/description).
-      - **Unknown host:** probe any tool whose name/description mentions visualize/render/diagram/widget/artifact.
-      Fallback order: native viz tool → Mermaid in a surface that renders it → ASCII/emoji ONLY when NO viz
-      capability exists at all. ASCII for relational content while a viz tool exists = defect, not style.
-      NEVER paste raw Mermaid/SVG into a surface that will not render it. GitLab → Mermaid (native).
+      Destination + ACTUAL HOST CAPABILITY decide the medium; intent decides the diagram TYPE. Probe the
+      host's real tool list and its known rendering surface — never assume ASCII is the only option and
+      never hardcode one vendor's tool name (`mcp__*__*`-style names from another agent system). The primary
+      surfaces are desktop apps (OpenCode Desktop, Claude Desktop/Cowork, Codex desktop); a terminal/TUI
+      or unknown client is still valid but must fall back to ASCII when no renderer is confirmed. How
+      desktop apps render visuals today:
+      - **OpenCode Desktop** renders ```mermaid blocks in assistant messages natively; optional
+        installed plugin tools (`show_widget`/`visualize_read_me` and similar) render rich widgets when
+        present in the tool list — use them if installed, do not require them.
+      - **Claude Desktop/Cowork** has inline custom visuals/artifacts and renders ```mermaid blocks in
+        replies; rich visual tools appear in the tool list under names containing visualize / visual /
+        diagram / chart / artifact / canvas.
+      - **Codex desktop** renders Mermaid diagrams inline and offers inline visualizations; probe the
+        actual tool list for diagram/visual/chart tools rather than assuming a fixed name.
+      - **Any other desktop host:** probe every available tool by name and description for
+        visualize/visual/render_diagram/show_widget/widget/artifact/canvas/chart/diagram.
+      Fallback order: (1) an available rich visual tool → USE IT; (2) Mermaid in the chat markdown when
+      the surface renders Mermaid (the default for the desktop apps above) → emit a ```mermaid block;
+      (3) ASCII/emoji ONLY when neither a visual tool nor a Mermaid renderer exists — and say why.
+      ASCII for relational content while a widget tool or Mermaid renderer is available = defect.
+      MCP Apps / experimental flags are not required and must not be assumed: if a MCP-backed visual tool
+      is already exposed in the tool list, use it; otherwise use Mermaid. NEVER paste raw SVG/HTML into a
+      surface that will not render it. GitLab → Mermaid or PlantUML (see `DiagramEngineSelection`).
       Same intent, per-medium rendering.
     </Axiom>
 
@@ -49,25 +62,28 @@
   </BeliefState>
 
   <DiagramSelection>
-    Pick the row by your INTENT (left). Core set — all have a clean ASCII form, so they work in chat
-    AND GitLab. Chat form is what you render (widget/ASCII); GitLab form is the Mermaid keyword
-    `posting-rules` converts to when posting.
+    Pick the row by your INTENT (left). Core set — each has a chat form (visual tool / Mermaid /
+    ASCII fallback) and a GitLab form (Mermaid or PlantUML block, validated) that `posting-rules`
+    produces when posting.
 
-    | Intent — what you show | Diagram | Chat form (widget/ASCII) | GitLab (mermaid) |
+    | Intent — what you show | Diagram | Chat form (visual tool / Mermaid / ASCII fallback) | GitLab (Mermaid or PlantUML) |
     |---|---|---|---|
-    | File map / hierarchy / MR structure | tree | indented ASCII tree | (plain text) |
+    | File map / hierarchy / MR structure | tree | indented tree | (plain text) |
     | System boundary + containers (helicopter) | C4-style | boxes grouped in a boundary zone | `flowchart` + `subgraph` |
     | Dependencies / coupling / cycles / direction | flowchart | boxes + arrows | `flowchart` |
     | Who calls whom over time (runtime flow) | sequence | participant columns + arrows (≤4 cols) | `sequenceDiagram` |
-    | Point of a REFACTOR (old shape vs new) | before→after | two small labelled box-graphs side by side | two `flowchart` blocks |
+    | Point of a REFACTOR (old shape vs new) | before→after | two small labelled box-graphs side by side | two `flowchart` blocks or one PlantUML combined |
     | Which product scenario(s) it serves (use-cases, «зачем») | use-case | actors → scenario nodes, one line each | `flowchart` TD |
     | Lifecycle / statuses (MR touches a state machine) | state | `A → B` labelled transitions | `stateDiagram-v2` |
-    | Risk / priority matrix of findings | quadrant 2×2 | 2×2 ASCII grid | `quadrantChart` |
-    | DB schema (MR touches models/tables) | ER | indented table→fields list | `erDiagram` |
+    | Risk / priority matrix of findings | quadrant 2×2 | 2×2 grid | `quadrantChart` |
+    | DB schema (MR touches models/tables) | ER | table→fields list | `erDiagram` |
     | Why a change happened / deeper cause (lens ②) | fishbone | nested cause list | `flowchart` LR |
     | Where an algorithm/state deviates from expected (defect path) | defect-path | boxes + arrows, green OK / yellow suspect / red break | `flowchart` or `stateDiagram-v2` |
     | Where a sequence/architectural transition breaks | sequence | participant columns + a red break marker on the failing edge | `sequenceDiagram` |
-    | Why the current shape is problematic (was→became) | before→after | two small labelled box-graphs, broken side red | two `flowchart` blocks |
+    | Why the current shape is problematic (was→became) | before→after | two small labelled box-graphs, broken side red | two `flowchart` blocks or PlantUML combined |
+    | Changed/new API/DX: old call vs new call + shape of the change | `api-dx-diff` | two real code call examples + combined before/after diagram | PlantUML combined (preferred) or two diagrams |
+    | Actual call chain with real symbols and the failing hop | `call-trace` | boxes with real function names, red break point | `flowchart` LR or PlantUML |
+    | State model before vs after (missing transition/race) | `state-diff` | two state diagrams / combined diff | `stateDiagram-v2` or PlantUML combined |
 
     **Finding-level colour legend (defect path, any medium):** green = path works as intended · yellow
     = unverified/suspect hop · red = the break point (observable failure). Use it alongside — not
@@ -83,6 +99,49 @@
     Not in scope (no ASCII, niche for MR review): pie, gantt, timeline, journey, sankey, radar, venn,
     wardley, kanban, packet, xychart, block, architecture-beta, treeview-beta, zenuml — skip.
   </DiagramSelection>
+
+  <CodeTiedVisuals>
+    A visual that is not anchored in the real code under review is decoration. This is a STEP
+    requirement, enforced deterministically by `inbox-review-plan --validate`:
+    - When the MR changes or introduces a public API / contract / DX surface (exported signature,
+      HTTP/RPC endpoint, config key, CLI flag, event, hook, UI contract, data model): the report
+      carries real invocation examples — actual call sites / imports / payloads from the repo or diff,
+      «было» and «стало», each with `file:line` and real symbols. An `## API/DX` section may be
+      `n/a — <причина>` ONLY when no API/DX surface changed; absence of examples is a validation error.
+    - Every finding tied to that surface (API / behaviour / state / contract) carries its own real
+      example of how the code is called and where it breaks — real names and a `file:line` anchor, not
+      `foo()/bar()` pseudocode — plus its diagram (`call-trace`, `api-dx-diff`, `state-diff`, or
+      `defect-path` as appropriate). The validator rejects a candidate without a code example or a
+      diagram reference; `n/a — одиночное суждение` is allowed only for non-relational single-point
+      remarks and must state the reason.
+    - The example shows the observable failure: what call/trigger reaches the wrong state, which
+      branch breaks, and what the caller/user sees; the diagram shows the same path visually.
+  </CodeTiedVisuals>
+
+  <DiagramEngineSelection>
+    GitLab renders both Mermaid and PlantUML. PlantUML is treated as available on the GitLab destination
+    by default (the target GitLab instance has the integration enabled); if a particular instance turns
+    out to lack it, the validation check fails and the block is converted to Mermaid. Engine choice:
+    - **Mermaid** — default for single-idea schemas that fit cleanly: `flowchart`, `sequenceDiagram`,
+      `stateDiagram-v2`, `erDiagram`, `quadrantChart`. Neutral, fast, renders identically in chat and
+      GitLab.
+    - **PlantUML** — when the intent needs one combined image that Mermaid lays out poorly: a combined
+      before→after / `api-dx-diff` in one picture, diff highlighting, rich sequence with
+      `group`/`alt`/`opt`/`activate`/`note`, deployment/component with nested boundaries and orthogonal
+      routing, activity/swimlanes, or a complex `call-trace`. Do not use PlantUML for decoration or to
+      duplicate a simple diagram.
+    - **Chat** — Mermaid (or the host's probed visual tool); PlantUML is not sent to chat unless the
+      host actually renders it (desktop agent apps generally do not) — the same intent is rendered as a
+      Mermaid diagram or through the host visual tool there. If the actual surface has neither a visual
+      tool nor a confirmed Mermaid renderer (terminal/TUI/unknown client) → ASCII/emoji fallback with a
+      stated reason.
+    - **GitHub** — Mermaid only (GitHub does not render PlantUML); convert any complex PlantUML intent to
+      a Mermaid equivalent before posting.
+    - **Validation is mandatory** for every generated diagram in both engines before it is shown or
+      posted: Mermaid blocks are parsed through the real parser and PlantUML blocks are render-checked
+      against the GitLab PlantUML endpoint (`inbox-review-plan --validate`); a block that fails is a
+      defect and blocks synthesis/posting — fix or convert it, never ship a broken diagram.
+  </DiagramEngineSelection>
 
   <Syntax>
     Minimal skeletons. Left = ASCII (chat fallback), right = Mermaid (GitLab). Keep ≤7 nodes.
@@ -202,6 +261,59 @@
       Use `suspect` for a hop the proof could not verify; never colour an unverified hop green.
     </Type>
 
+    <Type name="api-dx-diff (API/DX before→after)">
+      Chat / Mermaid intent: two real call examples (было / стало) + one diagram with removed (red),
+      added (green), changed (yellow) nodes and the caller break point marked.
+      GitLab PlantUML (preferred combined one-image form):
+        ```plantuml
+        @startuml
+        skinparam componentStyle rectangle
+        package "Было" {
+          [Старый вызов: api.create(meta)] as O1:::deleted
+          [Контракт v1] as C1
+          O1 --> C1
+        }
+        package "Стало" {
+          [Новый вызов: api.create(meta, opts)] as N1:::added
+          [Контракт v2] as C2:::changed
+          N1 --> C2
+        }
+        C1 .> C2 : breaking: opts обязателен
+        classDef deleted fill:#ffebe9,stroke:#cf222e
+        classDef added fill:#dafbe1,stroke:#2da44e
+        classDef changed fill:#fff8c5,stroke:#bf8700
+        @enduml
+        ```
+      Real code blocks `было`/`стало` with file:line sit next to the diagram; no pseudocode.
+    </Type>
+
+    <Type name="call-trace (real symbols, failing hop)">
+      Mermaid (GitLab and chat; PlantUML optional for complex branching):
+        ```mermaid
+        flowchart LR
+          A["user.click(save)"]:::ok --> B["store.update(patch)"]:::ok
+          B --> C["assertCanEdit(doc)"]:::ok
+          C --> D["persist()"]:::break
+          D --> E["state: saved=false → потеря черновика"]:::break
+          classDef ok fill:#dafbe1,stroke:#2da44e
+          classDef break fill:#ffebe9,stroke:#cf222e
+        ```
+      Use real function/path names from the repo with a file:line anchor; red = the observable break point.
+    </Type>
+
+    <Type name="state-diff (old vs new state model)">
+      Mermaid (two small state diagrams) or PlantUML combined when transitions cross:
+        ```mermaid
+        stateDiagram-v2
+          [*] --> draft
+          draft --> saving: save()
+          saving --> saved: ok
+          saving --> error: reject
+          error --> draft: retry()
+        ```
+      Mark the removed/added/missing transition; the code example shows the call that hits the missing state.
+    </Type>
+
     <Type name="tree (file map)">
       ASCII only (chat + plain text in GitLab):
         src/
@@ -220,7 +332,8 @@
     needs both «где сломалось» and «как было→как стало», that is TWO diagrams, not one overloaded
     graph: keep the defect path visible and fold the second into
     `&lt;details&gt;&lt;summary&gt;Схемы&lt;/summary&gt;…&lt;/details&gt;`. A wall of diagrams erodes
-    author trust as much as a wall of text. Governed together with `posting-rules.directive.xml`
+    author trust as much as a wall of text. Choose Mermaid vs PlantUML per `DiagramEngineSelection`;
+    validate every block before posting. Governed together with `posting-rules.directive.xml`
     AX_POSTING_MERMAID_ONLY.
   </CommentInfographicRule>
 </VisualVocabulary>

@@ -12,6 +12,11 @@ import { resolveStateDir, mrReportsDir } from '../inbox/_core/logic/state-paths.
 import { findStopWords } from '../../../shared/prompt-lint/stop-words.ts';
 import { checkSpecMermaid } from '../../../shared/sdd/mermaid-check.ts';
 import {
+  checkSpecPlantUml,
+  extractPlantUmlBlocks,
+  hasUnclosedPlantUmlBlock,
+} from '../../../shared/sdd/plantuml-check.ts';
+import {
   buildTrackContext,
   focusRankingForWorktree,
   suggestTracksForWorktree,
@@ -530,6 +535,16 @@ export function buildReviewPlan(changeset: Changeset, contractFiles: string[] = 
 
 // #endregion END_PLAN_BUILDER
 
+/**
+ * @purpose One schema violation found while validating a report dir; points at the offending file.
+ */
+export type ValidateError = {
+  /** @purpose Path of the offending file */
+  file: string;
+  /** @purpose Human-readable violation description */
+  error: string;
+};
+
 // #region START_DOCUMENT_PARSING — shared frontmatter/section reader for scaffold (idempotency
 // check) and validate (schema gate); the pipeline only ever reads back documents it generated
 // itself, so a minimal line-based parser is sufficient — no general YAML support needed.
@@ -617,13 +632,15 @@ const CANDIDATES_COLUMNS = [
   'Разбор',
   'Локус',
   'Доказательство',
+  'Пример',
+  'Схема',
 ];
 const CANDIDATES_HEADER = `| ${CANDIDATES_COLUMNS.join(' | ')} |`;
 const CANDIDATES_SEPARATOR = `| ${CANDIDATES_COLUMNS.map(() => '---').join(' | ')} |`;
 
 const README_TEMPLATE = `# Отчёт ревью
 
-<!-- Инфографика вместо стены текста: реляционное — Mermaid-диаграммой (тип по
+<!-- Инфографика вместо стены текста: реляционное — диаграммой (Mermaid/PlantUML, тип по
      ai/directives/agent-inbox/visual-vocabulary.directive.xml), одиночное суждение — сплошным текстом. -->
 
 ## Обзор
@@ -632,7 +649,7 @@ const README_TEMPLATE = `# Отчёт ревью
 
 ## Архитектура
 
-<!-- FILL: orchestrator — C4/helicopter Mermaid (всегда, даже на дельте), ≤7 узлов, не сплошной текст -->
+<!-- FILL: orchestrator — C4/helicopter (Mermaid или PlantUML, всегда, даже на дельте), ≤7 узлов, не сплошной текст -->
 
 ## Поведение
 
@@ -642,15 +659,30 @@ const README_TEMPLATE = `# Отчёт ревью
 
 <!-- FILL: orchestrator — use-case «зачем»: продуктовые сценарии из описания MR/тикета; не заявлено → «предполагаемый». Тривиально → n/a — <причина> -->
 
+## API/DX
+
+<!-- FILL: orchestrator — при изменении/добавлении публичного API/DX: реальные примеры вызова «было»/«стало»
+     с file:line и настоящими символами + диаграмма api-dx-diff (Mermaid/PlantUML). Нет изменений API/DX →
+     ровно «n/a — <причина>». Отсутствие примеров/диаграммы — ошибка валидации. -->
+
+## Рост радиуса
+
+<!-- FILL: orchestrator — обоснование роста/радиуса или n/a — <причина> -->
+
+## Исследование
+
+<!-- FILL: orchestrator — если ресерч выполнялся: темы и применимость к MR со ссылками на research.md и источники;
+     иначе ровно «n/a — ресерч не проводился». -->
+
 ## Вердикты
 
 <!-- FILL: orchestrator -->
 
 ## Кандидаты
 
-<!-- FILL: orchestrator — таблица ID|Файл|Строка|Проблема|Ось|Вид|Важность|Разбор|Локус|Доказательство,
-     затем proof-блок и triage-блок на каждую находку, затем «Отозвано при проверке».
-     Находка без proof-блока в таблицу не попадает. -->
+<!-- FILL: orchestrator — таблица ID|Файл|Строка|Проблема|Ось|Вид|Важность|Разбор|Локус|Доказательство|Пример|Схема,
+     затем proof-блок, реальный пример кода и triage-блок на каждую находку, затем «Отозвано при проверке».
+     Находка без proof-блока, примера или схемы в таблицу не попадает. -->
 
 ## Треды
 
@@ -808,6 +840,13 @@ ${gapSections}
 ${yagniMarkdown ?? ''}
 ${dynamicRequirementsSection}
 ${focusSection}
+
+## Примеры
+
+<!-- FILL: agent — реальные примеры вызова из репозитория/диффа (file:line, настоящие символы, не псевдокод):
+     как вызывается код, где ломается состояние/контракт, что видит пользователь. При изменении/добавлении
+     API/DX — примеры «было»/«стало». Нет примеров → ровно «n/a — <причина>»; иначе обязательны кодовый блок
+     и ссылка file:line. -->
 
 ## Находки
 
@@ -1239,14 +1278,6 @@ function validateReachabilityTable(
 
 // #region START_VALIDATE
 
-/** @purpose One schema violation found while validating a report dir; points at the offending file. */
-export type ValidateError = {
-  /** @purpose Path of the offending file */
-  file: string;
-  /** @purpose Human-readable violation description */
-  error: string;
-};
-
 const VALID_KINDS = new Set([
   'new-line-comment',
   'reply-to-thread',
@@ -1378,6 +1409,7 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
   // A dash/blank cell means "not applicable" — a no-candidate placeholder row is allowed.
   const isEmptyCell = (c: string) => c === '' || c === '—' || c === '-' || c === '–';
   const proofs = extractSection(body, 'Доказательства') ?? '';
+  let needsDiagram = false;
 
   for (const row of rows.slice(2)) {
     const cells = row
@@ -1385,7 +1417,7 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
       .slice(1, -1)
       .map((c) => c.trim());
     if (cells.every(isEmptyCell)) continue;
-    const [id, , , , axis, kind, severity, triage, locus, proof] = cells;
+    const [id, , , , axis, kind, severity, triage, locus, proof, example, scheme] = cells;
     if (id && !isEmptyCell(id)) {
       const bareId = id.replace(/^\[|\]$/g, '').trim();
       if (bareId && !proofs.includes(`[${bareId}]`)) {
@@ -1432,6 +1464,44 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
         error: 'blocker requires Доказательство=proven',
       });
     }
+    const cleanExample = (example ?? '').replace(/`/g, '').trim();
+    if (cleanExample === '' || isEmptyCell(cleanExample)) {
+      errors.push({
+        file: taskPath,
+        error: 'Пример (real file:line code example) is required for every candidate row',
+      });
+    } else if (!/^(?:\.{1,2}\/)?[\w@./-]+\.[A-Za-z][A-Za-z0-9]*:\d+$/.test(cleanExample)) {
+      errors.push({
+        file: taskPath,
+        error: `Пример must be a real file.ext:line code anchor, got: ${example}`,
+      });
+    }
+    const cleanScheme = (scheme ?? '').replace(/`/g, '').trim();
+    if (cleanScheme === '' || isEmptyCell(cleanScheme)) {
+      errors.push({
+        file: taskPath,
+        error: 'Схема (diagram reference or n/a — reason) is required for every candidate row',
+      });
+    } else if (/^n\/a/i.test(cleanScheme)) {
+      if (!/^n\/a\s*[—-]\s*\S/i.test(cleanScheme)) {
+        errors.push({ file: taskPath, error: `Схема n/a needs a reason: ${scheme}` });
+      }
+    } else {
+      if (!VALID_SCHEME_TOKENS.has(cleanScheme.toLowerCase())) {
+        errors.push({
+          file: taskPath,
+          error: `invalid Схема token: ${scheme} (expected a diagram type or 'n/a — <причина>')`,
+        });
+      }
+      needsDiagram = true;
+    }
+  }
+  if (needsDiagram && !hasClosedMermaidBlock(body) && extractPlantUmlBlocks(body).length === 0) {
+    errors.push({
+      file: taskPath,
+      error:
+        'candidate references a diagram, but the task contains no closed Mermaid/PlantUML block',
+    });
   }
 }
 
@@ -1578,6 +1648,61 @@ function validateGapTable(taskPath: string, body: string, errors: ValidateError[
   }
 }
 
+/**
+ * @purpose True when the text contains a closed non-diagram code fence (```ts/```json/…).
+ * @param text Markdown section body.
+ * @returns true when at least one real code block exists (mermaid/plantuml fences excluded).
+ */
+function hasRealCodeFence(text: string): boolean {
+  const re = /```([^\n]*)\n([\s\S]*?)```/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const lang = (m[1] ?? '').trim().toLowerCase();
+    if (lang === 'mermaid' || lang === 'plantuml') continue;
+    if ((m[2] ?? '').trim().length > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * @purpose True when the text contains a real repo path:line anchor (not URL/time).
+ * @param text Markdown section body.
+ * @returns true when at least one file.ext:line anchor exists.
+ */
+function hasRealCodeAnchor(text: string): boolean {
+  const re = /(?<![\w:/.-])(?:\.{1,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.[A-Za-z][A-Za-z0-9]*:\d+/g;
+  return re.test(text);
+}
+
+/** @purpose Allowed diagram-type tokens for the candidate scheme column. */
+const VALID_SCHEME_TOKENS = new Set([
+  'tree',
+  'c4',
+  'flowchart',
+  'sequence',
+  'sequencediagram',
+  'before-after',
+  'use-case',
+  'state',
+  'statediagram-v2',
+  'quadrant',
+  'quadrantchart',
+  'er',
+  'erdiagram',
+  'fishbone',
+  'defect-path',
+  'call-trace',
+  'state-diff',
+  'api-dx-diff',
+  'mermaid',
+  'plantuml',
+]);
+
+/** @purpose True when the section contains both before and after invocation examples. */
+function hasBeforeAfter(text: string): boolean {
+  return /было/i.test(text) && /стало/i.test(text);
+}
+
 function validateTaskFile(
   taskPath: string,
   stage: 'enriched' | 'filled',
@@ -1645,6 +1770,22 @@ function validateTaskFile(
     validateSectionFilled(taskPath, body, 'Доказательства', errors);
     validateSectionFilled(taskPath, body, 'Вердикт', errors);
     validateCandidatesTable(taskPath, body, errors);
+    const examples = extractSection(body, 'Примеры') ?? '';
+    validateSectionFilled(taskPath, body, 'Примеры', errors);
+    if (examples && !/^n\/a\b/i.test(examples)) {
+      if (!hasRealCodeFence(examples)) {
+        errors.push({
+          file: taskPath,
+          error: '## Примеры must contain a real code fence (not a diagram; or n/a — reason)',
+        });
+      }
+      if (!hasRealCodeAnchor(examples)) {
+        errors.push({
+          file: taskPath,
+          error: '## Примеры must anchor the code example with file.ext:line',
+        });
+      }
+    }
   }
   if (stage === 'filled' && (track === 'architecture' || track === 'review')) {
     validateSectionFilled(taskPath, body, 'Дубли', errors);
@@ -1661,6 +1802,9 @@ function validateTaskFile(
 
   if (findUnclosedMermaidBlock(body)) {
     errors.push({ file: taskPath, error: 'unclosed mermaid block' });
+  }
+  if (hasUnclosedPlantUmlBlock(body)) {
+    errors.push({ file: taskPath, error: 'unclosed plantuml block' });
   }
 
   pushStopWordErrors(taskPath, body, errors);
@@ -1752,12 +1896,43 @@ export function validateReviewReports(
       if (findUnclosedMermaidBlock(readme)) {
         errors.push({ file: readmePath, error: 'unclosed mermaid block' });
       }
-      if (!hasClosedMermaidBlock(readme)) {
+      if (!hasClosedMermaidBlock(readme) && extractPlantUmlBlocks(readme).length === 0) {
         errors.push({
           file: readmePath,
           error:
-            'no diagram: README must contain ≥1 ```mermaid block (## Архитектура — карта изменения, не проза; даже одна строка → минимальный граф)',
+            'no diagram: README must contain ≥1 diagram block (```mermaid or ```plantuml; ## Архитектура — карта изменения, не проза; даже одна строка → минимальный граф)',
         });
+      }
+      if (hasUnclosedPlantUmlBlock(readme)) {
+        errors.push({ file: readmePath, error: 'unclosed plantuml block' });
+      }
+      validateSectionFilled(readmePath, readme, 'API/DX', errors);
+      const apiDx = extractSection(readme, 'API/DX') ?? '';
+      if (apiDx && !/^n\/a\b/i.test(apiDx)) {
+        if (!hasRealCodeFence(apiDx)) {
+          errors.push({
+            file: readmePath,
+            error: '## API/DX must contain real «было/стало» code examples (or n/a — reason)',
+          });
+        }
+        if (!hasBeforeAfter(apiDx)) {
+          errors.push({
+            file: readmePath,
+            error: '## API/DX must label both «было» and «стало» invocation examples',
+          });
+        }
+        if (!hasRealCodeAnchor(apiDx)) {
+          errors.push({
+            file: readmePath,
+            error: '## API/DX examples must anchor real code with file.ext:line',
+          });
+        }
+        if (!hasClosedMermaidBlock(apiDx) && extractPlantUmlBlocks(apiDx).length === 0) {
+          errors.push({
+            file: readmePath,
+            error: '## API/DX must include the api-dx-diff diagram (```mermaid or ```plantuml)',
+          });
+        }
       }
       const arch = extractSection(readme, 'Архитектура') ?? '';
       if (!arch || /^<!--\s*FILL:/.test(arch)) {
@@ -1766,12 +1941,13 @@ export function validateReviewReports(
       validateSectionFilled(readmePath, readme, 'Поведение', errors);
       validateSectionFilled(readmePath, readme, 'Сценарии', errors);
       validateSectionFilled(readmePath, readme, 'Рост радиуса', errors);
+      validateSectionFilled(readmePath, readme, 'Исследование', errors);
       pushStopWordErrors(readmePath, readme, errors);
     }
   }
   // #endregion END_VALIDATE_README_DIAGRAM
 
-  return errors.length > 0 ? { ok: false, errors } : { ok: true };
+  return { ok: errors.length === 0, errors };
 }
 
 /** @purpose One deterministic quality check over a review report. */
@@ -2381,6 +2557,158 @@ export function buildReviewState(dir: string): ReviewState {
 
 // #endregion END_VALIDATE
 
+// #region START_VALIDATE_DESCRIPTION — durable MR description contract (author-handoff IX_DescriptionRewrite)
+const DESCRIPTION_FORBIDDEN: Array<{ re: RegExp; why: string }> = [
+  { re: /(?:^|\n)\s*(?:\*\*)?Состояние(?:\*\*)?:\s*/i, why: "live-UI state line 'Состояние:'" },
+  { re: /(?:^|\n)\s*(?:\*\*)?Проверки(?:\*\*)?:\s*/i, why: "live-UI checks line 'Проверки:'" },
+  { re: /(?:^|\n)\s*проверки:\s*(?:успешно|идут|упало|нет|да)/i, why: 'live pipeline status' },
+  { re: /\bpipeline\s*#?\d+/i, why: 'pipeline id' },
+  { re: /\bпайплайн\s*#?\d+/i, why: 'pipeline id' },
+  { re: /pipelines\/\d+/i, why: 'pipeline link/id' },
+  {
+    re: /\bpipeline\s*[:—-]\s*(?:passed|failed|running|success|успешно|упало|идут)/i,
+    why: 'live pipeline status',
+  },
+  {
+    re: /\bпайплайн\s*[:—-]\s*(?:passed|failed|running|успешно|упало|идут)/i,
+    why: 'live pipeline status',
+  },
+  { re: /(?:^|\n)\s*согласование:\s*/i, why: 'live approvals state' },
+  { re: /(?:^|\n)\s*конфликты:\s*(?:нет|есть)/i, why: 'live conflicts state' },
+  { re: /\b(?:approvals?|апрувы?)\s*[:—-]\s*\d+/i, why: 'live approvals count' },
+  {
+    re: /\b\d+\s+(?:файл(?:ов|а)?\s+изменен|коммит(?:ов|а)?\b|тест(?:ов|а)?\b)/i,
+    why: 'live UI count (files/commits/tests)',
+  },
+  { re: /\+\d+\s*[/,−-]\s*[−-]?\d+/, why: 'static diffstat (+N/−M)' },
+  { re: /\bchange\s+id\b/i, why: 'change id' },
+  { re: /\bhead\s+sha\b/i, why: 'live head SHA' },
+  { re: /\bhead\s+[0-9a-f]{7,40}\b/i, why: 'live head SHA' },
+];
+
+/**
+ * @purpose Validate one durable MR description body: structure + absence of live-UI data.
+ * @param body MR description markdown body.
+ * @returns List of validation errors; empty when the description is valid.
+ */
+export function validateDescriptionBody(body: string): string[] {
+  const errors: string[] = [];
+  const required: Array<{ name: string; aliases: string[]; allowNa: boolean }> = [
+    { name: 'Суть', aliases: ['Суть', 'TL;DR'], allowNa: false },
+    { name: 'Поведение', aliases: ['Поведение'], allowNa: false },
+    { name: 'Решения', aliases: ['Решения'], allowNa: false },
+    { name: 'Ограничения и риски', aliases: ['Ограничения и риски'], allowNa: false },
+    { name: 'Метрики и инсайды', aliases: ['Метрики и инсайды'], allowNa: true },
+    { name: 'Открытые вопросы', aliases: ['Открытые вопросы'], allowNa: true },
+    { name: 'API/DX', aliases: ['API/DX'], allowNa: true },
+  ];
+  for (const req of required) {
+    const sec = req.aliases.map((a) => extractSection(body, a)).find((v) => v !== null) ?? null;
+    if (sec === null) {
+      errors.push(`missing description section: ## ${req.name}`);
+      continue;
+    }
+    if (!sec || /^<!--\s*FILL:/.test(sec)) {
+      errors.push(`description section ## ${req.name} is empty`);
+    } else if (/^n\/a\b/i.test(sec)) {
+      if (!req.allowNa)
+        errors.push(`description section ## ${req.name} cannot be n/a — fill real content`);
+      else if (!/^n\/a\s*[—-]\s*\S/i.test(sec))
+        errors.push(`description section ## ${req.name} has n/a without a reason`);
+    }
+  }
+  const apiDx = extractSection(body, 'API/DX') ?? '';
+  if (apiDx && !/^n\/a\b/i.test(apiDx)) {
+    if (!hasRealCodeFence(apiDx)) {
+      errors.push('## API/DX must contain real «было/стало» code examples (or n/a — reason)');
+    }
+    if (!hasBeforeAfter(apiDx)) {
+      errors.push('## API/DX must label both «было» and «стало» invocation examples');
+    }
+    if (!hasRealCodeAnchor(apiDx)) {
+      errors.push('## API/DX examples must anchor real code with file.ext:line');
+    }
+    if (!hasClosedMermaidBlock(apiDx) && extractPlantUmlBlocks(apiDx).length === 0) {
+      errors.push('## API/DX must include the api-dx-diff diagram (```mermaid or ```plantuml)');
+    }
+  }
+  if (hasUnclosedPlantUmlBlock(body)) errors.push('unclosed plantuml block');
+  if (findUnclosedMermaidBlock(body)) errors.push('unclosed mermaid block');
+  for (const rule of DESCRIPTION_FORBIDDEN) {
+    if (rule.re.test(body)) errors.push(`forbidden live-UI data: ${rule.why}`);
+  }
+  return errors;
+}
+
+/** @purpose Extract fenced bodies from descriptions.md (4+ backtick markdown/text fences) or raw text. */
+function extractDescriptionBlocks(content: string): string[] {
+  const lines = content.split('\n');
+  const blocks: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const open = /^(\s*)(`{3,})(.*)$/.exec(lines[i]!);
+    if (!open) {
+      i += 1;
+      continue;
+    }
+    const fenceLen = open[2]!.length;
+    const lang = (open[3] ?? '').trim().toLowerCase();
+    const closeRe = new RegExp(`^\\s*\`{${fenceLen},}\\s*$`);
+    const buf: string[] = [];
+    let j = i + 1;
+    while (j < lines.length && !closeRe.test(lines[j]!)) {
+      buf.push(lines[j]!);
+      j += 1;
+    }
+    if (j < lines.length && (!lang || lang === 'markdown' || lang === 'md' || lang === 'text')) {
+      blocks.push(buf.join('\n'));
+    }
+    i = j + 1;
+  }
+  return blocks.length > 0 ? blocks : [content];
+}
+
+/**
+ * @purpose Validate descriptions.md (every fenced MR body) or a single body file.
+ * @param path Path to descriptions.md or a single description body file.
+ * @returns `{ ok, errors }` with file-scoped validation errors.
+ */
+export async function validateDescriptionsFile(
+  path: string
+): Promise<{ ok: boolean; errors: ValidateError[] }> {
+  let content: string;
+  try {
+    content = readFileSync(path, 'utf8');
+  } catch (cause) {
+    return {
+      ok: false,
+      errors: [
+        {
+          file: path,
+          error: `cannot read description file: ${cause instanceof Error ? cause.message : String(cause)}`,
+        },
+      ],
+    };
+  }
+  const blocks = extractDescriptionBlocks(content);
+  const errors: ValidateError[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const body = blocks[i]!;
+    const prefix = blocks.length > 1 ? `[body ${i + 1}] ` : '';
+    for (const err of validateDescriptionBody(body)) {
+      errors.push({ file: path, error: `${prefix}${err}` });
+    }
+    for (const f of await checkSpecMermaid(path, body)) {
+      errors.push({ file: path, error: `${prefix}${f.message}` });
+    }
+    for (const e of await checkSpecPlantUml(path, body)) {
+      errors.push({ file: path, error: `${prefix}${e.message}` });
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+// #endregion END_VALIDATE_DESCRIPTION
+
 // #region START_MAIN
 
 function resolveHeadSha(worktreePath: string): string {
@@ -2441,16 +2769,33 @@ async function runValidate(argv: string[], dir: string): Promise<number> {
   });
   let ok = result.ok;
   const errors: ValidateError[] = result.ok ? [] : [...result.errors];
-  // #region START_VALIDATE_MERMAID — syntax, not presence: README diagrams must parse via the real grammar.
+  // #region START_VALIDATE_DIAGRAMS — syntax, not presence: every Mermaid/PlantUML block in
+  // report artifacts must parse/render via the real engine (not a regex).
   if (stage === 'filled') {
-    const readmePath = join(dir, 'README.md');
-    if (existsSync(readmePath)) {
-      const findings = await checkSpecMermaid(readmePath, readFileSync(readmePath, 'utf8'));
+    const mdFiles: string[] = [];
+    const collectMd = (d: string, depth = 0): void => {
+      if (depth > 4 || !existsSync(d)) return;
+      for (const entry of readdirSync(d, { withFileTypes: true })) {
+        const fp = join(d, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === 'patches') continue;
+          collectMd(fp, depth + 1);
+        } else if (entry.name.endsWith('.md')) {
+          mdFiles.push(fp);
+        }
+      }
+    };
+    collectMd(dir);
+    for (const mdPath of mdFiles) {
+      const text = readFileSync(mdPath, 'utf8');
+      const findings = await checkSpecMermaid(mdPath, text);
       for (const f of findings) errors.push({ file: f.file, error: f.message });
-      if (findings.length > 0) ok = false;
+      const pumlErrors = await checkSpecPlantUml(mdPath, text);
+      for (const e of pumlErrors) errors.push({ file: e.file, error: e.message });
+      if (findings.length > 0 || pumlErrors.length > 0) ok = false;
     }
   }
-  // #endregion END_VALIDATE_MERMAID
+  // #endregion END_VALIDATE_DIAGRAMS
   console.info(JSON.stringify(ok ? { ok: true } : { ok: false, errors }));
   return ok ? 0 : 1;
 }
@@ -2883,6 +3228,9 @@ export async function run(): Promise<number> {
     console.info(
       '    npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate <dir> [--stage enriched|filled]'
     );
+    console.info(
+      '    npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate-description <file>'
+    );
     console.info('');
     console.info('  ' + b('Флаги:'));
     console.info('    --path <worktree>   Путь к git worktree (из ответа inbox-context)');
@@ -2897,6 +3245,9 @@ export async function run(): Promise<number> {
     console.info('    --stage <stage>     enriched|filled (default filled) — только с --validate');
     console.info(
       '    --require-spec      Требовать готовый spec.task.md (спека + граф) — только с --validate'
+    );
+    console.info(
+      '    --validate-description <file>  Проверить durable-описание MR (структура + запрет live-UI данных)'
     );
     console.info(
       '    --state-dir <dir>   Корень состояния, default ~/.gennady — только с --scaffold'
@@ -2927,6 +3278,12 @@ export async function run(): Promise<number> {
     return 0;
   }
 
+  const descriptionPath = getFlagValue(argv, '--validate-description');
+  if (descriptionPath) {
+    const result = await validateDescriptionsFile(descriptionPath);
+    console.info(JSON.stringify(result));
+    return result.ok ? 0 : 1;
+  }
   const validateDir = getFlagValue(argv, '--validate');
   if (hasFlag(argv, '--calibrate'))
     return runCalibrate(

@@ -1,9 +1,12 @@
 <AuthorHandoff keywords="agent-inbox author self-review handoff dev-agent artifacts rounds delta findings response mr-description" type="directive" ver="1.0">
   <Mission>
-    Loaded when `myRole=author`. AuthorMode analysis is unchanged (same battery, ladder, depth). The
-    OUTPUT contract changes: never print the fix-task, reply drafts, or MR-description body into chat.
-    Write artifacts, then give a short digest. The development agent is a separate session — it reads
-    ONLY the artifact file, never this chat.
+    Loaded when `myRole=author`. AuthorMode analysis AND the chat report are IDENTICAL to reviewer
+    mode: same battery, ladder, depth, canonical golden report skeleton and artifacts. The ONLY
+    difference is finalization: author hands the review results to the development agent and applies
+    the validated descriptions; reviewer posts findings to GitLab (and mentions a stale description
+    in the author DM rather than as a finding/thread). Never print the fix-task, reply drafts, or
+    MR-description body into chat — artifacts own them. The development agent is a separate session —
+    it reads ONLY the artifact file, never this chat.
 
     The artifacts are ROUND-BASED, not one-shot: reviewer comments arrive over time, findings grow,
     the development agent answers, the head SHA moves. Every run appends a round; nothing is
@@ -113,7 +116,9 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     «Отозвано при проверке» line). `triage`/`locus` are set from arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE; they are not changed
     retroactively — a re-classification is a new §6 row (`reclassified`, with the new token and
     reason). Patches live in `patches/<ID>.patch` next to `findings.md`; a patch that does not apply
-    to the current head is marked `stale` and is not handed over.
+    to the current head is marked `stale` and is not handed over. Every F-ID proof carries the real
+    code example (actual symbols + `file:line`, no pseudocode) and its diagram (`FindingShape` /
+    `CodeTiedVisuals`); validated report artifacts are the same as reviewer mode.
   </FindingsContract>
 
   <ResponseContract>
@@ -296,28 +301,45 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     5. **Descriptions.** Rewrite `descriptions.md` per current state (`IX_DescriptionRewrite`). If it
        already exists, treat it as the base (the operator may have edited a body) and carry those
        edits over unless they contradict the current diff.
-    6. **Report.** Chat digest — delta-oriented (see `IX_ChatOutput`), never the full task.
+    6. **Report.** The SAME canonical report as reviewer mode (see `IX_ChatOutput`; golden-chat-output);
+       delta-oriented on later rounds. Never the full task or fix procedure.
   </RoundProcedure>
 
   <DescriptionRewrite id="IX_DescriptionRewrite">
-    For EACH related MR: read the CURRENT description first, extract its essence (goal, decisions,
-    constraints worth keeping) and reuse it — do not rewrite from scratch, do not lose author intent.
-    Structure per `AX_MR_BODY_STRUCTURE`: product first (problem, who is affected, behaviour/UX
-    change, why now), THEN technical (one change-map Mermaid, architecture, scenarios, entities),
-    heavy parts folded into `&lt;details&gt;`; no static diffstat (`AX_MR_BODY_NO_STATIC_DIFFSTAT`).
-    The LAST line of the body is the factual state line — `**Состояние:** открыт/слит · проверки: … ·
-    согласование: … · конфликты: …` with real values, regenerated on every rewrite; any earlier
-    status sentence is dropped, and an icon never replaces the value (`AX_MR_BODY_STRUCTURE`).
-    One fenced block per MR in `descriptions.md`, headed by its ref. Apply via
-    `vcs-mr-edit --description …` as soon as the operator asks — apply the body, do NOT show it
-    first. `--dry-run` only when the operator explicitly asks to see the body before it goes live.
-    `--description` REPLACES the body: carry over the useful parts of the current text, never drop
-    content silently (a long operational log becomes a `<details>` block, it is not deleted).
+    For EACH related MR: read the CURRENT description first, extract its essence (problem, who is
+    affected, behaviour/UX, decisions, constraints, and any durable metrics/insights that are NOT
+    visible in GitLab UI) and reuse it — do not rewrite from scratch, do not lose author intent.
+    The description is a DURABLE product/engineering document (`AX_MR_BODY_STRUCTURE`) with the
+    validated sections: `## Суть` (or `## TL;DR`) — problem & who is affected; `## Поведение`;
+    `## Решения` — decisions & rejected alternatives; `## Ограничения и риски` — constraints, risks &
+    rollout; `## Метрики и инсайды` — durable metrics/benchmarks/insights not in UI (or `n/a —
+    <причина>`); `## Открытые вопросы` (or `n/a — <причина>`); `## API/DX` — real «было»/«стало»
+    examples + diagram (or `n/a — <причина>` if no API/DX changed). Heavy parts folded into
+    `&lt;details&gt;`; ONE orienting change-map diagram stays visible (Mermaid or PlantUML per
+    `visual-vocabulary`); changed/new API/DX includes real «было»/«стало» invocation examples with
+    `file:line` (`visual-vocabulary <CodeTiedVisuals>`). Remove live-UI data and static state
+    (`AX_MR_BODY_NO_STATIC_DIFFSTAT`): pipeline id/status/hash, test/job/commit counts, diffstat/file
+    tables, change id, approvals/conflicts/merge/open state, review-round tallies, and any
+    `**Состояние:**`/`**Проверки:**` line — no closing status line at all. The structure is a STEP with
+    a deterministic validator: run `inbox-review-plan --validate-description <file>` against every
+    rewritten body in `descriptions.md` (and fix failures) BEFORE applying it. One outer fence per MR
+    in `descriptions.md`, headed by its ref — use ````markdown` (4+ backticks) so nested ```ts/```mermaid
+    examples stay inside the body. Apply via `vcs-mr-edit --description …` as soon as the
+    operator asks — apply the validated body, do NOT show it first. `--dry-run` only when the operator
+    explicitly asks to see the body before it goes live. `--description` REPLACES the body: carry over
+    the useful parts of the current text, never drop content silently (a long operational log becomes
+    a `&lt;details&gt;` block, it is not deleted). Reviewer mode: if an author's MR description is
+    stale/inconsistent — do not create a finding or thread; mention it in the author DM summary.
   </DescriptionRewrite>
 
   <ChatOutput id="IX_ChatOutput">
-    Max ~10 lines of prose, delta-first; the copyable review-results block follows it. First round —
-    baseline counts; later rounds — what changed:
+    The author chat output is the SAME canonical report as reviewer mode — `arch-interrogation`
+    `OutputFormat` + `golden-chat-output.example.md` (header, change map, C4, behaviour, scenarios,
+    API/DX examples, entities, relationships/risks, verdicts, candidates, threads, checks, diagrams
+    in the probed chat medium). Do NOT replace it with a short digest. The ONLY difference is the
+    finalization block appended AFTER the report: the copyable review-results block below + the
+    artifact paths + the author-variant Ask. On later rounds start the report header with a
+    delta-first line (what changed since the previous round), keeping the same structure:
 
     ```
     MR !241 — R2 (delta): +1 находка · +1 тред · закрыто 2 · пайплайн 🟢 passed

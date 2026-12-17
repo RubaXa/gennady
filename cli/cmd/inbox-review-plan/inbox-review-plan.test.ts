@@ -60,8 +60,9 @@ function commitAll(dir: string, message: string): void {
 // #region START_VALIDATE_TEST_HELPERS — hand-built report-dir fixtures for --validate schema gate
 
 const CANDIDATES_HEADER =
-  '| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |';
-const CANDIDATES_SEPARATOR = '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
+  '| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство | Пример | Схема |';
+const CANDIDATES_SEPARATOR =
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
 
 function taskContent(
   opts: {
@@ -82,8 +83,9 @@ function taskContent(
     findings = 'Найдено N проблем.',
     proofs = '[C1] — proven: Путь foo.ts:10 → симптом; Условия: пустой вход; Контрпроверка: guard не найден.',
     verdict = 'Одобрено.',
-    candidatesRow = '| C1 | foo.ts | 10 | пример проблемы | NAT | suggestion | minor | point-fix | — | proven |',
-    mermaidBlock = '',
+    candidatesRow = '| C1 | foo.ts | 10 | пример проблемы | NAT | suggestion | minor | point-fix | — | proven | foo.ts:10 | defect-path |',
+    mermaidBlock = '\n```mermaid\nflowchart LR\n  A --> B\n```',
+    examples = 'n/a — поведенческих изменений нет.',
   } = opts;
 
   return `---
@@ -118,6 +120,10 @@ n/a — тривиальное изменение без архитектурн�
 ## Архитектурные тезисы
 
 n/a — архитектурных проблем нет.
+
+## Примеры
+
+${examples}
 
 ## Находки
 
@@ -176,6 +182,10 @@ flowchart TD
 
 n/a — тривиально
 
+## API/DX
+
+n/a — публичный API не менялся.
+
 ## Сценарии
 
 n/a — тривиально
@@ -183,6 +193,10 @@ n/a — тривиально
 ## Рост радиуса
 
 n/a — прироста нет.
+
+## Исследование
+
+n/a — ресерч не проводился.
 
 ## Вердикты
 
@@ -769,7 +783,7 @@ describe('inbox-review-plan --validate', () => {
   it('SPEC axis (spec drift) is a valid candidate axis', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | код новее документа | SPEC | new-line-comment | minor | point-fix | — | proven |',
+        '| C1 | foo.ts | 10 | код новее документа | SPEC | new-line-comment | minor | point-fix | — | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -832,7 +846,7 @@ describe('inbox-review-plan --validate', () => {
   it('Candidates row with unknown Kind token → invalid Kind token error', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | NAT | typo-fix | minor | point-fix | — | proven |',
+        '| C1 | foo.ts | 10 | issue | NAT | typo-fix | minor | point-fix | — | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -846,7 +860,9 @@ describe('inbox-review-plan --validate', () => {
   });
 
   it('dash-only placeholder candidate row → no invalid-token error (means "no candidates")', () => {
-    const { dir } = setupReportDir({ candidatesRow: '| — | — | — | — | — | — | — | — | — | — |' });
+    const { dir } = setupReportDir({
+      candidatesRow: '| — | — | — | — | — | — | — | — | — | — | foo.ts:10 | defect-path |',
+    });
     try {
       const r = runValidate(dir);
       const result = JSON.parse(r.stdout.trim());
@@ -864,7 +880,7 @@ describe('inbox-review-plan --validate', () => {
   it('Candidates row with unknown Ось token → invalid Ось token error', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | ZZZ | suggestion | minor | point-fix | — | proven |',
+        '| C1 | foo.ts | 10 | issue | ZZZ | suggestion | minor | point-fix | — | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -879,7 +895,8 @@ describe('inbox-review-plan --validate', () => {
 
   it('Candidates row with unknown Разбор token → invalid Разбор token error', () => {
     const { dir } = setupReportDir({
-      candidatesRow: '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | maybe | — | proven |',
+      candidatesRow:
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | maybe | — | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -894,7 +911,8 @@ describe('inbox-review-plan --validate', () => {
 
   it('Candidates row with empty Разбор → required error', () => {
     const { dir } = setupReportDir({
-      candidatesRow: '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | — | — | proven |',
+      candidatesRow:
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | — | — | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -910,7 +928,7 @@ describe('inbox-review-plan --validate', () => {
   it('arch-suspect without Локус → requires non-empty Локус error', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | LAYER | suggestion | major | arch-suspect | — | proven |',
+        '| C1 | foo.ts | 10 | issue | LAYER | suggestion | major | arch-suspect | — | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -930,7 +948,7 @@ describe('inbox-review-plan --validate', () => {
   it('arch-suspect with Локус → valid', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | LAYER | suggestion | major | arch-suspect | src/boundary.ts | proven |',
+        '| C1 | foo.ts | 10 | issue | LAYER | suggestion | major | arch-suspect | src/boundary.ts | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -946,7 +964,7 @@ describe('inbox-review-plan --validate', () => {
   it('refuted candidate → forbidden, move to refuted section', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | point-fix | — | refuted |',
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | point-fix | — | refuted | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -965,7 +983,7 @@ describe('inbox-review-plan --validate', () => {
   it('blocker with plausible proof → blocker requires proven', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | NAT | suggestion | blocker | point-fix | — | plausible |',
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | blocker | point-fix | — | plausible | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -983,7 +1001,8 @@ describe('inbox-review-plan --validate', () => {
 
   it('missing proof token → Доказательство required', () => {
     const { dir } = setupReportDir({
-      candidatesRow: '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | point-fix | — | — |',
+      candidatesRow:
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | point-fix | — | — | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -1000,7 +1019,7 @@ describe('inbox-review-plan --validate', () => {
   it('unknown proof token → invalid Доказательство token', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | point-fix | — | maybe |',
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | point-fix | — | maybe | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -1017,7 +1036,7 @@ describe('inbox-review-plan --validate', () => {
   it('unknown severity token → invalid Важность token', () => {
     const { dir } = setupReportDir({
       candidatesRow:
-        '| C1 | foo.ts | 10 | issue | NAT | suggestion | critical | point-fix | — | proven |',
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | critical | point-fix | — | proven | foo.ts:10 | defect-path |',
     });
     try {
       const r = runValidate(dir);
@@ -1285,6 +1304,10 @@ ${conformance}
 
 n/a — архитектурных проблем нет.
 
+## Примеры
+
+n/a — примеров нет.
+
 ## Находки
 
 Найдено 0 проблем.
@@ -1394,6 +1417,10 @@ ${reachability}
 ## Почему тесты не поймали
 
 ${gap}
+
+## Примеры
+
+n/a — примеров нет.
 
 ## Находки
 
@@ -1535,3 +1562,189 @@ describe('inbox-review-plan --validate reachability gate', () => {
   });
 });
 // #endregion END_REACHABILITY_GATE_TESTS
+
+describe('inbox-review-plan --validate-description and code-tied requirements', () => {
+  it('valid durable description passes; live-UI state line and missing sections fail', async () => {
+    const { validateDescriptionBody } = await import('./inbox-review-plan.cmd.ts');
+    const valid = `## Суть
+
+Добавлен кэш сессий.
+
+## Поведение
+
+Сессия переживает рестарт.
+
+## Решения
+
+Выбран Redis вместо памяти.
+
+## Ограничения и риски
+
+Нужен внешний Redis.
+
+## Метрики и инсайды
+
+n/a — данных вне UI нет.
+
+## Открытые вопросы
+
+n/a — вопросов нет.
+
+## API/DX
+
+n/a — публичный API не менялся.
+`;
+    assert.deepStrictEqual(validateDescriptionBody(valid), []);
+    const bad = valid + '\n**Состояние:** открыт · проверки: успешно (pipeline 12345)\n';
+    assert.ok(validateDescriptionBody(bad).some((e) => /live-UI/.test(e)));
+    const missing = '## Суть\n\nКоротко.\n';
+    assert.ok(validateDescriptionBody(missing).some((e) => /missing description section/.test(e)));
+  });
+
+  it('candidate without Пример/Схема fails; task without Примеры fails', () => {
+    const { dir } = setupReportDir({
+      candidatesRow:
+        '| C1 | foo.ts | 10 | issue | NAT | suggestion | minor | point-fix | — | proven | — | — |',
+    });
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(result.errors.some((e: { error: string }) => /Пример/.test(e.error)));
+      assert.ok(result.errors.some((e: { error: string }) => /Схема/.test(e.error)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const { dir: dir2 } = setupReportDir({ examples: '<!-- FILL: agent -->' });
+    try {
+      const r2 = runValidate(dir2);
+      assert.notStrictEqual(r2.status, 0);
+      const result2 = JSON.parse(r2.stdout.trim());
+      assert.ok(result2.errors.some((e: { error: string }) => /Примеры/.test(e.error)));
+    } finally {
+      rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+
+  it('README API/DX requires real examples + diagram or explicit n/a', () => {
+    const readme = VALID_README.replace(
+      '## API/DX\n\nn/a — публичный API не менялся.',
+      '## API/DX\n\nДобавлен `create(meta, opts)` в `src/api.ts:12`.'
+    );
+    const { dir } = setupReportDir({}, 'abc1234', readme);
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(result.errors.some((e: { error: string }) => /API\/DX/.test(e.error)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('description validator edge cases', () => {
+  it('rejects n/a in content-bearing sections and allows it only in metrics/questions/API/DX', async () => {
+    const { validateDescriptionBody } = await import('./inbox-review-plan.cmd.ts');
+    const body = `## Суть
+
+n/a — нет
+
+## Поведение
+
+n/a — нет
+
+## Решения
+
+n/a — нет
+
+## Ограничения и риски
+
+n/a — нет
+
+## Метрики и инсайды
+
+n/a — нет данных вне UI.
+
+## Открытые вопросы
+
+n/a — вопросов нет.
+
+## API/DX
+
+n/a — API не менялся.
+`;
+    const errors = validateDescriptionBody(body);
+    assert.ok(errors.some((e) => /## Суть cannot be n\/a/.test(e)));
+    assert.ok(errors.some((e) => /## Поведение cannot be n\/a/.test(e)));
+    assert.ok(!errors.some((e) => /## Метрики и инсайды cannot/.test(e)));
+  });
+
+  it('parses nested fences in descriptions.md and validates diagrams in --validate-description', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'inbox-desc-'));
+    try {
+      const file = join(dir, 'descriptions.md');
+      const body = `## Суть
+
+Добавлен API.
+
+## Поведение
+
+Меняется вызов.
+
+## Решения
+
+Новый параметр.
+
+## Ограничения и риски
+
+Обратная совместимость.
+
+## Метрики и инсайды
+
+n/a — данных вне UI нет.
+
+## Открытые вопросы
+
+n/a — вопросов нет.
+
+## API/DX
+
+Было: \`src/api.ts:12\`
+
+\`\`\`ts
+create(meta);
+\`\`\`
+
+Стало: \`src/api.ts:14\`
+
+\`\`\`ts
+create(meta, opts);
+\`\`\`
+
+\`\`\`mermaid
+flowchart LR
+  A --> B
+\`\`\`
+`;
+      writeFileSync(file, '## MR 1\n\n`````markdown\n' + body + '\n`````\n');
+      const good = runPlan(['--validate-description', file]);
+      assert.strictEqual(good.status, 0, good.stdout);
+      writeFileSync(
+        file,
+        '## MR 1\n\n`````markdown\n' + body.replace('A --> B', 'A -->') + '\n`````\n'
+      );
+      const bad = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(bad.status, 0);
+      assert.ok(
+        JSON.parse(bad.stdout.trim()).errors.some((e: { error: string }) =>
+          /mermaid/i.test(e.error)
+        )
+      );
+      const missing = runPlan(['--validate-description', join(dir, 'missing.md')]);
+      assert.notStrictEqual(missing.status, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

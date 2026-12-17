@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { VcsGitlabClient } from '../../../services/vcs-client/gitlab/vcs-gitlab-client.ts';
 import { VcsGithubClient } from '../../../services/vcs-client/github/vcs-github-client.ts';
 import type { VcsClient } from '../../../services/vcs-client/abstract/vcs-client.ts';
+import { checkSpecMermaid } from '../../../shared/sdd/mermaid-check.ts';
+import { checkSpecPlantUml } from '../../../shared/sdd/plantuml-check.ts';
 import type { VcsDiscussionPosition } from '../../../services/vcs-client/abstract/vcs-client-merge-discussions.ts';
 import { parseArgs } from '../../../shared/common/parse-args.ts';
 import { style } from '../../../shared/common/style.ts';
@@ -38,7 +40,23 @@ type ReplyItem = {
   noteId?: string;
   /** @purpose Delete the note or the entire discussion | @invariant Requires noteId (delete note) or discussionId (delete entire thread) */
   delete?: boolean;
+  /** @purpose Optional detail replies posted into the newly created discussion (cluster root + details) | @invariant Only valid on a new discussion (no discussionId/noteId/delete/resolve) */
+  replies?: Array<string | { body: string }>;
 };
+
+/** @purpose Extract the created discussion id from a provider response (GitLab: {id, ...}). */
+function extractDiscussionId(created: unknown): string | null {
+  if (!created || typeof created !== 'object') return null;
+  const obj = created as Record<string, unknown>;
+  const id = obj.id ?? obj.discussionId ?? obj.discussion_id;
+  return typeof id === 'string' && id.length > 0 ? id : typeof id === 'number' ? String(id) : null;
+}
+
+/** @purpose Normalize one cluster reply to its body, auto-prepending the bot prefix. */
+function normalizeClusterReply(reply: string | { body: string }): string {
+  const body = typeof reply === 'string' ? reply : reply.body;
+  return body.startsWith('🤖') ? body : `🤖 ${body}`;
+}
 
 /**
  * @purpose Compose a ```suggestion:-A+B code block from suggestion text and range.
@@ -80,7 +98,8 @@ function resolveBody(it: ReplyItem): string {
 function validateReplyItems(
   items: ReplyItem[],
   discussions: unknown[] | null,
-  diffPaths: string[] | null
+  diffPaths: string[] | null,
+  provider: string = 'gitlab'
 ): Array<{ index: number; error: string }> | null {
   const errors: Array<{ index: number; error: string }> = [];
   const validIds = new Set(
@@ -90,6 +109,43 @@ function validateReplyItems(
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
+
+    // #region START_VALIDATE_CLUSTER — cluster root + detail replies shape
+    if (it.replies !== undefined) {
+      if (!Array.isArray(it.replies) || it.replies.length === 0) {
+        errors.push({ index: i, error: 'replies must be a non-empty array of detail bodies' });
+        continue;
+      }
+      if (it.discussionId || it.noteId || it.delete || it.resolve !== undefined) {
+        errors.push({
+          index: i,
+          error:
+            'replies are only valid on a new discussion (no discussionId/noteId/delete/resolve)',
+        });
+        continue;
+      }
+      if (provider !== 'gitlab') {
+        errors.push({
+          index: i,
+          error: `cluster replies are unsupported for provider "${provider}" (GitLab discussions only)`,
+        });
+        continue;
+      }
+      const missingBody = it.replies.find((r) =>
+        typeof r === 'string'
+          ? r.trim().length === 0
+          : !r || typeof r.body !== 'string' || r.body.trim().length === 0
+      );
+      if (missingBody !== undefined) {
+        errors.push({ index: i, error: 'every cluster reply must have a non-empty body' });
+        continue;
+      }
+      if (!it.body || it.body.trim().length === 0) {
+        errors.push({ index: i, error: 'cluster root body is required' });
+        continue;
+      }
+    }
+    // #endregion END_VALIDATE_CLUSTER
 
     // #region START_AUTO_PREPEND_BOT_PREFIX — check 1: body без 🤖 → авто-дописать
     if (it.body && !it.body.startsWith('🤖')) {
@@ -147,6 +203,35 @@ function validateReplyItems(
   }
 
   return errors.length > 0 ? errors : null;
+}
+
+/**
+ * @purpose Validate Mermaid/PlantUML blocks in every outgoing body/reply before POST.
+ * @param items Reply items to validate.
+ * @returns Errors with the item index and file-scoped diagram message; empty when all diagrams are valid.
+ * @sideEffect Parses Mermaid; render-checks PlantUML via the configured GitLab endpoint when present.
+ */
+async function validateReplyDiagrams(
+  items: ReplyItem[]
+): Promise<Array<{ index: number; error: string }>> {
+  const errors: Array<{ index: number; error: string }> = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const bodies: string[] = [];
+    if (typeof it.body === 'string') bodies.push(it.body);
+    if (Array.isArray(it.replies)) {
+      for (const rep of it.replies) bodies.push(typeof rep === 'string' ? rep : rep.body);
+    }
+    for (const body of bodies) {
+      if (!/```(?:mermaid|plantuml)\b/i.test(body)) continue;
+      const mermaidErrors = await checkSpecMermaid(`item[${i}]`, body);
+      const plantumlErrors = await checkSpecPlantUml(`item[${i}]`, body);
+      for (const e of [...mermaidErrors, ...plantumlErrors]) {
+        errors.push({ index: i, error: e.message });
+      }
+    }
+  }
+  return errors;
 }
 
 type MainOpts = {
@@ -270,6 +355,7 @@ export async function main(opts: MainOpts = {}): Promise<{
     if (x.resolve !== undefined) {
       return typeof x.discussionId === 'string' && x.discussionId.length > 0;
     }
+    if (x.replies !== undefined) return true;
     const hasBody = typeof x.body === 'string' && x.body.length > 0;
     const hasSuggestion =
       typeof x.suggestion === 'string' && x.suggestion.length > 0 && !!x.position;
@@ -291,9 +377,11 @@ export async function main(opts: MainOpts = {}): Promise<{
         ? it.delete
           ? 'delete-discussion'
           : 'reply'
-        : it.position
-          ? 'line'
-          : 'discussion';
+        : it.replies && it.replies.length > 0
+          ? 'cluster'
+          : it.position
+            ? 'line'
+            : 'discussion';
 
   // #region START_RESOLVE_VCS_CONTEXT
   const vcsContext = opts.vcsContext;
@@ -310,6 +398,7 @@ export async function main(opts: MainOpts = {}): Promise<{
 
   let vcs: VcsClient | null = null;
   let hostInfo = '';
+  const provider = vcsContext?.provider ?? (/github/i.test(host) ? 'github' : 'gitlab');
   if (!dryRun) {
     if (!token) {
       console.error(style.redBright.bold('✖ Ошибка:'), 'Не найден токен доступа.');
@@ -325,7 +414,6 @@ export async function main(opts: MainOpts = {}): Promise<{
       );
       return { ok: false, sent: 0, failed: 0, code: 1 };
     }
-    const provider = vcsContext?.provider ?? (/github/i.test(host) ? 'github' : 'gitlab');
     const baseUrl =
       opts.baseUrl ?? (provider === 'github' ? 'https://api.github.com' : `https://${host}/api/v4`);
     vcs =
@@ -356,10 +444,12 @@ export async function main(opts: MainOpts = {}): Promise<{
       // failure mode: getChanges unavailable or network failure → skip check 4
     }
 
-    const validationErrors = validateReplyItems(items, discussions, diffPaths);
-    if (validationErrors) {
+    const validationErrors = validateReplyItems(items, discussions, diffPaths, provider);
+    const diagramErrors = await validateReplyDiagrams(items);
+    const allErrors = [...(validationErrors ?? []), ...diagramErrors];
+    if (allErrors.length > 0) {
       console.error(style.redBright.bold('✖ Ошибка:'), 'INVALID_ARGS');
-      for (const err of validationErrors) {
+      for (const err of allErrors) {
         console.error(style.gray(`  [${err.index}] ${err.error}`));
       }
       return {
@@ -368,7 +458,7 @@ export async function main(opts: MainOpts = {}): Promise<{
         failed: 0,
         code: 1,
         error: 'INVALID_ARGS',
-        detail: JSON.stringify(validationErrors),
+        detail: JSON.stringify(allErrors),
       };
     }
   }
@@ -433,6 +523,11 @@ export async function main(opts: MainOpts = {}): Promise<{
         console.info(
           `${style.blue('[DRY]')} ${style.gray(`${kindOf(it)}:${tag}`)} → ${resolveBody(it).slice(0, 80)}`
         );
+        if (it.replies && it.replies.length > 0) {
+          console.info(
+            `${style.blue('[DRY]')} ${style.gray(`cluster:${tag}`)} → ${it.replies.length} detail replies`
+          );
+        }
       }
       // #endregion END_DRY_RUN_RESOLVE
       sent += 1;
@@ -548,6 +643,58 @@ export async function main(opts: MainOpts = {}): Promise<{
       continue;
     }
     // #endregion END_RESOLVE_ONLY
+
+    // #region START_POST_CLUSTER — create root discussion, then post detail replies into it
+    if (it.replies && it.replies.length > 0) {
+      try {
+        const created = await vcs!.MergeDiscussions!.createDiscussion({
+          project,
+          iid: String(iid),
+          body: resolveBody(it),
+          position: it.position,
+        });
+        const discussionId = extractDiscussionId(created);
+        if (!discussionId) {
+          console.error(
+            `${style.redBright('✖')} ${style.gray(`cluster:${tag}`)} provider did not return a discussionId`
+          );
+          failed += 1;
+          continue;
+        }
+        sent += 1;
+        let replyFailures = 0;
+        for (let idx = 0; idx < it.replies.length; idx++) {
+          const replyBody = normalizeClusterReply(it.replies[idx]!);
+          try {
+            await vcs!.MergeDiscussions!.addNote({
+              project,
+              iid: String(iid),
+              discussionId,
+              body: replyBody,
+            });
+            sent += 1;
+          } catch (replyErr) {
+            replyFailures += 1;
+            failed += 1;
+            console.error(
+              `${style.redBright('✖')} ${style.gray(`cluster:${tag} reply#${idx + 1}`)} ${(replyErr as Error).message ?? String(replyErr)}`
+            );
+          }
+        }
+        if (replyFailures === 0) {
+          console.info(
+            `${style.green('✔')} ${style.gray(`cluster:${tag}`)} → discussion ${discussionId} + ${it.replies.length} replies`
+          );
+        }
+      } catch (e) {
+        console.error(
+          `${style.redBright('✖')} ${style.gray(`cluster:${tag}`)} ${(e as Error).message ?? String(e)}`
+        );
+        failed += 1;
+      }
+      continue;
+    }
+    // #endregion END_POST_CLUSTER
 
     // #region START_POST_NOTE — reply or new discussion, optionally followed by resolve
     try {

@@ -93,12 +93,18 @@ if (restArgs.some((a) => helpFlags.has(a))) {
       helpLoaded = true;
       break;
     case 'inbox-review-plan':
-      console.info('gennady inbox-review-plan — детерминированный план ревью MR');
+      console.info('gennady inbox-review-plan — детерминированный план ревью MR и валидаторы отчёта');
       console.info(
         '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree> --base <sha>'
       );
       console.info(
-        '  Возвращает ReviewPlan { barrier: docs, tracks[], groups[] } — docs-барьер, затем параллельные группы A/B/C; фиксированный порядок внутри групп.'
+        '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate <dir> [--stage enriched|filled]'
+      );
+      console.info(
+        '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate-description <file>'
+      );
+      console.info(
+        '  Возвращает ReviewPlan { barrier: docs, tracks[], groups[] } — docs-барьер, затем параллельные группы A/B/C; валидаторы проверяют структуру, примеры кода, Mermaid/PlantUML и durable-описание.'
       );
       helpLoaded = true;
       break;

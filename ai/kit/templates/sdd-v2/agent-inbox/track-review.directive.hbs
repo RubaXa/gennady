@@ -78,7 +78,7 @@
       - **nodes = touched components/entities** (not raw files), each annotated with its file(s) and change type (🆕 added / ✏️ modified / 🗑️ deleted / ↪︎ renamed);
       - **greyed context nodes = existing neighbors** this change plugs into or depends on, so blast-radius is visible;
       - **one caption line = the intent** ("что произошло: …"), harvested per `AX_RECONSTRUCT_RATIONALE`.
-      Diagram type per `visual-vocabulary.directive.xml` (C4-style / flowchart), medium per `AX_VISUAL_TRANSPORT` (widget in chat, Mermaid in GitLab), discipline ≤7 nodes. **Unconditional — even a one-line change gets a minimal map** (the touched node + its neighbors + "косметика/no blast-radius" caption); that minimal map IS the review answer for a trivial change. The bare file tree is still produced as a secondary index (which files, how deep to dig, which tracks) but is NOT the headline and NOT the only visual.
+      Diagram type per `visual-vocabulary.directive.xml` (C4-style / flowchart), medium per `AX_VISUAL_TRANSPORT` (probed visual tool or Mermaid in chat; Mermaid/PlantUML in GitLab), discipline ≤7 nodes. **Unconditional — even a one-line change gets a minimal map** (the touched node + its neighbors + "косметика/no blast-radius" caption); that minimal map IS the review answer for a trivial change. The bare file tree is still produced as a secondary index (which files, how deep to dig, which tracks) but is NOT the headline and NOT the only visual.
 
       The change map is only the FIRST rung — it answers "what changed", not "where it sits / how it works / why". A report whose only visual is the change map (or a bare file tree) is incomplete: comprehension needs the full ladder — see `AX_COMPREHENSION_LADDER`.
     </Axiom>
@@ -128,11 +128,39 @@
     </Axiom>
 
     <Axiom id="AX_VISUAL_TRANSPORT">
-      Belief about the medium — NOT a procedure. "Visualised" means the operator SEES the diagram, not that a diagram string exists; a finding is shown in whatever form the destination can actually RENDER. The executable procedure (probe for the tool, pick the medium, declare the choice) lives in STEP_6 action 0 — this axiom only states what is true so the step can act on it.
-      - **Chat is the destination:** when an interactive widget tool is present, it IS the medium — relational diagrams are rendered with it, not described. Plain-text ASCII/emoji is the FALLBACK, used only when no widget tool exists — never the default chosen because it is easier or because the example happens to show it. Mermaid fenced blocks and raw SVG are markup a chat client cannot draw → never sent to chat.
-      - **GitLab is the destination:** Mermaid is the medium (GitLab renders it natively); ASCII and widget output do not survive there. Posting format is owned by `posting-rules.directive.xml`, never handled inline here.
-      A diagram delivered in the wrong transport — ASCII chosen while a widget tool exists, Mermaid sent to chat, ASCII posted to GitLab — is invalid output. Diagrams stay ≤7 nodes in every transport.
+      Belief about the medium — NOT a procedure. "Visualised" means the operator SEES the diagram, not that a diagram string exists; a finding is shown in whatever form the destination can actually RENDER. The executable procedure (probe the host's real capabilities, pick the medium, declare the choice) lives in STEP_6 action 0 and `visual-vocabulary.directive.xml` `DiagramEngineSelection`.
+      - **Chat is the destination:** the agent runs primarily in desktop apps (OpenCode Desktop, Claude Desktop/Cowork, Codex desktop). Probe the actual tool list for visual tools by name/description/capability (show_widget / visualize / render_diagram / diagram / chart / artifact / canvas) — any such tool that is installed/present IS the medium and must be used. Otherwise, desktop apps render ```mermaid fences natively — Mermaid in a fenced chat block is a first-class medium. If the actual surface has neither a visual tool nor a confirmed Mermaid renderer (e.g. a terminal/TUI or an unknown client) → ASCII/emoji fallback and state why; ASCII while a renderer exists = defect. Do not hardcode a vendor tool name and do not require MCP Apps/experimental flags. Raw SVG/HTML never goes to chat unless a probed tool renders it.
+      - **GitLab is the destination:** Mermaid and PlantUML are the media (choose per `visual-vocabulary.directive.xml` `DiagramEngineSelection`; GitHub — Mermaid only); validate every block via `inbox-review-plan --validate` before posting. ASCII and widget output do not survive there. Posting format is owned by `posting-rules.directive.xml`, never handled inline here.
+      A diagram delivered in the wrong transport — ASCII chosen while a visual tool or Mermaid renderer exists, raw SVG sent to a non-rendering chat, ASCII posted to GitLab, or an unvalidated/broken diagram — is invalid output. Diagrams stay ≤7 nodes in every transport.
     </Axiom>
+
+    <Section id="CodeTiedVisuals">
+      This is a STEP requirement, enforced deterministically by `inbox-review-plan --validate`. When the
+      MR changes or introduces a public API / contract / DX surface (exported signature, HTTP/RPC
+      endpoint, config key, CLI flag, event, hook, UI contract, data model): the report carries real
+      invocation examples — actual call sites / imports / payloads from the repo or diff, «было» and
+      «стало», each with `file:line` and real symbols (no pseudocode). Every finding tied to that
+      surface (API / behaviour / state / contract) carries its own real example of how the code is
+      called and where it breaks — real names and a `file:line` anchor, not `foo()/bar()` — plus its
+      diagram (`call-trace`, `api-dx-diff`, `state-diff`, or `defect-path`). Candidate table columns
+      `Пример` and `Схема` are validated; an empty/placeholder cell fails validation.
+      `n/a — <причина>` is allowed only where stated (no API/DX change; non-relational single
+      judgement needs its reason). No pseudo-code.
+    </Section>
+
+    <Section id="DiagramEngineSelection">
+      GitLab renders both Mermaid and PlantUML; PlantUML is available by default on the GitLab
+      destination (if a particular instance lacks it, validation fails and the block is converted to
+      Mermaid). Mermaid — default for single-idea schemas (`flowchart`, `sequenceDiagram`,
+      `stateDiagram-v2`, `erDiagram`, `quadrantChart`). PlantUML — when the intent needs one combined
+      image that Mermaid lays out poorly: combined before→after / `api-dx-diff`, diff highlighting,
+      rich sequence (`group`/`alt`/`opt`/`activate`/`note`), deployment/component with nested
+      boundaries, activity/swimlanes, complex `call-trace`. Chat — Mermaid (or the host's probed visual
+      tool); PlantUML is not sent to chat unless the host actually renders it. GitHub — Mermaid only.
+      Validation is mandatory for every generated diagram in both engines before it is shown or posted
+      (`inbox-review-plan --validate`: real Mermaid parser + PlantUML render-check); a broken diagram
+      blocks synthesis/posting.
+    </Section>
 
     <Axiom id="AX_CHECKLIST_HYGIENE">
       The battery is applied per entity but the operator never sees 30 raw checks. DO-CONFIRM, not READ-DO: report each axis as a confirmation outcome (`confirmed` / `flagged`), surfacing only killer items — things tools cannot see (hidden coupling, a simpler overlooked design, a duplicated concept, a leaked responsibility, a dual-write). Drop anything a linter/compiler already catches. Scope the pass to the change set; do not interrogate untouched code.
@@ -335,10 +363,10 @@
       <Goal>Emit the helicopter-view report.</Goal>
       <Precondition>
         **STEP_6 action 0 — transport decision, performed BEFORE any output. This step OWNS the procedure; `AX_VISUAL_TRANSPORT` is its rationale, not its substitute.**
-        1. Name the destination: **chat** (operator reads in Claude/terminal) or **GitLab** (posting to MR).
-        2. IF chat → actively probe the environment for a widget tool (`mcp__visualize__show_widget` or an equivalent viz skill). Tool present → you MUST render relational diagrams with it; tool genuinely absent → ASCII/emoji-icons. ASCII is the fallback, never the default chosen for convenience or copied from the example. Mermaid/SVG never go to chat.
-        3. IF GitLab → LOAD `ai/directives/agent-inbox/posting-rules.directive.xml`; it governs all diagram conversion and posting format. This directive never posts inline.
-        4. **Declare the decision as the first visible line, stating whether a widget tool was found:** «Вывод: чат, widget (инструмент найден)» / «Вывод: чат, ASCII (виджет недоступен)» / «Постинг: GitLab, Mermaid». This declaration is mandatory output; its absence is a SelfCheck failure.
+        1. Name the destination: **chat** (operator desktop app; terminal/TUI only as a fallback surface) or **GitLab** (posting to MR).
+        2. IF chat → actively probe the actual tool list for a rich visual tool by capability/description (show_widget, visualize, render_diagram, diagram, chart, artifact, canvas — whatever the desktop host exposes; do not require a fixed `mcp__*` name and do not assume MCP Apps/experimental flags). Tool present and installed → you MUST render relational diagrams with it. Otherwise the desktop chat renders ```mermaid fences natively → emit a Mermaid block. If the actual surface has neither a visual tool nor a confirmed Mermaid renderer → ASCII/emoji fallback and state why. Never send raw SVG/HTML unless a probed tool renders it.
+        3. IF GitLab → LOAD `ai/directives/agent-inbox/posting-rules.directive.xml` and `visual-vocabulary.directive.xml`; choose Mermaid vs PlantUML per `DiagramEngineSelection`, validate every block (`inbox-review-plan --validate`), then post. This directive never posts inline.
+        4. **Declare the decision as the first visible line:** «Вывод: чат, <medium> (инструмент/рендер найден: …)» / «Вывод: чат, ASCII (визуального инструмента и Mermaid-рендера нет)» / «Постинг: GitLab, Mermaid/PlantUML». This declaration is mandatory output; its absence is a SelfCheck failure.
        </Precondition>
        <Action>
         1. Choose visual transport per the destination check above (see Precondition). Per `AX_VISUALIZE_WHEN_RELATIONAL`: relational findings → picture; single judgements → prose. Per `AX_SCANNABLE_OUTPUT`: use emoji verdict icons (✅⚠️❌) and risk colours (🟢🟡🔴).
@@ -355,7 +383,7 @@
          **После сборки отчёта, перед отправкой оператору — пройди этот список. Если любой пункт ✗ — вернись и добавь пропущенное. Не выдавай неполный отчёт.**
 
          1. `&lt;IncludeOnce src="ai/directives/agent-inbox/golden-chat-output.example.md"/&gt;` — эталон СОСТАВА и ПОРЯДКА секций, не формата диаграмм. Диаграммы там в ASCII только потому, что markdown-файл не может вызвать виджет — это НЕ указание выводить ASCII. Сверяй структуру, выбор медиума — по action 0.
-         2. **Транспорт объявлен (action 0):** первая строка содержит «чат, widget» / «чат, ASCII (виджет недоступен)» / «GitLab, Mermaid». Если в чате виджет был доступен — реляционные диаграммы отрисованы им, а не ASCII. ✗/✓
+         2. **Транспорт объявлен (action 0):** первая строка содержит «чат, <medium>» / «чат, ASCII (визуального инструмента и Mermaid-рендера нет)» / «Постинг: GitLab, Mermaid/PlantUML». Если визуальный инструмент или Mermaid-рендер доступен — реляционные диаграммы отрисованы им, а не ASCII. ✗/✓
          3. **Шапка** — первая строка: `ref` как markdown-ссылка `[ref](webUrl)` (кликабельная, НЕ голый URL и НЕ голый текст), затем `title`. ✗/✓
          4. **Обзор — карта изменения ПЕРВОЙ** (`AX_CHANGE_MAP`): граф сущностей с цветом по типу изменения + файлы подписью + серые соседи + строка «что произошло». Есть хотя бы ОДНА диаграмма (даже на однострочный MR — минимальная карта). Ниже — строка размера + таблица категорий + вторичная карта файлов. Отчёт без диаграммы = ✗, возврат. ✗/✓
          5. **Лесенка понимания (`AX_COMPREHENSION_LADDER`)** отрисована медиумом (action 0): §3 **C4/helicopter — ВСЕГДА** (даже на дельте, отдельно от карты изменения); §4 **Поведение** — sequence (новый флоу) ИЛИ было→стало (рефактор); §4b **Сценарии** — use-case «зачем», grounded (не заявлено → «предполагаемый»). Нетривиальный MR без C4 / без поведения / без сценариев = ✗. Тривиальный (опечатка/конфиг) — карта + строка «зачем», остальное можно `n/a — <причина>`. ✗/✓
@@ -387,6 +415,8 @@
     ---
     4b. **Сценарии [use-cases] — WHY / зачем.** Rung 4: which product scenario(s) the change serves — actors → scenario nodes, one line «зачем» each (small flowchart). Grounded per `AX_GROUNDED_IN_REPO` / `AX_RECONSTRUCT_RATIONALE` from the MR description + linked ticket; if not stated, reconstruct from code and label «предполагаемый сценарий — подтвердите», never as fact. Trivial change → one line "зачем" instead of a diagram.
     ---
+    4c. **API/DX [invocation examples].** When the MR changes or introduces a public API/DX surface: real «было»/«стало» invocation examples from the repo/diff with `file:line` and real symbols, plus the `api-dx-diff` diagram (`CodeTiedVisuals`); no API/DX surface changed → `n/a — <причина>`. Validated deterministically: missing examples/diagram in a changed-API MR fails `--validate`; a finding tied to the surface also carries its own real call example + diagram. No pseudo-code.
+    ---
     5. **Разбор сущностей [entities].** One subsection per entity, ordered by reversibility per `AX_REVERSIBILITY_MODULATES_SCRUTINY` (one-way doors first). Each card:
        - **Stable ID** — `[E1]`, `[E2]`… per `AX_STABLE_FINDING_IDS`.
        - **Role** — one sentence.
@@ -411,12 +441,12 @@
     ---
     9. **Кандидаты в замечания [comment candidates].** Per `AX_PRIOR_DISCUSSION_AWARENESS`. Compact table per `AX_SCANNABLE_OUTPUT`:
 
-       | ID | Файл | Строка | Проблема | Ось | Вид | Разбор | Локус |
-       |----|------|--------|-----------|-----|------|-------|-------|
-       | [E3] | path/to/file.ts | L42 | краткая суть | C | new-line-comment | point-fix | — |
-       | [E5] | path/to/file.ts | L15 | краткая суть | GLOBAL | reply-to-thread (discussionId: abc123) | arch-suspect | src/boundary/… |
+       | ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство | Пример | Схема |
+       |----|------|--------|-----------|-----|------|----------|-------|-------|----------------|--------|-------|
+       | [E3] | path/to/file.ts | L42 | краткая суть | C | new-line-comment | minor | point-fix | — | proven | path/to/file.ts:42 | defect-path |
+       | [E5] | path/to/file.ts | L15 | краткая суть | GLOBAL | reply-to-thread (discussionId: abc123) | major | arch-suspect | src/boundary/… | plausible | path/to/file.ts:15 | call-trace |
 
-       «Разбор» — `point-fix` / `arch-suspect` / `undecided`, per `AX_ROOT_CAUSE_TRIAGE`; «Локус» — where the higher-level cause is suspected (`—` for `point-fix`). Below the table — the triage argument, one compact block per candidate (TYPO/trivial: one line).
+       «Разбор» — `point-fix` / `arch-suspect` / `undecided`, per `AX_ROOT_CAUSE_TRIAGE`; «Локус» — where the higher-level cause is suspected (`—` for `point-fix`); «Пример» — real `file:line` code anchor (required for every row); «Схема» — diagram type/name (`call-trace`, `defect-path`, `state-diff`, `api-dx-diff`, …) or `n/a — <причина>` for a single judgement. Below the table — the triage argument, one compact block per candidate (TYPO/trivial: one line).
 
        «Ось» — либо архитектурная ось `A`–`G`, либо код-проба из `code-interrogation.directive.xml` (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`).
        Kind values: `new-line-comment` / `reply-to-thread` (discussionId) / `correction-reply` / `awaiting-my-reply` (per `AX_PRIOR_DISCUSSION_AWARENESS`) / `suggestion` (точная механическая правка — apply-able ```suggestion-блок, posting-rules).
@@ -427,48 +457,33 @@
   </OutputFormat>
 
   <AuthorMode>
-    Loaded when `myRole=author` (my own MR). The analysis is the same as a reviewer's — same battery
-    (three lenses), same comprehension ladder, same depth; being the author lowers nothing. What
-    changes is the job: on my own MR the assistant does the first-pass review FOR me and tells me what
-    to hand my development agent and what to answer. It does not write to threads itself.
+    Loaded when `myRole=author` (my own MR). The analysis AND the canonical chat report are IDENTICAL
+    to reviewer mode (same battery, comprehension ladder, golden report skeleton, diagrams/examples/
+    API-DX). The ONLY difference is finalization: author hands the review results to the development
+    agent and applies validated descriptions; reviewer posts findings to GitLab and reports a stale
+    description in the author DM (not as a finding/thread).
 
     Read two things:
-    1. The reviewer comments already on the MR — `vcs-discussions --url &lt;webUrl&gt; --all --json` (ALL, not
-       `--my`). Check each one against the code (`AX_GROUNDED_IN_REPO`; a reviewer can be wrong). This
-       is usually the main input.
+    1. The reviewer comments already on the MR — `vcs-discussions --url <webUrl> --all --json` (ALL, not
+       `--my`). Check each one against the code (`AX_GROUNDED_IN_REPO`; a reviewer can be wrong).
     2. My own review of the diff — the full battery + comprehension ladder.
 
-    For each point (a reviewer comment or my own finding) decide one of three:
-    - **needs a fix** — a code change is required;
-    - **needs an answer** — the reviewer is wrong, or it is a question / needs discussion → reply with text;
-    - **agree** — the reviewer is right and the fix is clear → a 👍 reaction (`vcs-react`), no text.
+    For each point decide: needs a fix / needs an answer / agree; every point carries
+    `AX_ROOT_CAUSE_TRIAGE` (`point-fix` / `arch-suspect` + locus; two hypotheses in words) and
+    `STEP_4_DEFECT_PROOF`.
 
-    Every point also carries `AX_ROOT_CAUSE_TRIAGE` (`point-fix` / `arch-suspect` + locus; two
-    hypotheses in words). The handoff must tell the development agent the hypothesis, not just the
-    symptom.
-
-    Output — artifacts, not chat (Russian per `AX_OPERATOR_LANGUAGE`). Never print the fix-task,
-    reply drafts, or description bodies into chat.
-    1. The README artifact stays the standard review report (files).
-    2. Write `&lt;reportsDir&gt;/handoff/&lt;ref&gt;/{findings,response,descriptions}.md` (the per-MR report
-       dir `mrReportsDir` = `&lt;state-dir&gt;/agent-inbox/mrs/&lt;group__proj-iid&gt;/report/`, wiped by
-       `inbox --reset`; contract detail — `INCLUDE_ONCE("author-handoff.directive.xml")`):
-       - `findings.md` — append-only rounds: round journal, related MRs, pipelines (`vcs-pipeline
-         --all --json`), threads (T-IDs), my findings (F-IDs), status history (status changes only as
-         new rows), permanent IDs, cross-link to `response.md`;
-       - `response.md` — template the development agent appends per round. It must state: HEAD
-         hypotheses are answered (agree / disagree + why), NO `sdd-fix`, and the cycle
-         RED→CODE→GREEN→SYNC SPECS per finding; then fixed / not fixed / needs decision /
-         unresolved + how, commit, why not. Reconcile its claims against the code;
-       - `descriptions.md` — product-first rewrite of every related MR's description (reuse the
-         current description's essence, then tech + one change-map Mermaid, `AX_MR_BODY_STRUCTURE`).
-       Resume an existing round, append a new one; same head SHA and no new input → «дельты нет».
-    3. Chat = delta digest (counts, worst pipeline status, three paths) + ONE handoff line («передай
-       агенту разработки: findings.md → ответить в response.md») + finalization Ask: ☑ передать
-       findings.md · ☑ применить описания (сразу, без preview; `--dry-run` только по явной
-       просьбе) · ☐ опубликовать ответы/реакции per
+    Output — `INCLUDE_ONCE("author-handoff.directive.xml")`, Russian per `AX_OPERATOR_LANGUAGE`:
+    1. The README/HISTORY artifacts and the canonical chat report are identical to reviewer mode
+       (golden skeleton; never replace with a short digest).
+    2. Write `<reportsDir>/handoff/&lt;ref&gt;/{findings,response,descriptions}.md`; findings ↔ response
+       cross-linked both ways; round-based append-only; permanent IDs.
+    3. Descriptions are durable product/engineering documents validated by
+       `inbox-review-plan --validate-description` before applying (`AX_MR_BODY_STRUCTURE`;
+       no live-UI data, no «Состояние» line; real «было/стало» API/DX examples).
+    4. Ask options: ☑ передать результаты ревью агенту разработки · ☑ применить описания MR (сразу,
+       без preview; только после `--validate-description`) · ☐ опубликовать ответы/реакции per
        `posting-rules` (`vcs-reply`/`vcs-react` only after consent) · ☐ skip.
-    No reviewer comments yet → the self-review feeds `findings.md` the same way.
+       No reviewer comments yet → the self-review feeds `findings.md` the same way.
 
     HaltCondition: `H_AUTHOR_NOTHING` — no diff and no reviewer comments → nothing to assist with.
   </AuthorMode>

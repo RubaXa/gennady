@@ -15,6 +15,7 @@ import {
 import type { ToolCall } from '../inbox-opencode/opencode.port.ts';
 import type { InjectedEntity } from '../inbox-core/context-builder.ts';
 import { extractMermaidBlocks, validateMermaid } from '../../../../shared/mermaid/mermaid.ts';
+import { checkSpecPlantUml } from '../../../../shared/sdd/plantuml-check.ts';
 
 /** @purpose One schema/coverage violation, file-scoped for point retry by the recovery ladder. */
 export type ValidateError = ReviewPlanValidateError;
@@ -102,6 +103,7 @@ export class ArtifactValidator {
     if (!base.ok) errors.push(...base.errors);
 
     errors.push(...(await this._verifyMermaidSyntax(dir)));
+    errors.push(...(await this._verifyPlantUmlSyntax(dir)));
 
     if (stage === 'filled') {
       errors.push(...this._verifyCoverageLedger(dir));
@@ -310,6 +312,44 @@ export class ArtifactValidator {
    */
   protected _extractMermaidBlocks(file: string, content: string): MermaidBlock[] {
     return extractMermaidBlocks(content).map((body) => ({ file, body }));
+  }
+
+  // ─── PlantUML syntax ─────────────────────────────────────────────────────────
+
+  /**
+   * @purpose Validate every plantuml block through the GitLab render-check (not regexp) — catches
+   *   broken diagrams in README/tasks/research/handoff descriptions.
+   * @param dir Report directory to scan.
+   * @returns One error per plantuml block that fails the render check, file-scoped.
+   * @sideEffect Network: GET the configured PlantUML endpoint when a plantuml block is present.
+   */
+  protected async _verifyPlantUmlSyntax(dir: string): Promise<ValidateError[]> {
+    const errors: ValidateError[] = [];
+    const candidates: string[] = [join(dir, 'README.md')];
+    const tasksDir = join(dir, 'tasks');
+    if (existsSync(tasksDir)) {
+      for (const fileName of readdirSync(tasksDir)) {
+        if (fileName.endsWith('.task.md')) candidates.push(join(tasksDir, fileName));
+      }
+    }
+    for (const extra of ['research.md', 'descriptions.md']) {
+      const fp = join(dir, extra);
+      if (existsSync(fp)) candidates.push(fp);
+    }
+    const handoffDir = join(dir, 'handoff');
+    if (existsSync(handoffDir)) {
+      for (const entry of readdirSync(handoffDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const desc = join(handoffDir, entry.name, 'descriptions.md');
+        if (existsSync(desc)) candidates.push(desc);
+      }
+    }
+    for (const filePath of candidates) {
+      if (!existsSync(filePath)) continue;
+      const found = await checkSpecPlantUml(filePath, readFileSync(filePath, 'utf8'));
+      for (const e of found) errors.push({ file: e.file, error: e.message });
+    }
+    return errors;
   }
 
   // ─── Shared document parsing (frontmatter + section extraction) ─────────────

@@ -103,7 +103,7 @@ Per-task phase tokens:
         Per-task orchestration (run as a single inline loop the batch orchestrator manages; one "virtual lane" per task):
 
           For each phase in task's Phases Overview (sequential within task):
-             a. Dispatch PHASE subagent (`subagent_type: general-purpose`, **`model: "sonnet"`** — phase work requires capable code-generation model), fresh context, with prompt:
+             a. Dispatch PHASE subagent (`subagent_type: general-purpose`, host default model — phase work requires a capable code-generation model; do not hardcode vendor model names), fresh context, with prompt:
                 ```
                 Step 1 — Read the directive. Use Read tool directly on:
                   ai/directives/sdd/phase-execution-protocol.xml
@@ -132,7 +132,7 @@ Per-task phase tokens:
 
           After all phases DONE: close Round (append `#### Round close` block: sync + DONE). Sync trackers. Ticket Status → `[x] DONE`.
 
-           d. Dispatch AUDIT subagent (`subagent_type: general-purpose`, **`model: "haiku"`** — audit is mechanical verification + fact-checking, haiku sufficient and cheaper). MANDATORY, always runs. Include in prompt the SDD tooling location: `~/Developer/gennady/ai/skills/sdd-execute/scripts/sdd` (audit may use `lint`, `verify`, `check-blockers` subcommands):
+           d. Dispatch AUDIT subagent (`subagent_type: general-purpose`, host default model — audit is mechanical verification + fact-checking; do not hardcode vendor model names). MANDATORY, always runs. Include in prompt the SDD tooling location: `~/Developer/gennady/ai/skills/sdd-execute/scripts/sdd` (audit may use `lint`, `verify`, `check-blockers` subcommands):
               ```
               Step 1 — Read the directive. Use Read tool directly on:
                 ai/directives/sdd/audit.directive.xml

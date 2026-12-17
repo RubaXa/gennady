@@ -4,7 +4,7 @@
 > **Синхронизация:** при любом изменении `OutputFormat` в `arch-interrogation.directive.xml` этот файл должен быть обновлён.
 > **Потребление:** агент сверяет с этим примером СТРУКТУРУ своего вывода перед отправкой в чат.
 >
-> ⚠️ **Диаграммы здесь нарисованы в ASCII только потому, что markdown-файл физически не может вызвать виджет.** Это НЕ значит «выводи ASCII». Медиум выбирается по `AX_VISUAL_TRANSPORT` + `STEP_8 action 0`: если в чате доступен инструмент визуализации (`mcp__visualize__show_widget`) — реляционные диаграммы рисуются ИМ, а ASCII ниже — лишь запасной эталон состава блоков (C4: граница, контейнеры по вердикт-цвету, внешние системы, легенда).
+> ⚠️ **Диаграммы здесь нарисованы в ASCII только потому, что markdown-файл физически не может вызвать визуальный инструмент.** Это НЕ значит «выводи ASCII». Медиум выбирается по `AX_VISUAL_TRANSPORT` + `STEP_8 action 0`: сначала доступный визуальный инструмент (show_widget/visualize/… — если установлен в desktop-хосте), иначе `mermaid`-блок (OpenCode Desktop, Claude Desktop, Codex desktop рендерят Mermaid нативно); ASCII ниже — лишь запасной эталон состава блоков (C4: граница, контейнеры по вердикт-цвету, внешние системы, легенда).
 
 ---
 
@@ -45,7 +45,7 @@
 
 ---
 
-_Вывод: чат — medium по возможностям хоста: native viz (OpenCode widget / Codex viz / Claude artifact) → Mermaid-в-рендерящей поверхности → ASCII только если viz нет; ASCII при наличии viz = дефект._
+_Вывод: чат — medium по возможностям desktop-хоста: доступный визуальный инструмент (show_widget/visualize/artifact/…) → Mermaid в чате → ASCII только если ни инструмента, ни Mermaid-рендера нет; ASCII при наличии рендера = дефект._
 
 **[group/proj!510](https://gitlab.example.com/group/proj/-/merge_requests/510)** — Добавить кэширование сессий в Redis
 
@@ -144,6 +144,46 @@ src/
 
 ---
 
+### 🔌 API/DX
+
+**Было** (`src/app.ts:20`):
+
+```ts
+const store = new MemorySessionStore();
+```
+
+**Стало** (`src/app.ts:20`, `src/session/store.ts:12`):
+
+```ts
+const store = config.redisUrl
+  ? new RedisSessionStore(config.redisUrl)
+  : new MemorySessionStore();
+```
+
+```mermaid
+flowchart LR
+  subgraph Было
+    A["new MemorySessionStore()"]:::deleted --> O1["один инстанс"]
+  end
+  subgraph Стало
+    B["new RedisSessionStore(config.redisUrl)"]:::added --> S["общая сессия между инстансами"]
+    C["new MemorySessionStore()"]:::changed --> O1
+  end
+  classDef deleted fill:#ffebe9,stroke:#cf222e
+  classDef added fill:#dafbe1,stroke:#2da44e
+  classDef changed fill:#fff8c5,stroke:#bf8700
+```
+
+Публичный API `SessionStore` не менялся; добавлена реализация `RedisSessionStore` и выбор по `REDIS_URL`.
+
+---
+
+### 🔎 Исследование
+
+n/a — ресерч не проводился.
+
+---
+
 ### 🧩 Разбор сущностей
 
 **[E1] ✅ обоснован — `RedisSessionStore` (новый)**
@@ -197,16 +237,18 @@ src/
 
 ### 💬 Кандидаты в замечания
 
-| ID   | Файл                   | Строка | Проблема                                                     | Ось  | Вид              | Важность | Разбор       | Локус                    | Доказательство |
-| ---- | ---------------------- | ------ | ------------------------------------------------------------ | ---- | ---------------- | -------- | ------------ | ------------------------ | -------------- |
-| [E2] | `src/config/redis.ts`  | L1     | Redis-конфиг вынесен в отдельный файл вместо `app.config.ts` | D    | new-line-comment | minor    | point-fix    | —                        | proven         |
-| [R2] | `src/session/store.ts` | L45    | Нет отката к хранилищу в памяти при недоступности Redis      | F    | new-line-comment | major    | arch-suspect | `src/session/session.ts` | plausible      |
-| [R3] | `package.json`         | L12    | Зависимость `ioredis` не указана в `devDependencies`         | SEC  | new-line-comment | blocker  | point-fix    | —                        | proven         |
-| —    | `src/config/redis.ts`  | L3     | Опечатка: `REDIS_URL` vs `REDDIS_URL` в сообщении ошибки     | TYPO | suggestion       | trivial  | point-fix    | —                        | proven         |
+| ID   | Файл                   | Строка | Проблема                                                     | Ось  | Вид              | Важность | Разбор       | Локус                    | Доказательство | Пример                    | Схема                |
+| ---- | ---------------------- | ------ | ------------------------------------------------------------ | ---- | ---------------- | -------- | ------------ | ------------------------ | -------------- | ------------------------- | -------------------- |
+| [E2] | `src/config/redis.ts`  | L1     | Redis-конфиг вынесен в отдельный файл вместо `app.config.ts` | D    | new-line-comment | minor    | point-fix    | —                        | proven         | `src/config/redis.ts:1`   | n/a — одиночное суждение |
+| [R2] | `src/session/store.ts` | L45    | Нет отката к хранилищу в памяти при недоступности Redis      | F    | new-line-comment | major    | arch-suspect | `src/session/session.ts` | plausible      | `src/session/store.ts:45` | call-trace           |
+| [R3] | `package.json`         | L12    | Зависимость `ioredis` не указана в `devDependencies`         | SEC  | new-line-comment | blocker  | point-fix    | —                        | proven         | `package.json:12`         | n/a — одиночное суждение |
+| —    | `src/config/redis.ts`  | L3     | Опечатка: `REDIS_URL` vs `REDDIS_URL` в сообщении ошибки     | TYPO | suggestion       | trivial  | point-fix    | —                        | proven         | `src/config/redis.ts:3`   | n/a — одиночное суждение |
 
 **Доказательство [R2] — plausible**
 
 - Путь: `src/session/middleware.ts:18` → `store.ts:45` → `session.ts:72` → симптом: сессия не сбрасывается при недоступном Redis.
+- Пример: `store.ts:45` вызывает `flushSession(sid)`; при ошибке Redis в `session.ts:72` ветка `catch` не переключает writer на `MemorySessionStore` — реальные символы.
+- Схема: `call-trace` (Mermaid): `middleware.get(sid)` зелёный → `store.flush(sid)` жёлтый → `session.ts:72 catch` красный → симптом.
 - Условия: Redis недоступен в момент записи; повторный запрос приходит до истечения таймаута.
 - Контрпроверка: `try/catch` в `store.ts:47` ловит ошибку, но не переключает writer — второй источник истины остаётся. Непроверенный шаг: `session.ts:72` в ветке `catch` (нет в worktree).
 - Схема: `middleware ✅ → store ✅ → session` обрыв на `store → redis` (красный); `store → memory` — зелёный.
