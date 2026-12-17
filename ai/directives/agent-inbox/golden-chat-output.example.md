@@ -155,9 +155,7 @@ const store = new MemorySessionStore();
 **Стало** (`src/app.ts:20`, `src/session/store.ts:12`):
 
 ```ts
-const store = config.redisUrl
-  ? new RedisSessionStore(config.redisUrl)
-  : new MemorySessionStore();
+const store = config.redisUrl ? new RedisSessionStore(config.redisUrl) : new MemorySessionStore();
 ```
 
 ```mermaid
@@ -237,10 +235,10 @@ n/a — ресерч не проводился.
 
 ### 💬 Кандидаты в замечания
 
-| ID   | Файл                   | Строка | Проблема                                                     | Ось  | Вид              | Важность | Разбор       | Локус                    | Доказательство | Пример                    | Схема                |
-| ---- | ---------------------- | ------ | ------------------------------------------------------------ | ---- | ---------------- | -------- | ------------ | ------------------------ | -------------- | ------------------------- | -------------------- |
+| ID   | Файл                   | Строка | Проблема                                                     | Ось  | Вид              | Важность | Разбор       | Локус                    | Доказательство | Пример                    | Схема                    |
+| ---- | ---------------------- | ------ | ------------------------------------------------------------ | ---- | ---------------- | -------- | ------------ | ------------------------ | -------------- | ------------------------- | ------------------------ |
 | [E2] | `src/config/redis.ts`  | L1     | Redis-конфиг вынесен в отдельный файл вместо `app.config.ts` | D    | new-line-comment | minor    | point-fix    | —                        | proven         | `src/config/redis.ts:1`   | n/a — одиночное суждение |
-| [R2] | `src/session/store.ts` | L45    | Нет отката к хранилищу в памяти при недоступности Redis      | F    | new-line-comment | major    | arch-suspect | `src/session/session.ts` | plausible      | `src/session/store.ts:45` | call-trace           |
+| [R2] | `src/session/store.ts` | L45    | Нет отката к хранилищу в памяти при недоступности Redis      | F    | new-line-comment | major    | arch-suspect | `src/session/session.ts` | plausible      | `src/session/store.ts:45` | call-trace               |
 | [R3] | `package.json`         | L12    | Зависимость `ioredis` не указана в `devDependencies`         | SEC  | new-line-comment | blocker  | point-fix    | —                        | proven         | `package.json:12`         | n/a — одиночное суждение |
 | —    | `src/config/redis.ts`  | L3     | Опечатка: `REDIS_URL` vs `REDDIS_URL` в сообщении ошибки     | TYPO | suggestion       | trivial  | point-fix    | —                        | proven         | `src/config/redis.ts:3`   | n/a — одиночное суждение |
 

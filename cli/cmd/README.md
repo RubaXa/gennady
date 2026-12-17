@@ -221,7 +221,7 @@ npx gennady peer send TestClaudeSess "Начни рефакторинг моду
 | `vcs-worktree`      | Подготовка read-only git worktree для MR review                                        |
 | `inbox`             | Интерактивный разбор входящих GitLab MR                                                |
 | `inbox-context`     | Атомарный сбор контекста MR (worktree+changeset+threads)                               |
-| `inbox-review-plan` | План ревью, `--validate` (структура/диаграммы/примеры), `--validate-description`        |
+| `inbox-review-plan` | План ревью, `--validate` (структура/диаграммы/примеры), `--validate-description`       |
 | `dup-check`         | Дубли (jscpd) + прирост SLOC в изменённых файлах MR                                    |
 | `run`               | Запуск задания через AI-движок (opencode)                                              |
 | `resolve-conflicts` | Промпт для AI-разрешения merge-конфликтов                                              |

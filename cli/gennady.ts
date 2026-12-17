@@ -93,7 +93,9 @@ if (restArgs.some((a) => helpFlags.has(a))) {
       helpLoaded = true;
       break;
     case 'inbox-review-plan':
-      console.info('gennady inbox-review-plan — детерминированный план ревью MR и валидаторы отчёта');
+      console.info(
+        'gennady inbox-review-plan — детерминированный план ревью MR и валидаторы отчёта'
+      );
       console.info(
         '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree> --base <sha>'
       );
