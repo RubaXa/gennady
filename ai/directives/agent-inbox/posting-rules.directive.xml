@@ -217,6 +217,10 @@
     A finding without step 5 is not posted; if the verification track has not answered yet, the
     finding goes back to it (synthesis gate). All real code examples + diagrams for changed API/DX
     surfaces come from `<CodeTiedVisuals>`; an absence of examples/diagrams blocks validation.
+    In GitLab findings/threads, link real code (files/lines) and specs/ADRs where that helps the
+    author click through and verify — GitLab provides clickable context. Chat stays operator-level
+    (`AX_CHAT_OPERATOR_VIEW`): no raw micro-details; the operator asks follow-up questions when he
+    wants them.
   </FindingShape>
 
   <CommentFormat>

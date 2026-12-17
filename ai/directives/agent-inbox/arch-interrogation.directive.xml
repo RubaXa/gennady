@@ -138,7 +138,11 @@
       symbols), not a pile of quoted lines; no private-method narration. API/DX in chat = ONE compact
       code block per changed module/surface with «было» and «стало» together + at most one caption
       line + optional tiny diagram; no prose lists of files/params/methods. If a detail does not
-      change the operator's decision, it belongs in the artifact, not in chat.
+      change the operator's decision, it belongs in the artifact, not in chat — the operator cares
+      about the picture and the reproduction; if he needs micro-details he will ask a follow-up
+      question and the agent can then pull them from README/artifact. In GitLab (and README) the
+      opposite: findings SHOULD carry useful links to real code/specs/line context where it helps
+      the author click through and verify.
     </Axiom>
 
     <Axiom id="AX_CHECKLIST_HYGIENE">
