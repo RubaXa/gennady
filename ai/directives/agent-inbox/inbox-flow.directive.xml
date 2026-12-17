@@ -681,7 +681,8 @@
        Subagent input — ONE path to its task file (document pipeline, "Review pipeline" Step 5):
        `ref`/`webUrl`/`diff_refs`/`path`/`base`/`prior_threads`/`my_drafts`/`my_login` are already in
        its `## Контекст`, the track's file list in its `## Область`. Do not restate structure/visual/
-       axes/verdicts/candidates — they are in the directive.
+       axes/verdicts/candidates — they are in the directive. The worker returns ONLY the ack pointer
+       (see "Worker return contract") — the parent reads its task file from disk itself.
     6. **Candidates.** `reply_needed`: fact-check (right/wrong) → apply
        `INCLUDE_ONCE("posting-rules.directive.xml")` apply `<ThreadDecisionGraph>` (closing rules) +
        `<ReplyTypes>` (what text is allowed) to each candidate. `review_needed`:
@@ -850,6 +851,24 @@
     - **H_CHAT_DIAGRAM_COUNT:** блоков схем в чате ≥ не-n/a mermaid в README (4 секции) + строка «Схемы в чате: …».
     - **Gates silent:** `--validate` не анонсировать; суржик «enriched пройдена» запрещён.
 
+    ## Worker return contract (mandatory)
+    Every track worker (`spec` barrier, groups A/B/C) puts its entire analysis into its task file on
+    disk (`status: filled`) and returns to the parent ONLY a compact ack — a pointer, not a retelling:
+    ```
+    ✅ filled · /abs/path/tasks/architecture.task.md · findings 3 · candidates 3 · blockers 0
+    ```
+    - **≤ 5 lines / ~60 words**: status, absolute path(s) of the file(s) written, counts (findings,
+      candidates, justified/refuted if relevant), and a one-line blocker if any (`⚠️ blocked: <why> ·
+      file …`). Extra artifacts (if produced) — paths only.
+    - **Never** send back a report body, findings/candidates text, tables, diagrams, proof blocks,
+      fixes, or a narration of what was read. The parent does not use the ack as content: it reads
+      the task files from disk for `--validate` and synthesis (synthesis is assembled from files, not
+      from ack texts).
+    - No intermediate prose to the parent while working — the worker is silent until its single final
+      ack. A failed/partial run returns the same short form with the reason and the file it left.
+    - The parent does not ask the worker to "summarise", "explain" or "list" findings in the reply —
+      any such content goes into the file; the reply stays a pointer.
+
     ## STOP-CHECK (before chat output)
     SelfCheck из `RE_READ("arch-interrogation.directive.xml")` +:
     | check | ok? |
@@ -862,6 +881,7 @@
     | у каждого кандидата в отчёте и в микрозадании есть «почему тесты не поймали» + одной командой перепроверяется; реляционная находка несёт Mermaid (`<FindingShape>`) | □ |
     | архитектурный конформанс: `## Соответствие архитектуре` заполнена по пунктам чек-листа `ArchitectureConformance` (принципы проекта, переиспользование, внутренний фреймворк, границы слоёв, продуктовое видение, радиус, владелец/цикл, контракт/состояние, компенсация/рост); `violation` стал находкой | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
+    | воркеры вернули только ack-указатель (≤5 строк: статус · путь · счётчики · блокер); синтез читает task-файлы с диска, не пересказы | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |
     | 4 схемы + manifest; `Проверки:` 🚦🔁🧪 + конфликты словами + `DONE:` | □ |
