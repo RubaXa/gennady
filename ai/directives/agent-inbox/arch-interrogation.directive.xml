@@ -125,6 +125,22 @@
       A diagram delivered in the wrong transport — ASCII chosen while a visual tool or Mermaid renderer exists, raw SVG sent to a non-rendering chat, ASCII posted to GitLab, or an unvalidated/broken diagram — is invalid output. Diagrams stay ≤7 nodes in every transport.
     </Axiom>
 
+    <Axiom id="AX_CHAT_OPERATOR_VIEW">
+      The chat report is an operator decision surface, not a technical dump. It shows pictures,
+      compact tables and minimal reproduction scenarios. Detailed evidence — exact `file:line` chains,
+      private method names, proofs, test-gap explanations, counter-checks, commands to run, long
+      rationale — lives in README/HISTORY artifacts and GitLab comments, where locations are
+      contextual/clickable. In chat NEVER print raw unclickable `file:line` tokens or scatter many
+      code fragments: name the entity/module/scenario in plain words and link the artifact section.
+      Every finding in chat = one-line problem → minimal real call/reproduction snippet showing how
+      the error is triggered → state/call/defect diagram showing where it breaks → one-line expected
+      behaviour. Code in chat is a readable reproduction of the failure (real call with real
+      symbols), not a pile of quoted lines; no private-method narration. API/DX in chat = ONE compact
+      code block per changed module/surface with «было» and «стало» together + at most one caption
+      line + optional tiny diagram; no prose lists of files/params/methods. If a detail does not
+      change the operator's decision, it belongs in the artifact, not in chat.
+    </Axiom>
+
     <Axiom id="AX_CHECKLIST_HYGIENE">
       The battery is applied per entity but the operator never sees 30 raw checks. DO-CONFIRM, not READ-DO: report each axis as a confirmation outcome (`confirmed` / `flagged`), surfacing only killer items — things tools cannot see (hidden coupling, a simpler overlooked design, a duplicated concept, a leaked responsibility, a dual-write). Drop anything a linter/compiler already catches. Scope the pass to the change set; do not interrogate untouched code.
     </Axiom>
@@ -454,6 +470,7 @@
 
          1. `&lt;IncludeOnce src="ai/directives/agent-inbox/golden-chat-output.example.md"/&gt;` — эталон СОСТАВА и ПОРЯДКА секций, не формата диаграмм. Диаграммы там в ASCII только потому, что markdown-файл не может вызвать виджет — это НЕ указание выводить ASCII. Сверяй структуру, выбор медиума — по action 0.
          2. **Транспорт объявлен (action 0):** первая строка содержит «чат, <medium>» / «чат, ASCII (визуального инструмента и Mermaid-рендера нет)» / «Постинг: GitLab, Mermaid/PlantUML». Если визуальный инструмент или Mermaid-рендер доступен — реляционные диаграммы отрисованы им, а не ASCII. ✗/✓
+         2а. **Чат — операторский, не технический дамп (`AX_CHAT_OPERATOR_VIEW`):** в чате нет сырых `file:line`, приватных методов и длинных proof/test-gap/команд; API/DX — один компактный блок на модуль с «было/стало»; каждая находка — проблема одной строкой + минимальный воспроизводящий вызов + схема + «ожидаемо». Детали — в README/артефакте/GitLab. ✗/✓
          3. **Шапка** — первая строка: `ref` как markdown-ссылка `[ref](webUrl)` (кликабельная, НЕ голый URL и НЕ голый текст), затем `title`. ✗/✓
          4. **Обзор — карта изменения ПЕРВОЙ** (`AX_CHANGE_MAP`): граф сущностей с цветом по типу изменения + файлы подписью + серые соседи + строка «что произошло». Есть хотя бы ОДНА диаграмма (даже на однострочный MR — минимальная карта). Ниже — строка размера + таблица категорий + вторичная карта файлов. Отчёт без диаграммы = ✗, возврат. ✗/✓
          5. **Лесенка понимания (`AX_COMPREHENSION_LADDER`)** отрисована медиумом (action 0): §3 **C4/helicopter — ВСЕГДА** (даже на дельте, отдельно от карты изменения); §4 **Поведение** — sequence (новый флоу) ИЛИ было→стало (рефактор); §4b **Сценарии** — use-case «зачем», grounded (не заявлено → «предполагаемый»). Нетривиальный MR без C4 / без поведения / без сценариев = ✗. Тривиальный (опечатка/конфиг) — карта + строка «зачем», остальное можно `n/a — <причина>`. ✗/✓
@@ -488,15 +505,20 @@
     ---
     4b. **Сценарии [use-cases] — WHY / зачем.** Rung 4: which product scenario(s) the change serves — actors → scenario nodes, one line «зачем» each (small flowchart). Grounded per `AX_GROUNDED_IN_REPO` / `AX_RECONSTRUCT_RATIONALE` from the MR description + linked ticket; if not stated, reconstruct from code and label «предполагаемый сценарий — подтвердите», never as fact. Trivial change → one line "зачем" instead of a diagram.
     ---
-    4c. **API/DX [invocation examples].** When the MR changes or introduces a public API/DX surface (exported signature, endpoint, config key, CLI flag, event, hook, UI contract, data model): real «было» / «стало» invocation examples from the repo/diff with `file:line` and real symbols, plus the `api-dx-diff` diagram explaining the shape of the change and the caller break point (`visual-vocabulary <CodeTiedVisuals>`). No API/DX surface changed → `n/a — <причина>`. Validated deterministically: missing examples in a changed-API MR fails `--validate`; a finding tied to the surface also carries its own real call example + diagram. No pseudo-code.
+    4c. **API/DX [invocation examples].** README/GitLab carry the full detail (real invocation
+       examples «было»/«стало», `file:line`, contract diff, diagram — validated by `--validate`). In
+       CHAT show only the operator view: for each changed module/surface ONE compact code block where
+       «было» and «стало» calls sit together (two short labelled halves in the same block or a minimal
+       diff), at most one caption line «что изменилось для вызывающего кода», optional tiny
+       state/flow diagram. No lists of files/params/methods, no raw `file:line`, no long rationale.
+       No API/DX surface changed → `n/a — <причина>`; details live in the artifact/GitLab.
     ---
-    5. **Разбор сущностей [entities].** One subsection per entity, ordered by reversibility per `AX_REVERSIBILITY_MODULATES_SCRUTINY` (one-way doors first). Each card:
-       - **Stable ID** — `[E1]`, `[E2]`… per `AX_STABLE_FINDING_IDS`.
-       - **Role** — one sentence.
-       - **Verdict** — emoji icon per `AX_SCANNABLE_OUTPUT`: ✅ обоснован / ⚠️ слабый / ❌ не обоснован + one-line reason (Russian label, not the English token).
-       - **Rationale** — reconstructed per `AX_RECONSTRUCT_RATIONALE`, incl. «почему не альтернатива».
-       - **Open question** — `[Q1]` if unresolved, per `AX_STABLE_FINDING_IDS`.
-       Prose for ❌ unjustified; one compact line for ✅⚠️ per `AX_SCANNABLE_OUTPUT` rule 5.
+    5. **Разбор сущностей [entities].** In CHAT: one compact verdict table
+       `ID | Сущность | Вердикт | Суть одной строкой` ordered by reversibility; detailed
+       rationale/consumers/tests live in README. Add a small state/ownership/relationship diagram
+       where it explains how the entity lives (state model, ownership, flow) — never a list of
+       private methods or prose retelling. `❌ не обоснован` gets one extra sentence; `✅`/`⚠️` is
+       the table line plus optional diagram. Heavy explanation is one click away in the artifact.
     ---
     6. **Связи и риски [relationships].** Cross-entity findings with R-IDs per `AX_STABLE_FINDING_IDS`. Visualized where relational per `AX_VISUALIZE_WHEN_RELATIONAL`; one caption each. Single-judgement findings stay prose.
 
@@ -512,42 +534,22 @@
     ---
     8. **Существующее обсуждение [prior discussion] — only when `prior_threads`/`my_drafts` supplied.** Per `AX_PRIOR_DISCUSSION_AWARENESS`: what other reviewers have already raised (so it is clear what is NOT re-raised below), which threads mention me or await my reply, and which of my own notes/drafts already cover a point. Omit the section entirely when no prior discussion was supplied, and say once in «Обзор» that the analysis ran without prior-discussion context.
     ---
-    9. **Кандидаты в замечания [comment candidates].** Per `AX_PRIOR_DISCUSSION_AWARENESS`. Compact table per `AX_SCANNABLE_OUTPUT`:
-
-       | ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство | Пример | Схема |
-       |----|------|--------|-----------|-----|------|----------|-------|-------|----------------|--------|-------|
-       | [E3] | path/to/file.ts | L42 | краткая суть | C | new-line-comment | minor | point-fix | — | proven | path/to/file.ts:42 | defect-path |
-       | [E5] | path/to/file.ts | L15 | краткая суть | GLOBAL | reply-to-thread (discussionId: abc123) | major | arch-suspect | src/boundary/… | plausible | path/to/file.ts:15 | call-trace |
-
-       «Ось» — либо архитектурная ось `A`–`G`, либо код-проба из `code-interrogation.directive.xml` (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`).
-       Kind values: `new-line-comment` / `reply-to-thread` (discussionId) / `correction-reply` / `awaiting-my-reply` (per `AX_PRIOR_DISCUSSION_AWARENESS`) / `suggestion` (точная механическая правка — apply-able ```suggestion-блок, posting-rules).
-       «Разбор» — `point-fix` / `arch-suspect` / `undecided`, per `STEP_5_ROOT_CAUSE_TRIAGE`; «Локус» — where the higher-level cause is suspected (`—` for `point-fix`).
-       «Доказательство» — `proven` / `plausible` / `refuted`, per `STEP_4_DEFECT_PROOF`; `refuted` не попадает в таблицу, только в «Отозвано при проверке». `blocker` требует `proven`.
-       «Пример» — реальный якорь `file:line` вызова/сценария из кода/диффа (настоящие символы, не псевдокод; для API/DX — «было»/«стало»), обязателен для каждой строки. «Схема» — тип/имя диаграммы (`call-trace`, `defect-path`, `state-diff`, `api-dx-diff`, …) или `n/a — <причина>` только для одиночного суждения. Обе колонки проверяются детерминированно `inbox-review-plan --validate`; пустые ячейки = ошибка.
-
-       Below the table — the proof block AND the triage argument, one compact block per candidate
-       (TYPO/trivial: one line each). The proof block comes first, because a candidate that is not
-       proven must not be argued as if it were real:
-
-       **Доказательство [E5] — plausible**
-       - Путь: `src/api.ts:12` → `src/session/store.ts:45` → `src/session/flush.ts:88` → симптом: состояние сессии не сбрасывается.
-       - Пример (код): `src/api.ts:12` вызывает `store.update(patch)` → `flush()`; при недоступности Redis `writer` не переключается — реальные символы, не псевдокод.
-       - Условия: Redis недоступен в момент flush; повторный запрос приходит до таймаута.
-       - Контрпроверка: `try/catch` в `flush.ts:90` ловит ошибку, но не переключает writer — второй источник истины остаётся. Непроверенный шаг: `flush.ts:88` в ветке `catch` (worktree не содержит сгенерированный файл).
-       - Схема: реальная диаграмма (`call-trace`/`defect-path`, Mermaid или PlantUML, провалидированная): зелёный путь `api → store → flush → memory`, красный обрыв на `store → redis` при недоступности.
-       - Тесты: `wrong-assertion` — набор проверяет только успешный путь, `try/catch` не наблюдается; добавить тест «Redis недоступен → writer переключён». (Ответ дорожки `verification`, `AX_TEST_GAP_ANSWER`; без него находка не идёт в отчёт и не постится.)
-       - Как перепроверить: подменить Redis на падающий стаб в `flush.test.ts:40` и увидеть, что состояние не сбрасывается — команда одна, результат воспроизводим.
-
-       **[E5] — arch-suspect → `src/boundary/session.ts`**
-       - A (точечно): добавить откат в `store.ts:45` — закрывает симптом, но оставляет два источника истины.
-       - B (выше): сессия пишется в два места без владельца; чинить надо границу, иначе следующий вызов снова раздвоит состояние.
-       - Проверить: кто владеет сессией при недоступности Redis (`grep SessionWriter`), есть ли второй writer.
-
-       **[E3] — point-fix** — причина локальна: конфиг читается в одном месте, других потребителей нет; точечная правка ничего не маскирует.
-
-       **Отозвано при проверке** (не кандидаты, не постится): `[E7]` — `refuted`: guard `if (!input) return` в `src/x.ts:20` делает путь недостижимым; `[R4]` — `refuted`: тест `foo.test.ts:31` уже покрывает сценарий.
-
-       **IMPORTANT:** This directive produces the candidate list ONLY. Posting format (Mermaid, 🤖 prefix, vcs-reply syntax, line-comment position fields, granularity by artifact type) is governed by `ai/directives/agent-inbox/posting-rules.directive.xml`. When the skill proceeds to posting, it MUST load that directive.
+    9. **Находки [findings].** The full evidence table (`ID | Файл | Строка | Проблема | Ось | Вид |
+       Важность | Разбор | Локус | Доказательство | Пример | Схема`), proof blocks, test-gap answers,
+       counter-checks and commands belong to the README artifact and GitLab comments (validated by
+       `--validate`/`--quality`); they are NOT repeated in chat. In CHAT show compact operator cards
+       for each candidate (TYPO/trivial — one line):
+       - **ID + 🟡/🔴 важность + заголовок** — одна фраза простыми словами: что не так для
+         продукта/пользователя.
+       - **Как воспроизвести** — минимальный реальный snippet вызова (2–8 строк) с настоящими
+         символами, который запускает ошибку (как вызывают, в каком случае ломается), НЕ набор
+         разрозненных кусков кода и НЕ пересказ приватных методов. Если snippet невозможен —
+         нумерованный сценарий из 2–4 шагов.
+       - **Схема** — состояние/поток/дефект-путь, где именно падает состояние или ломается API.
+       - **Ожидаемо** — одна строка, что должно происходить.
+       В чате нет сырых `file:line`, длинных proof-блоков, triage-пересказа, test-gap простыней и
+       команд запуска — вместо них ссылка на раздел артефакта (и на комментарий GitLab после
+       постинга). Полный proof-блок остаётся в README/GitLab и проверяется валидатором.
     ---
     10. **Подвал [footer] — mandatory.** Repeats the `[ref](webUrl)` markdown link (clickable, never a bare URL) so the operator jumps to GitLab without scrolling up.
   </OutputFormat>

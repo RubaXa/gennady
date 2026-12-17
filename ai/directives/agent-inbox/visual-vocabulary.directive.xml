@@ -101,21 +101,27 @@
   </DiagramSelection>
 
   <CodeTiedVisuals>
-    A visual that is not anchored in the real code under review is decoration. This is a STEP
-    requirement, enforced deterministically by `inbox-review-plan --validate`:
-    - When the MR changes or introduces a public API / contract / DX surface (exported signature,
-      HTTP/RPC endpoint, config key, CLI flag, event, hook, UI contract, data model): the report
-      carries real invocation examples — actual call sites / imports / payloads from the repo or diff,
-      «было» and «стало», each with `file:line` and real symbols. An `## API/DX` section may be
-      `n/a — <причина>` ONLY when no API/DX surface changed; absence of examples is a validation error.
-    - Every finding tied to that surface (API / behaviour / state / contract) carries its own real
-      example of how the code is called and where it breaks — real names and a `file:line` anchor, not
-      `foo()/bar()` pseudocode — plus its diagram (`call-trace`, `api-dx-diff`, `state-diff`, or
-      `defect-path` as appropriate). The validator rejects a candidate without a code example or a
-      diagram reference; `n/a — одиночное суждение` is allowed only for non-relational single-point
-      remarks and must state the reason.
-    - The example shows the observable failure: what call/trigger reaches the wrong state, which
-      branch breaks, and what the caller/user sees; the diagram shows the same path visually.
+    A visual that is not anchored in the real code is decoration — but chat and artifact serve
+    different purposes (`AX_CHAT_OPERATOR_VIEW`). This is a STEP requirement, enforced
+    deterministically by `inbox-review-plan --validate` for artifacts:
+    - **In README/GitLab (full detail):** when the MR changes or introduces a public API/contract/DX
+      surface, the artifact carries real invocation examples — actual call sites/imports/payloads
+      from the repo or diff, «было» and «стало», each with `file:line` and real symbols; `## API/DX`
+      may be `n/a — <причина>` only when no API/DX surface changed; absence of examples is a
+      validation error. For EVERY finding tied to API/behaviour/state/contract, the artifact carries
+      the full proof with `file:line`, real call example, test-gap, counter-check, commands and its
+      diagram (`call-trace`, `api-dx-diff`, `state-diff`, `defect-path`); candidate table columns
+      `Пример` and `Схема` are validated (empty/placeholder = error; `n/a — <причина>` only for a
+      non-relational single judgement).
+    - **In chat (operator projection):** one compact API/DX block per module/surface with «было» and
+      «стало» together; one minimal real reproduction snippet per finding (2–8 lines: how it is
+      called, in what case it breaks, what the caller sees — real symbols, not scattered fragments,
+      not private-method narration) + the diagram; NO raw `file:line`, proofs, commands or long
+      rationale. The snippet shows the failure being reproduced, not a pile of quoted code; expected
+      behaviour is one line. If the reproduction cannot be a snippet, use a 2–4 step numbered scenario.
+    - **Why:** the operator decides from the picture + reproduction; the engineer/agent verifies in
+      the artifact or the GitLab line context. Put every detail where it can be clicked/opened, not
+      as dead text in chat.
   </CodeTiedVisuals>
 
   <DiagramEngineSelection>
