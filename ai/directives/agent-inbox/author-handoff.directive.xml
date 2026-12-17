@@ -316,7 +316,7 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
   </DescriptionRewrite>
 
   <ChatOutput id="IX_ChatOutput">
-    Max ~10 lines of prose, delta-first; the copyable micro-task block follows it. First round —
+    Max ~10 lines of prose, delta-first; the copyable review-results block follows it. First round —
     baseline counts; later rounds — what changed:
 
     ```
@@ -333,19 +333,31 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     `проверено до <ISO>; последняя активность в тредах <ISO>; личка <ISO>` — a claim without a
     cutoff is invalid (`AX_THREAD_FRESHNESS`).
 
-    **Микрозадание агенту разработки — ОБЯЗАТЕЛЬНЫЙ copyable fenced block.** This is exactly what the
+    **Результаты ревью — ОБЯЗАТЕЛЬНЫЙ copyable fenced block.** This is exactly what the
     operator copies into the development-agent session. It is NOT an instruction manual and NOT a fix
     procedure, but it IS a delivery contract: it hands over the findings, states where the result is
-    verified (the remote branch), and gives each finding exactly two exits — a pushed fix with the head
-    SHA, or a written reason/blocker. Never phrase it as «разберись и ответь», which reads as
-    "think about it and write down your opinion" and licenses silent agreement. Emit it as a ```text
-    fence with ABSOLUTE paths, the round, and every open finding (ID + one-line problem + `file:line`):
+    verified (the remote branch), and expects an explicit decision per finding — a pushed fix with the
+    head SHA, or a written reason/blocker. Frame it as review results, not as a task: the developer
+    decides what to accept, dispute or defer; nothing applies itself. Never phrase it as «разберись и
+    ответь», which reads as "think about it and write down your opinion" and licenses silent
+    agreement. Emit it as a ```text fence with ABSOLUTE paths, the round, and every open finding
+    (ID + one-line problem + `file:line`):
 
     ```text
-    Микрозадание агенту разработки — <ref>, раунд R<N>.
+    Результаты ревью — <ref>, раунд R<N>.
+
+    Это результаты ревью, а не задание. Решение, что с ними делать, — твоё: принять, оспорить
+    или отложить. Ничего не применяется само.
+
+    Файл с разбором: <abs findings.md> — гипотезы после второго прохода; проверь каждую по коду,
+    ревьюер может ошибаться. По каждому ID зафиксируй в <abs response.md> (новый раунд R<N>,
+    append): принял и исправил → commit → push в ветку MR, назови запушенный head SHA;
+    не принял → причина по коду (`rejected` с доказательством, `deferred` со ссылкой на issue,
+    `needs decision`, `not fixed` или `blocked` с командой, упавшим набором и тем, что нужно,
+    чтобы двинуться).
 
     Твой результат проверяется в УДАЛЁННОЙ ветке MR, а не в твоём рабочем каталоге.
-    Локальный коммит без пуша задачу не закрывает.
+    Локальный коммит без пуша результат не подтверждает.
 
     ПЕРВЫМ ДЕЛОМ, до любых правок — проверь конфликт с target-веткой MR:
       git fetch origin && git merge-tree --write-tree HEAD origin/<targetBranch>
@@ -356,20 +368,13 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     и спроси оператора, приложив оба намерения, файлы и коммиты. Разбирай сам, не перекладывай
     на подагента.
 
-    Прочитай <abs findings.md>. Это гипотезы, а не приказ — проверь каждую по коду.
-    Но у каждого ID есть только два выхода:
-      • исправил → commit → push в ветку MR; назови запушенный head SHA;
-      • не исправил → напиши причину: `rejected` с доказательством по коду, `deferred` со
-        ссылкой на issue, `needs decision`, `not fixed` — либо `blocked` с командой, упавшими
-        наборами и тем, что нужно, чтобы двинуться.
-
     Находки к ответу (у каждой — почему текущие тесты это не поймали):
     - F-01 — <одна строка: проблема> (<file:line>) · тесты: <вердикт> — <что нынешний тест не проверяет>
     - F-02 — <одна строка: проблема> (<file:line>) · тесты: <вердикт> — <...>
 
     Ответ — в <abs response.md>, новый раунд R<N> (append, прошлые не правь). По каждому ID
-    одно из двух: запушенная правка или причина. Согласие без правки и без причины — не ответ;
-    такой раунд возвращается без разбора. Не используй sdd-fix. Хук не обходи.
+    ожидается явное решение: запушенная правка либо причина. Согласие без правки и без причины —
+    не ответ; такой раунд возвращается без разбора. Не используй sdd-fix. Хук не обходи.
 
     Пока работаешь — ПИШИ СТАТУС В ЧАТ, чтобы было видно, что дело идёт и что именно делается:
       📊 R<N> · взял в работу · <сколько находок> · начинаю с <ID>
@@ -381,10 +386,9 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     ```
 
     Forbidden in chat: a step-by-step fix procedure, reply drafts, description bodies, the full
-    per-finding retelling/proof (that lives in `findings.md`). The micro-task block is required and
+    per-finding retelling/proof (that lives in `findings.md`). The review-results block is required and
     stays findings-only — it must never grow into a fix plan.
-    Finalization Ask offers: ☑ выдать микрозадание разработчику (`findings.md`: исправить и запушить
-    либо назвать причину/блокер) · ☑ применить описания (apply live, no preview) · ☐ вынести
+    Finalization Ask offers: ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо назвать причину/блокер) · ☑ применить описания (apply live, no preview) · ☐ вынести
     отвергнутые/отложенные находки в issues (`glab issue create` / `gh issue create`) ·
     ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
   </ChatOutput>

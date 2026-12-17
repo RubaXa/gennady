@@ -597,7 +597,7 @@
 
     **Step 4 — route: hand off first, reply last.** Default action is NOT to answer anyone:
     - **anything to fix, verify or decide** → append it to `findings.md`, refresh the copyable
-      micro-task block, hand the whole open set to the development agent;
+      review-results block, hand the whole open set to the development agent;
     - **reply in threads ONLY when every open thread and every open finding has an answer** — i.e. there
       is nothing left to fix, verify or ask. Answering a subset, while something is still open, is
       forbidden;
@@ -695,8 +695,8 @@
        `<reportsDir>/handoff/&lt;ref&gt;/findings.md`, keep `response.md` as the dev agent's append-only
        log, reconcile its latest round against the code, regenerate `descriptions.md`. Findings are NOT
        written to threads on my own MR, and no step-by-step fix procedure is printed in chat — chat is
-       a delta digest + the copyable micro-task block (open findings → «исправь и запушь, либо напиши
-       причину/блокер»). A round whose rows are all "agree" and which contains no pushed commit and no
+       a delta digest + the copyable review-results block (open findings → «проверь по коду; исправь
+       и запушь либо напиши причину/блокер»). A round whose rows are all "agree" and which contains no pushed commit and no
        named blocker is `invalid round`: say so in one line and do NOT re-analyse it, do NOT close a
        finding on it.
        **Push rule:** the dev agent's fixes are reviewable only after they are committed and pushed to
@@ -721,12 +721,13 @@
        "drill/question" — answer and show the (updated) package again. Skip only by an explicit check.
        No separate "controller" before the package — decision and menu come together.
        **`author` variant:** the package is the artifacts, not comment text — Ask options are
-       ☑ выдать микрозадание разработчику (`findings.md`: исправить и запушить либо назвать
-       причину/блокер) · ☑ применить `descriptions.md` (сразу, без preview) ·
+       ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо
+       назвать причину/блокер) · ☑ применить `descriptions.md` (сразу, без preview) ·
        ☐ вынести отвергнутые/отложенные находки в issues (`glab`/`gh`) ·
        ☐ опубликовать N ответов/реакций (`vcs-reply`/`vcs-react`) · ☐ skip. Never offer "post the
-       fix-task as a comment". The chat MUST include the copyable fenced `text` micro-task block
-       (`author-handoff <ChatOutput>`): the open findings → «исправь и запушь, либо напиши причину/блокер».
+       fix-task as a comment". The chat MUST include the copyable fenced `text` review-results block
+       (`author-handoff <ChatOutput>`): the open findings → «проверь по коду; исправь и запушь либо
+       напиши причину/блокер».
        It is the handoff artifact, not a fix procedure — but it is a DELIVERY contract: name the remote
        branch as the place where the result is checked, and the two allowed exits per finding. A block
        that only says «разберись и ответь» is defective: it licenses "I agree" as an answer.
@@ -878,7 +879,7 @@
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
     | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + вердикт); `synthetic` → находка `TEST`; код только под тесты → `ORPHAN` | □ |
     | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки `verification` | □ |
-    | у каждого кандидата в отчёте и в микрозадании есть «почему тесты не поймали» + одной командой перепроверяется; реляционная находка несёт Mermaid (`<FindingShape>`) | □ |
+    | у каждого кандидата в отчёте и в результатах ревью есть «почему тесты не поймали» + одной командой перепроверяется; реляционная находка несёт Mermaid (`<FindingShape>`) | □ |
     | архитектурный конформанс: `## Соответствие архитектуре` заполнена по пунктам чек-листа `ArchitectureConformance` (принципы проекта, переиспользование, внутренний фреймворк, границы слоёв, продуктовое видение, радиус, владелец/цикл, контракт/состояние, компенсация/рост); `violation` стал находкой | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | воркеры вернули только ack-указатель (≤5 строк: статус · путь · счётчики · блокер); синтез читает task-файлы с диска, не пересказы | □ |
