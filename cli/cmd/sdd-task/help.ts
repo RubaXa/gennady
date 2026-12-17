@@ -79,6 +79,18 @@ export function printHelp(): void {
   console.info(
     '  whether the group is due for audit: every ticket DONE, or which ones are still open.'
   );
+  console.info(
+    '  When the owning spec carries a current audit/review receipt for the group, it prints'
+  );
+  console.info(
+    '  `audit: recorded (<verdict>)` / `review: recorded (<verdict>)` instead of `due` — including'
+  );
+  console.info(
+    '  PASS, PASS_RISK (operator-acknowledged residual risk), audit PASS [tool-gap: <id>], and'
+  );
+  console.info(
+    '  reopened-Round-N. `due` prints only when no current valid receipt of that kind exists.'
+  );
   console.info('');
   console.info('  npx gennady sdd-task --group-scope <ticket-path|Task-ID>');
   console.info('  npx gennady sdd-task --task-scope <ticket-path|Task-ID>');

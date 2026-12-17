@@ -1,0 +1,5 @@
+<Axiom id="AX_ROUND_BUDGET">Fix rounds are budgeted: at most TWO fix rounds per subsystem/ticket — or
+THREE reopens total for the ticket — then the orchestrator stops and puts a decision card to the
+operator: accept the residual risk (Decision Log), continue with an explicit new limit (Decision
+Log), or move the finding class to follow-up/backlog. Once exhausted, the orchestrator never reopens
+again automatically; a review/audit verdict never authorizes another round by itself.</Axiom>

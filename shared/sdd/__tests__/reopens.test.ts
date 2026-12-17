@@ -5,7 +5,12 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAuditRounds, isValidRoundReason } from '../execution-log.ts';
+import {
+  parseAuditRounds,
+  isValidRoundReason,
+  parseRoundReason,
+  ROUND_REASON_VOCABULARY_EFFECTIVE_DATE,
+} from '../execution-log.ts';
 import { checkTicket } from '../check.ts';
 
 /** @purpose Minimal EXECUTION_LOG section with plain `### Round <n>` headings, no phase content needed by these tests. */
@@ -138,16 +143,134 @@ describe('checkTicket — causal Meta Reopens vs @audit triggered-reopen (issue 
   });
 });
 
-describe('isValidRoundReason — closed vocabulary (D-20)', () => {
-  it('accepts the four closed-vocabulary shapes', () => {
-    for (const reason of ['initial', 'resume', 'new-audit-session', 'fix: F-01', 'fix:F-102']) {
+describe('isValidRoundReason — closed vocabulary (D-20, extended 2026-12-16)', () => {
+  it('accepts the closed-vocabulary shapes, including fix: <description>', () => {
+    for (const reason of [
+      'initial',
+      'resume',
+      'new-audit-session',
+      'fix: F-01',
+      'fix:F-102',
+      'fix: F-019',
+      'fix: Audit Round 3 findings',
+      'fix: Code-review Round 4 findings',
+      'fix: address audit findings F-04, F-06',
+    ]) {
       assert.ok(isValidRoundReason(reason), reason);
     }
   });
 
-  it('rejects free text outside the vocabulary', () => {
-    for (const reason of ['because reasons', 'fix', 'fix: bug-1', 'Initial', '']) {
-      assert.ok(!isValidRoundReason(reason), reason);
+  it('rejects free text outside the vocabulary and an empty fix description', () => {
+    for (const reason of [
+      'because reasons',
+      'fix',
+      'fix:',
+      'fix:   ',
+      'fix: F-01\nsecond line',
+      'fix:\nF-01',
+      'Initial',
+      '',
+    ]) {
+      assert.ok(!isValidRoundReason(reason), JSON.stringify(reason));
     }
+  });
+});
+
+describe('parseRoundReason — canonical `### Round N — <date>, <reason>` extraction', () => {
+  it('extracts the ISO date and reason from the canonical writer shape', () => {
+    assert.deepStrictEqual(parseRoundReason('Round 2 — 2026-12-17, fix: Audit Round 3 findings'), {
+      date: '2026-12-17',
+      reason: 'fix: Audit Round 3 findings',
+    });
+    assert.deepStrictEqual(parseRoundReason('Round 1 — 2026-12-17, initial'), {
+      date: '2026-12-17',
+      reason: 'initial',
+    });
+  });
+
+  it('accepts an ISO datetime prefix and trailing empty reason', () => {
+    assert.deepStrictEqual(parseRoundReason('Round 2 — 2026-12-17T10:00:00Z, resumed work'), {
+      date: '2026-12-17',
+      reason: 'resumed work',
+    });
+    assert.deepStrictEqual(parseRoundReason('Round 2 — 2026-12-17, '), {
+      date: '2026-12-17',
+      reason: '',
+    });
+  });
+
+  it('returns null for non-canonical legacy headings instead of misreading them as reasons', () => {
+    for (const label of [
+      'Round 1 — initial',
+      'Round 2 — 2026-05-30',
+      'Round 2 continuation — legacy entrypoint compatibility regression',
+      'Round 1',
+    ]) {
+      assert.strictEqual(parseRoundReason(label), null, label);
+    }
+  });
+});
+
+describe('checkTicket — round reason vocabulary (SDD_ROUND_REASON_INVALID)', () => {
+  /** @purpose Only this test's own concern — unrelated findings don't matter here. */
+  function roundReasonFindings(content: string): { code: string; severity: string }[] {
+    return checkTicket('t.md', content)
+      .filter((f) => f.code === 'SDD_ROUND_REASON_INVALID')
+      .map((f) => ({ code: f.code, severity: f.severity }));
+  }
+
+  function ticketWithRounds(...labels: string[]): string {
+    return [
+      '<!--SECTION:META-->',
+      '- **Task-ID:** cli-foo',
+      '- **Status:** [~] IN_PROGRESS',
+      '<!--/SECTION:META-->',
+      execLog(...labels),
+    ].join('\n');
+  }
+
+  it('ERRORs a round on/after the effective date whose reason is outside the vocabulary', () => {
+    for (const reason of ['random', 'fix:', 'because reasons']) {
+      const findings = roundReasonFindings(ticketWithRounds(`Round 2 — 2026-12-17, ${reason}`));
+      assert.deepStrictEqual(
+        findings,
+        [{ code: 'SDD_ROUND_REASON_INVALID', severity: 'error' }],
+        reason
+      );
+    }
+  });
+
+  it('accepts every vocabulary shape on/after the effective date', () => {
+    for (const reason of [
+      'initial',
+      'resume',
+      'new-audit-session',
+      'fix: F-019',
+      'fix: Audit Round 3 findings',
+    ]) {
+      assert.deepStrictEqual(
+        roundReasonFindings(ticketWithRounds(`Round 2 — 2026-12-17, ${reason}`)),
+        [],
+        reason
+      );
+    }
+  });
+
+  it('grandfathers historical rounds dated before the effective date (immutable history)', () => {
+    const before = roundReasonFindings(
+      ticketWithRounds(
+        `Round 1 — 2026-09-21, migration evidence reconciliation`,
+        `Round 2 — 2026-12-15, audit remediation`
+      )
+    );
+    assert.deepStrictEqual(before, []);
+    assert.ok(ROUND_REASON_VOCABULARY_EFFECTIVE_DATE > '2026-12-15');
+  });
+
+  it('does not misread non-canonical legacy headings as reasons', () => {
+    assert.deepStrictEqual(
+      roundReasonFindings(ticketWithRounds('Round 1 — initial', 'Round 2 — 2026-12-17')),
+      []
+    );
   });
 });

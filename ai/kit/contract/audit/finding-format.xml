@@ -2,7 +2,7 @@
 <Contract id="FINDING_FORMAT">
       ```markdown
       ### <🔴|🟠|🟡|🔵> F-NNN — <short title>
-      - **Type:** CLOSED_WORLD_DRIFT | COMPLETENESS_GAP | RUNTIME_BACKING_VIOLATION | RULES_COMPLIANCE_VIOLATION | RULES_CASCADE_MISMATCH | TASK_ID_DRIFT | BDD_COVERAGE_MISMATCH | EXECUTION_LOG_INCOMPLETE | STALE_AFTER_PIVOT | INSIGHT_BACKFLOW | RULE_FILE_INCOMPLETE | LANGUAGE_QUALITY | YAGNI_WAIVER_INCOMPLETE | ENVIRONMENT_GATE_UNAVAILABLE | DEAD_CODE_SUSPECT
+      - **Type:** CLOSED_WORLD_DRIFT | COMPLETENESS_GAP | RUNTIME_BACKING_VIOLATION | RULES_COMPLIANCE_VIOLATION | RULES_CASCADE_MISMATCH | TASK_ID_DRIFT | BDD_COVERAGE_MISMATCH | EXECUTION_LOG_INCOMPLETE | STALE_AFTER_PIVOT | INSIGHT_BACKFLOW | RULE_FILE_INCOMPLETE | LANGUAGE_QUALITY | YAGNI_WAIVER_INCOMPLETE | ENVIRONMENT_GATE_UNAVAILABLE | DEAD_CODE_SUSPECT | HARDENING | OUT_OF_SCOPE
       - **Severity:** 🔴 BLOCKER | 🟠 MAJOR | 🟡 MINOR | 🔵 INFO
       - **Confidence:** HIGH | MEDIUM | LOW
       - **Status:** 📂 open | ⚠️ operator-acknowledged | ✅ resolved
@@ -10,11 +10,18 @@
       - 💬 **Detail:** <factual description, no value words>
       - 🔗 **Source-of-truth:** link to spec section / ticket section / rule axiom
       - 📝 **Proposed Remediation:**
-        - Route: `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task`
+        - Route: `spec-edit` | `ticket-reopen` | `ticket-update` | `decision-log` | `code-fix` | `operator-escalation` | `new-task` | `backlog` (follow-up, non-blocking)
         - Action: <concrete proposal, with diff if possible>
         - Routing: <per AX_FINDING_ROUTING — where this change goes>
       ```
       F-NNN IDs unique per audit session; do not reuse.
+
+      For a `BLOCKER` / `MAJOR` finding, `Detail` / `Action` must state the realistic scenario and
+      impact (who hits it, when, what breaks) and/or `Source-of-truth` must cite the violated
+      requirement/contract. A finding with neither a realistic scenario nor a recorded-contract
+      violation cannot be `BLOCKER`/`MAJOR`: emit it as `MINOR`/`INFO` (hardening / `limit-proposal`,
+      `Type: HARDENING`, route `backlog` / follow-up) or omit it. Out-of-scope findings are
+      `Type: OUT_OF_SCOPE`, `MINOR`/`INFO`, route `backlog` — proposals, never blockers.
 
       Usage: this verbose form is for in-session discussion / deep dive only. The canonical machine-readable record at session end is the compact `AUDIT_SESSION_SUMMARY_FORMAT`. Do NOT emit `FINDING_FORMAT` blocks in the final summary.
     </Contract>

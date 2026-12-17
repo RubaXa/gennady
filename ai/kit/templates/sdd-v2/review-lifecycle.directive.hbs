@@ -9,6 +9,7 @@
     {{> "axiom/process/ax-operator-dialogue-style"}}
     {{> "axiom/process/ax-tool-invocation"}}
     {{> "axiom/process/ax-cap-5"}}
+    {{> "axiom/process/ax-round-budget"}}
     {{> "axiom/critic/ax-default-accept"}}
   </BeliefState>
   <Contracts>
@@ -84,6 +85,13 @@
         otherwise `CONTINUE THROUGH ROUND N` naming an explicit higher cap, or `RESTART: reason`. A
         raised cap is bounded the same way when it is in turn reached. The reviewer's verdict never
         authorizes continuation past the cap by itself.
+
+        The surrounding execute/audit/code-review fix loop has its own budget: per `AX_ROUND_BUDGET`,
+        at most two fix rounds per subsystem/ticket — or three reopens total — before the orchestrator
+        stops and gives the operator a decision card: accept the residual risk (Decision Log), continue
+        with an explicit new limit (Decision Log), or move the finding class to follow-up/backlog. The
+        orchestrator never reopens automatically past that budget, and no review/audit verdict
+        authorizes another round by itself.
       </Action>
     </Step>
     <Step id="STEP_4_OPERATOR_APPROVAL_1">
@@ -95,6 +103,9 @@
         Per `AX_OPERATOR_DIALOGUE_STYLE`, the card states each item's meaning in plain words with its
         token in parentheses.
         List the corrections made from review findings and the rejected findings, one line each.
+        An open `MAJOR`-level semantic risk the operator explicitly accepts is recorded in the
+        Decision Log and shown as an accepted risk: that outcome is `PASS_WITH_ACKNOWLEDGED_RISKS`,
+        never a silent pass and never a blocker once accepted.
         Ask `Approve specs` or `Return for correction`. On approval, update the human-readable
         approval #1 Decision Log markers exactly as `ARTIFACT_APPROVAL_MARKER` defines. Record durable
         product/architecture decisions in the same specs; do not record workflow state outside those

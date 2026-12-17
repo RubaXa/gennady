@@ -2,7 +2,7 @@
 // @spec: CLI-SDD-TASK
 // @consumers: SddTaskCommand
 
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import type {
   MetaInfo,
@@ -16,6 +16,10 @@ import type { TicketRef } from '../../../shared/sdd/check.ts';
 import { unreadableTicketHint } from '../../../shared/sdd/ticket-resolve.ts';
 import type { AuditGroupResolution } from '../../../shared/sdd/audit-group.ts';
 import type { PhaseVerificationPlan } from '../../../shared/sdd/phase-verification-plan.ts';
+import {
+  currentGroupReceiptVerdict,
+  type GroupMemberInput,
+} from '../../../shared/sdd/group-receipt.ts';
 
 /**
  * @purpose Realpath a path when possible — resolves symlinks (macOS `/var` → `/private/var`) so
@@ -746,30 +750,87 @@ function unmetDependencies(t: TicketRef, allRefs: TicketRef[]): string[] {
 }
 
 /**
- * @purpose Format `sdd-task --audit-group` — the group roster plus the due/not-yet verdict the operator/orchestrator asked for instead of eyeballing it.
- * @invariant The verdict is due only when EVERY group ticket's Status is DONE — partial closure is always `not yet`.
+ * @purpose Read the owning spec + live member contents for group-receipt re-derivation.
+ * @invariant Unreadable inputs degrade to empty content (no current receipt) instead of throwing.
+ */
+function receiptInputs(
+  specPath: string,
+  group: TicketRef[],
+  ticketContents?: ReadonlyMap<string, string>
+): { specContent: string; members: GroupMemberInput[] } {
+  let specContent = '';
+  try {
+    specContent = readFileSync(specPath, 'utf-8');
+  } catch {
+    specContent = '';
+  }
+  const members = group.map((ref) => {
+    let content = ticketContents?.get(resolve(ref.file));
+    if (content === undefined) {
+      try {
+        content = readFileSync(ref.file, 'utf-8');
+      } catch {
+        content = '';
+      }
+    }
+    return { file: ref.file, content };
+  });
+  return { specContent, members };
+}
+
+/**
+ * @purpose Format `sdd-task --audit-group` — the group roster plus the current audit/review receipt
+ *   state or the due/not-yet verdict the operator/orchestrator asked for instead of eyeballing it.
+ * @invariant `due` fires only when the whole group is DONE AND the owning spec carries no current
+ *   valid receipt of that kind; a current receipt prints `recorded (<verdict>)` (including
+ *   `PASS_RISK`, audit `PASS [tool-gap: <id>]`, and `reopened-Round-N`). Partial closure is always
+ *   `not yet`.
  * @param specPath The owning spec's path.
  * @param group The group's tickets (same directory as `specPath`).
  * @param allRefs Every ticket ref in the project (for the pickable-next-ticket hint).
  * @param root Absolute project root.
+ * @param [ticketContents] Resolved group member contents (avoids re-reading); falls back to disk.
  * @returns The formatted group report.
  */
 export function formatAuditGroup(
   specPath: string,
   group: TicketRef[],
   allRefs: TicketRef[],
-  root: string
+  root: string,
+  ticketContents?: ReadonlyMap<string, string>
 ): TaskOutcome {
   const lines = renderGroupHeader(specPath, group, root);
   const open = group.filter((r) => !/\bDONE\b/i.test(r.status ?? ''));
+  const anyId = group[0]?.taskId ?? groupRelative(root, specPath);
+  const specRef = groupRelative(root, specPath);
 
   lines.push('');
   if (open.length === 0) {
-    lines.push(`audit: due — все тикеты группы закрыты (${group.length}/${group.length})`);
-    const anyId = group[0]?.taskId ?? groupRelative(root, specPath);
+    const { specContent, members } = receiptInputs(specPath, group, ticketContents);
+    const auditVerdict = currentGroupReceiptVerdict(specContent, members, 'audit');
+    const reviewVerdict = currentGroupReceiptVerdict(specContent, members, 'review');
+    if (auditVerdict === null) {
+      lines.push(`audit: due — все тикеты группы закрыты (${group.length}/${group.length})`);
+      if (reviewVerdict !== null) lines.push(`review: recorded (${reviewVerdict})`);
+      lines.push(
+        '',
+        `next: dispatch ONE audit-subagent (ai/directives/sdd-v2/audit.directive.xml) — mode=per-group, task=${specRef}; get its artifacts via \`sdd-task --group-scope ${anyId}\`.`
+      );
+      return { ok: true, text: lines.join('\n') };
+    }
+    lines.push(`audit: recorded (${auditVerdict})`);
+    if (reviewVerdict === null) {
+      lines.push(`review: due — все тикеты группы закрыты (${group.length}/${group.length})`);
+      lines.push(
+        '',
+        `next: dispatch ONE code-review-subagent (ai/directives/sdd-v2/code-review.directive.xml) — mode=per-group, task=${specRef}; get its artifacts via \`sdd-task --group-scope ${anyId}\`.`
+      );
+      return { ok: true, text: lines.join('\n') };
+    }
+    lines.push(`review: recorded (${reviewVerdict})`);
     lines.push(
       '',
-      `next: dispatch ONE audit-subagent (ai/directives/sdd-v2/audit.directive.xml) — mode=per-group, task=${groupRelative(root, specPath)}; get its artifacts via \`sdd-task --group-scope ${anyId}\`.`
+      'next: group complete — audit and code-review receipts are current; continue with the next queue item or `sdd-task`.'
     );
     return { ok: true, text: lines.join('\n') };
   }

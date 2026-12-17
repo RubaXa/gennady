@@ -1,4 +1,4 @@
-2.0.0-draft.3
+2.0.0-draft.4
 <!-- Step packages regenerate via: npm run build:directives -- --assembly=lazy. A missing file at a path below means the build or sync is stale — rebuild rather than guess. -->
 
 <SddAudit keywords="audit, drift-detection, closed-world, runtime-backing, insight-backflow, findings-routing, semantic, fresh-eyes, sdd-audit, yagni" type="directive" ver="2.4">
@@ -21,6 +21,12 @@
 
     **Glossary.** Drift = code / ticket / spec disagree. Finding = a neutral, routed proposal — a
     proposal, MUST stay a proposal. Modes: per-group (default, auto-dispatch) · per-task (operator-manual).
+    A finding blocks only when it is provable per `AX_SEVERITY_TAGGING`: a reproducible, realistic
+    scenario in this project, an explicit violation of a recorded requirement/contract/limit, or a
+    security path within the declared threat model. Hardening / `limit-proposal` (a bypass of a
+    self-written heuristic reachable only by valid-but-exotic code outside declared
+    classes/limits/threat model; `type=HARDENING`) and out-of-scope observations (`type=OUT_OF_SCOPE`)
+    are `MINOR`/`INFO` `backlog`/follow-up proposals, never `BLOCKER`/`MAJOR` and never a reopen.
   </Mission>
 
   <BeliefState>
@@ -225,6 +231,8 @@
       | `RULE_FILE_INCOMPLETE` | `rule-file-fix` — the rule file is shared project infrastructure, outside every phase's Target Files. Never `ticket-update`, never a phase owner, never `FAIL` for this task |
       | `LANGUAGE_QUALITY` | spec edit or ticket update at the exact operator-facing sentence |
       | `YAGNI_WAIVER_INCOMPLETE` | ticket update (add the missing Execution Log line) OR spec edit (remove the label if it was never actually decided) |
+      | `HARDENING` (hardening / `limit-proposal`: a self-written heuristic bypass reachable only by valid-but-exotic code outside declared classes/limits/threat model) | `backlog` / follow-up proposal — `MINOR`/`INFO`, never a ticket reopen and never a blocker |
+      | `OUT_OF_SCOPE` (out-of-scope observation) | `backlog` / follow-up proposal — never a blocker; only a realistic scenario or a recorded-contract violation becomes a finding |
       | `ENVIRONMENT_GATE_UNAVAILABLE` | operator escalation — NOT a phase fix and NOT something audit or the worker repairs itself; spin out as a separate infra/environment task if the fix is non-trivial. EXCEPTION: when the cause is a gap registered in `gennady.tool-gaps.json` (status open/tracked), it is a known tool fact — cite `[tool-gap: <id>]` in a `PASS [tool-gap: <id>]` verdict, never an operator risk signature; unregistered/resolved ids stay operator escalation |
       | `DEAD_CODE_SUSPECT` (spotted incidentally during a probe) | spin out as a separate task (background task / new ticket) — never fixed inside the current task; keeps the current blast radius bounded |
       | operator-acknowledged risk | Decision Log entry in the scope spec |

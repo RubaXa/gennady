@@ -20,6 +20,69 @@ export const GROUP_RECEIPT_MARKER: Readonly<Record<GroupReceiptKind, string>> = 
   review: 'SDD_REVIEW_RECEIPT',
 };
 
+/**
+ * @purpose Base terminal verdict tokens a group-completion receipt may carry.
+ * @invariant `PASS_RISK` is the operator-acknowledged-risks outcome (`PASS_WITH_ACKNOWLEDGED_RISKS`);
+ *   `reopened-Round-N` records that the round reopened a member into Execution Round N. An audit
+ *   receipt may additionally store the normalized known-tool-gap link `PASS [tool-gap: <id>]`.
+ */
+export const GROUP_VERDICT_TOKENS = ['PASS', 'PASS_RISK', 'reopened-Round-N'] as const;
+
+/** @purpose Canonical stored audit form for a known-tool-gap link. */
+const AUDIT_TOOL_GAP_VERDICT_RE = /^PASS \[tool-gap: ([A-Za-z][A-Za-z0-9._-]*)\]$/;
+/** @purpose `PASS_RISK` optionally followed by one free-text explanation line (never a tool-gap marker). */
+const PASS_RISK_VERDICT_RE = /^PASS_RISK(?=$|[\s:])(.*)$/;
+/** @purpose Marker-shaped token (tolerant of typo variants) — never allowed inside a `PASS_RISK` note. */
+const TOOL_GAP_MARKER_RE = /tool[\s_-]*gap\s*:/i;
+
+/**
+ * @purpose Human list of allowed terminal tokens for one receipt kind (used in errors).
+ * @param kind Receipt kind whose allowed grammar applies.
+ * @returns The `|`-joined allowed-token list.
+ */
+export function groupVerdictExpected(kind: GroupReceiptKind): string {
+  return kind === 'audit'
+    ? 'PASS | PASS_RISK [<note>] | PASS [tool-gap: <id>] | reopened-Round-N'
+    : 'PASS | PASS_RISK [<note>] | reopened-Round-N';
+}
+
+/**
+ * @purpose Validate one group-receipt verdict's terminal token, per kind.
+ * @invariant Old `PASS` and `reopened-Round-N` stay valid; `FAIL`/arbitrary text are rejected; a
+ *   known-tool-gap link is accepted only in its stored audit form `PASS [tool-gap: <id>]`.
+ * @param verdict Candidate verdict string (trimmed single line in stored receipts).
+ * @param kind Receipt kind whose allowed grammar applies.
+ * @returns Null when valid, else the actionable reason naming the expected tokens.
+ */
+export function groupVerdictIssue(verdict: string, kind: GroupReceiptKind): string | null {
+  const expected = groupVerdictExpected(kind);
+  const trimmed = verdict.trim();
+  if (trimmed === '' || trimmed !== verdict || /[\r\n]/.test(verdict)) {
+    return `verdict must be one non-empty single line — expected ${expected}`;
+  }
+  if (trimmed === 'PASS' || /^reopened-Round-[1-9]\d*$/.test(trimmed)) return null;
+  if (kind === 'audit' && AUDIT_TOOL_GAP_VERDICT_RE.test(trimmed)) return null;
+  const risk = PASS_RISK_VERDICT_RE.exec(trimmed);
+  if (risk) {
+    const note = (risk[1] ?? '').trim();
+    if (TOOL_GAP_MARKER_RE.test(note)) {
+      return `a tool-gap marker belongs only in the normalized audit form PASS [tool-gap: <id>] — expected ${expected}`;
+    }
+    return null;
+  }
+  return `verdict "${verdict}" is not a terminal token — expected ${expected}`;
+}
+
+/**
+ * @purpose Whether one verdict is valid for this receipt kind (see `groupVerdictIssue`).
+ * @param verdict Candidate verdict string.
+ * @param kind Receipt kind whose allowed grammar applies.
+ * @returns True when `groupVerdictIssue` reports no problem.
+ */
+export function isValidGroupVerdict(verdict: string, kind: GroupReceiptKind): boolean {
+  return groupVerdictIssue(verdict, kind) === null;
+}
+
 /** @purpose ERROR code emitted when a complete group has no valid audit receipt. */
 const AUDIT_MISSING_CODE = 'SDD_GROUP_AUDIT_MISSING';
 /** @purpose ERROR code emitted when a complete group has no valid code-review receipt. */
@@ -169,25 +232,35 @@ export function buildGroupReceipt(
 }
 
 /**
- * @purpose Type guard: a parsed value is a well-formed receipt of the expected kind.
+ * @purpose Structural + verdict validation of one parsed receipt candidate, with an actionable issue.
  * @param value Parsed JSON candidate.
  * @param kind The kind the surrounding block claims.
- * @returns True when the value carries every required receipt field.
+ * @returns Null when well-formed, else the first structural/verdict problem.
+ */
+export function groupReceiptShapeIssue(value: unknown, kind: GroupReceiptKind): string | null {
+  if (typeof value !== 'object' || value === null) return 'receipt is not a JSON object';
+  const r = value as Record<string, unknown>;
+  if (r.schema !== 1) return 'receipt schema must be 1';
+  if (r.kind !== kind) return `receipt kind is "${String(r.kind)}", expected "${kind}"`;
+  if (typeof r.group !== 'string') return 'receipt group must be a string';
+  if (!Array.isArray(r.members) || !r.members.every((m) => typeof m === 'string'))
+    return 'receipt members must be an array of strings';
+  if (typeof r.gitRef !== 'string') return 'receipt gitRef must be a string';
+  if (typeof r.verdict !== 'string') return 'receipt verdict must be a string';
+  if (typeof r.ts !== 'string') return 'receipt ts must be a string';
+  if (typeof r.signature !== 'string') return 'receipt signature must be a string';
+  return groupVerdictIssue(r.verdict, kind);
+}
+
+/**
+ * @purpose Type guard: a parsed value is a well-formed receipt of the expected kind (including a
+ *   valid terminal verdict token).
+ * @param value Parsed JSON candidate.
+ * @param kind The kind the surrounding block claims.
+ * @returns True when the value carries every required receipt field and a valid verdict.
  */
 export function isGroupReceipt(value: unknown, kind: GroupReceiptKind): value is GroupReceipt {
-  if (typeof value !== 'object' || value === null) return false;
-  const r = value as Record<string, unknown>;
-  return (
-    r.schema === 1 &&
-    r.kind === kind &&
-    typeof r.group === 'string' &&
-    Array.isArray(r.members) &&
-    r.members.every((m) => typeof m === 'string') &&
-    typeof r.gitRef === 'string' &&
-    typeof r.verdict === 'string' &&
-    typeof r.ts === 'string' &&
-    typeof r.signature === 'string'
-  );
+  return groupReceiptShapeIssue(value, kind) === null;
 }
 
 function receiptBlockRe(marker: string): RegExp {
@@ -220,7 +293,10 @@ function parseGroupReceipts(content: string, kind: GroupReceiptKind): GroupRecei
     } catch {
       return { ok: false, issue: `${marker} block contains invalid JSON` };
     }
-    if (!isGroupReceipt(parsed, kind)) return { ok: false, issue: `${marker} block is malformed` };
+    if (!isGroupReceipt(parsed, kind)) {
+      const issue = groupReceiptShapeIssue(parsed, kind);
+      return { ok: false, issue: `${marker} block is malformed${issue ? ` (${issue})` : ''}` };
+    }
     receipts.push(parsed);
     consumed++;
   }
@@ -232,23 +308,41 @@ function parseGroupReceipts(content: string, kind: GroupReceiptKind): GroupRecei
 }
 
 /**
- * @purpose Decide whether an owning spec carries a current, re-derived receipt for its live group.
+ * @purpose The verdict of a persisted receipt that is structurally valid, carries a valid terminal
+ *   token, and is current for the live re-derived group — or null when none qualifies.
  * @invariant Uses the same parser and forge/stale check as `checkGroupReceipts`; execution-map
- *   pickability cannot accept a weaker receipt than the mechanical checker.
+ *   pickability and `sdd-task --audit-group` cannot accept a weaker receipt than the mechanical checker.
  * @param specContent Full owning-spec markdown.
  * @param members Every live member of the owning spec's ticket group.
  * @param kind Receipt kind to validate.
- * @returns True only when at least one persisted receipt is structurally valid and current.
+ * @returns The current receipt's verdict token, or null when no current valid receipt exists.
+ */
+export function currentGroupReceiptVerdict(
+  specContent: string,
+  members: GroupMemberInput[],
+  kind: GroupReceiptKind
+): string | null {
+  const parsed = parseGroupReceipts(specContent, kind);
+  if (!parsed.ok) return null;
+  const derived = deriveGroupState(members);
+  return (
+    parsed.receipts.find((receipt) => groupReceiptIssue(receipt, derived) === null)?.verdict ?? null
+  );
+}
+
+/**
+ * @purpose Decide whether an owning spec carries a current, re-derived receipt for its live group.
+ * @param specContent Full owning-spec markdown.
+ * @param members Every live member of the owning spec's ticket group.
+ * @param kind Receipt kind to validate.
+ * @returns True only when at least one persisted receipt is structurally valid, verdict-valid, and current.
  */
 export function hasValidGroupReceipt(
   specContent: string,
   members: GroupMemberInput[],
   kind: GroupReceiptKind
 ): boolean {
-  const parsed = parseGroupReceipts(specContent, kind);
-  if (!parsed.ok) return false;
-  const derived = deriveGroupState(members);
-  return parsed.receipts.some((receipt) => groupReceiptIssue(receipt, derived) === null);
+  return currentGroupReceiptVerdict(specContent, members, kind) !== null;
 }
 
 /**
@@ -291,6 +385,8 @@ export function groupReceiptIssue(
   receipt: GroupReceipt,
   derived: DerivedGroupState
 ): string | null {
+  const verdictIssue = groupVerdictIssue(receipt.verdict, receipt.kind);
+  if (verdictIssue) return verdictIssue;
   if (!derived.allDone) return 'group is no longer complete — a member is not DONE';
   if (JSON.stringify(receipt.members) !== JSON.stringify(derived.members))
     return 'group membership changed since the receipt';

@@ -1,4 +1,4 @@
-2.0.0-draft.3
+2.0.0-draft.4
 
 <Step id="STEP_1_MECHANICAL">
       <Goal>Get the mechanical findings from the tool. Take them as given.</Goal>
@@ -121,7 +121,7 @@
     </Step>
 
 <Axiom id="AX_AUDIT_HOOK">
-      A ticket closes on its own phase gates — `[x] DONE` is mechanical close, not verification. Audit (and, on the same trigger, code-review) target the GROUP, not the lone ticket: every ticket of one spec, reviewed together once the group's LAST ticket closes — a review torn out of its spec loses the cross-ticket context it needs. `sdd-execute` asks the tool for the moment, never eyeballs it: `sdd-task --audit-group <ticket>` receives the exact current ticket path/Task-ID retained from planning and returns `due` once every ticket in the group is `[x] DONE`, or `not yet` naming what remains open. `not yet` → dispatch NEITHER audit nor code-review this cycle; proceed to the next ticket in the queue — a ticket's own dependents INSIDE the same group unblock on ITS closure alone, same as always. `due` → dispatch the group audit, then, once it passes, the group code-review. Until the group's audit returns PASS, TICKETS OF OTHER SPECS that depend on this spec stay blocked; tickets inside this group are never held by it.
+      A ticket closes on its own phase gates — `[x] DONE` is mechanical close, not verification. Audit (and, on the same trigger, code-review) target the GROUP, not the lone ticket: every ticket of one spec, reviewed together once the group's LAST ticket closes — a review torn out of its spec loses the cross-ticket context it needs. `sdd-execute` asks the tool for the moment, never eyeballs it: `sdd-task --audit-group <ticket>` receives the exact current ticket path/Task-ID retained from planning and returns `due` once every ticket in the group is `[x] DONE` and no current group receipt exists, `recorded (<verdict>)` when a current receipt exists, or `not yet` naming what remains open. `not yet` → dispatch NEITHER audit nor code-review this cycle; proceed to the next ticket — a ticket's own dependents INSIDE the same group unblock on ITS closure alone. `due` → dispatch the group audit, then, once it passes, the group code-review; `audit: recorded` with `review: due` → dispatch code-review only (only the current state's code-review is missing). A `reopened-Round-N` receipt certifies the already re-audited/re-reviewed state after Round N was re-executed and re-closed — never a promise to re-audit; until then the old receipt is stale and the group is `due` again. Until the group's audit returns PASS, TICKETS OF OTHER SPECS that depend on this spec stay blocked; tickets inside this group are never held by it.
     </Axiom>
 
 <Axiom id="AX_MECHANICAL_VIA_SDD_CHECK">
@@ -149,16 +149,12 @@
       | Task requiring reopen | Reopens counter incremented since pivot date, AND causally honest | `MAJOR` |
       | Rule to revisit | rule file mtime > pivot date | `MINOR` |
 
-      **"Causally honest" for the reopen row (`[REOPENS]`, B2-06) is now mechanical, not hand-
-      counted** — take it as given, per `AX_MECHANICAL_VIA_SDD_CHECK`: `sdd-check --task` compares
-      Meta `Reopens` against the number of persisted `@audit … triggered-reopen=Round-N` records in
-      `## Audit Rounds`, and separately confirms every declared `triggered-reopen=Round-N` has a
-      matching `### Round N` actually created in the Execution Log. A ticket whose ticket carries an
-      audit round with `triggered-reopen=Round-2` while its Meta still reads `Reopens: 0` is exactly
-      this: a reopen the audit process announced but the orchestrator never executed — the tool
-      reports it as `SDD_REOPENS_MISMATCH` (Meta count wrong) and/or `SDD_REOPENS_PENDING` (Round 2
-      itself absent). Do not hand-re-derive this from the raw ticket text; the stale-pivot row above
-      folds these tool findings in as its own evidence rather than re-counting `### Round` headers.
+      **"Causally honest" for the reopen row (`[REOPENS]`, B2-06) is now mechanical** — take it as
+      given per `AX_MECHANICAL_VIA_SDD_CHECK`: `sdd-check --task` compares Meta `Reopens` against the
+      persisted `@audit … triggered-reopen=Round-N` records in `## Audit Rounds` and confirms every
+      declared round has a matching `### Round N` created in the Execution Log (`SDD_REOPENS_MISMATCH` /
+      `SDD_REOPENS_PENDING`). Do not hand-re-derive this from raw text; the stale-pivot row folds those
+      tool findings in as evidence.
 
       Epic-mode audit aggregates stale items into one summary finding. Greenfield/extension scopes without Pivot Invalidation List → check skipped silently.
     </Axiom>

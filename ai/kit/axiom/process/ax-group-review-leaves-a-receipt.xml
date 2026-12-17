@@ -1,15 +1,25 @@
 <Axiom id="AX_GROUP_REVIEW_LEAVES_A_RECEIPT">
       The same durable-fact rule holds for the behavioural `sdd-code-review` half of the group hook: a
       group is not "reviewed" until the CLI has recorded ONE `SDD_REVIEW_RECEIPT` on the owning spec. A
-      skipped behavioural review is at least as dangerous as a skipped audit, so it leaves the same kind
-      of receipt — and only the ran+verdict FACT, never the findings (findings route per
-      `AX_EPHEMERAL_OUTPUT`).
+      skipped behavioural review is at least as dangerous as a skipped audit and leaves the same kind
+      of receipt — only the ran+verdict FACT, never findings (`AX_EPHEMERAL_OUTPUT`).
 
       After the group audit passes and the read-only `sdd-code-review` returns, the execute orchestrator —
-      never the review worker — runs `sdd-log <group> review-receipt <verdict>`. The CLI re-resolves the
-      group, refuses unless every member is `[x] DONE`, binds to the reviewed git ref, and writes the
-      CLI-owned block atomically on the owning spec. `sdd-check` re-derives the group and emits
-      `SDD_GROUP_REVIEW_MISSING` when a complete group has no valid, non-stale review receipt; a reopen
-      invalidates it until re-review. This is a second group invariant, distinct from
-      `AX_VERIFICATION_BEFORE_HANDOFF` (which stays the per-phase impl/test receipt and is unchanged).
+      never the review worker — runs `sdd-log <group> review-receipt <verdict>` with a terminal token:
+      `PASS`, `PASS_RISK` (residual risks explicitly accepted by the operator in the Decision Log —
+      `PASS_WITH_ACKNOWLEDGED_RISKS`), or `reopened-Round-N` only after a blocking finding reopened a
+      member into Round N and the re-closed state was fully re-reviewed (certifies the current state,
+      never the pre-reopen one; `audit: recorded` + `review: due` means only that code-review is
+      missing). The CLI re-resolves the group, refuses unless every member is
+      `[x] DONE`, binds to
+      the reviewed git ref, and writes the CLI-owned block atomically. `sdd-check` emits
+      `SDD_GROUP_REVIEW_MISSING` when a complete group has no valid, non-stale receipt; a reopen
+      invalidates it until re-review — a second group invariant, distinct from
+      `AX_VERIFICATION_BEFORE_HANDOFF` (the per-phase impl/test receipt, unchanged).
+
+      Review history is durable in the ticket: the orchestrator appends one entry
+      `### Review Round <N> — <date>, verdict=<PASS|PASS_RISK|reopened-Round-N>` with residual findings
+      and accepted-risk Decision Log ids under `## Review Rounds` — append-only, next to `## Audit
+      Rounds` — so a fresh session sees what was found and accepted. Out-of-scope findings are
+      follow-up/backlog proposals, never a reopen.
     </Axiom>

@@ -547,6 +547,7 @@ ai/kit/axiom/process/ax-rejection-reason.xml
 ai/kit/axiom/process/ax-release-ready-default.xml
 ai/kit/axiom/process/ax-reopen-format.xml
 ai/kit/axiom/process/ax-review-vcs-commands.xml
+ai/kit/axiom/process/ax-round-budget.xml
 ai/kit/axiom/process/ax-scale-proportional-depth.xml
 ai/kit/axiom/process/ax-stateless-flow.xml
 ai/kit/axiom/process/ax-step-by-step-approval.xml

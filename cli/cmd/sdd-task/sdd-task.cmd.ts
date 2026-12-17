@@ -457,7 +457,13 @@ async function runCommand(rawArgs: string[], projectRoot: string): Promise<TaskO
   if (auditGroupArg) {
     const resolution = resolveAuditGroup(auditGroupArg, defaultRoot);
     if (!resolution.ok) return auditGroupError(resolution, auditGroupArg, defaultRoot);
-    return formatAuditGroup(resolution.specPath, resolution.group, resolution.allRefs, defaultRoot);
+    return formatAuditGroup(
+      resolution.specPath,
+      resolution.group,
+      resolution.allRefs,
+      defaultRoot,
+      resolution.ticketContents
+    );
   }
 
   if (groupScopeArg || taskScopeArg) {

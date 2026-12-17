@@ -17,8 +17,13 @@
     hand-run git or inspect tool source to rebuild it. Output — ranked findings (BLOCKER / MAJOR
     / MINOR) in chat + a verdict to the orchestrator.
 
-    **Glossary.** Bug = code that is wrong against its contract or will fail on a real input — not a
-    disagreement with the spec (that is drift) and not a style nit.
+    **Glossary.** Bug = code wrong against its contract or failing on a real input — not spec drift,
+    not a style nit. Per `AX_SEVERITY_TAGGING`, a blocking finding must be provable: a realistic,
+    reachable scenario in this project (who/when/what breaks), a recorded requirement/contract/limit
+    violation, or a security path inside the declared threat model. A heuristic/static-check bypass
+    reachable only by valid-but-exotic code outside declared classes/limits/threat model is
+    hardening / a `limit-proposal` (non-blocking `MINOR`, `route=backlog`), never a reopen; findings
+    outside the declared scope are proposals (`route=backlog`), not blockers.
   </Mission>
 
   <BeliefState>
@@ -205,6 +210,24 @@
       | `MINOR` | mechanically fixable documentation, protocol, or style discrepancy that does not make behavior, scope, ownership, or verification ambiguous |
       | `INFO` | observation without mandatory action (often `INSIGHT_BACKFLOW`) |
 
+      **Provability gate for `BLOCKER` / `MAJOR`.** A finding may be `BLOCKER` or `MAJOR` only when it
+      is provable: (a) a reproducible defect with a realistic, reachable scenario in this project —
+      who hits it, when, and what breaks; (b) an explicit violation of a recorded requirement,
+      contract, or declared limit; or (c) a security path inside the declared threat model. A bypass
+      of a self-written heuristic or static check that is reachable only through valid-but-exotic code
+      outside the declared classes/limits/threat model is NOT a blocker: it is hardening / a
+      `limit-proposal` (`MINOR` or `INFO`; audit `type=HARDENING`), routed to `backlog` / follow-up,
+      never a reopen. Findings outside the declared scope (audit `type=OUT_OF_SCOPE`) are proposals,
+      not blockers. In the findings record a `BLOCKER` /
+      `MAJOR` must name its realistic scenario/impact in `act` (or the finding's Detail) and/or cite
+      the violated contract in `src` (or Source-of-truth); a finding with neither a scenario nor a
+      contract violation cannot be `BLOCKER`/`MAJOR` — emit it as `MINOR`/`INFO` or omit it.
+
+      Declared limits and risks accepted by the operator in the Decision Log are the boundary of the
+      review: re-litigating them is not a finding. An open `MAJOR` with explicit operator acceptance
+      recorded in the Decision Log is `Status: ⚠️ operator-acknowledged` and yields
+      `PASS_WITH_ACKNOWLEDGED_RISKS` (audit receipt `PASS_RISK`), never `FAIL`.
+
       Confidence constrains what severity may decide. `HIGH` and `MEDIUM` may participate in the
       verdict table. `LOW` is an unconfirmed observation: before summary, run one bounded independent
       check that can raise it to `MEDIUM`/`HIGH`; if it remains `LOW`, emit it only as `INFO`. A
@@ -250,6 +273,8 @@
       - `spec-update` — concrete spec update (module or scope) with proposed diff.
       - `ticket-update` — ticket update (canonical case names, deferred scope, etc.).
       - `rule-file-fix` — shared rule/directive/tooling artifact; outside any task, goes to its own ticket.
+      - `backlog` — follow-up / backlog proposal for `HARDENING` (hardening / `limit-proposal`) or
+        `OUT_OF_SCOPE` observations; non-blocking, never a reopen.
     </Axiom>
 
     <Axiom id="AX_NEUTRAL_FINDINGS">
@@ -278,10 +303,9 @@
       <Goal>See exactly what changed, across the whole group.</Goal>
       <Action>
         Resolve `ReviewContext` FIRST: per-group → reviewContext ToolCall below
-        (`AX_GIT_DIFF_SCAN`); per-task → reviewContext ToolCall below. Read only the files and
-        contract anchors this result returns (per
-        `AX_READ_PER_MANIFEST` — the bounded artifacts list, not the whole repo; `AX_AUDIT_READS_CODE`).
-        Empty scope → `H_NOTHING_TO_REVIEW`.
+        (`AX_GIT_DIFF_SCAN`); per-task → reviewContext ToolCall below. Read only the returned files
+        and contract anchors (`AX_READ_PER_MANIFEST` — bounded artifacts, not the whole repo;
+        `AX_AUDIT_READS_CODE`). Empty scope → `H_NOTHING_TO_REVIEW`.
         <ToolCall owner="review-worker" result="reviewContext">npx gennady sdd-task --group-scope <id></ToolCall> Inputs <id>: <id>=audit-group id supplied by execute dispatch. Use reviewContext.
         <ToolCall owner="review-worker" result="reviewContext">npx gennady sdd-task --task-scope <Task-ID></ToolCall> Inputs <Task-ID>: <Task-ID>=single task id supplied by per-task dispatch. Use reviewContext.
       </Action>
@@ -290,22 +314,34 @@
       <Goal>Hunt bugs against the contract and real inputs.</Goal>
       <Action>
         Consume `ReviewContext` from STEP_1; do not re-run its producer or reconstruct its fields.
-        Judge correctness, not conformance: do the postconditions / invariants actually hold on real
-        inputs; what breaks at the edges (empty / null / boundary / overflow); are error and exception
-        paths handled or swallowed; resource / concurrency hazards; security (unsafe input, injection,
-        auth, secrets). Rank each `BLOCKER` / `MAJOR` / `MINOR` per `AX_SEVERITY_TAGGING`. Lead with the
-        few that matter — report bugs only; leave style nits to lint and drift to the audit.
+        Judge correctness, not conformance: do postconditions/invariants hold on real inputs; what
+        breaks at boundaries (empty/null/overflow); are error paths handled or swallowed;
+        resource/concurrency hazards; security (unsafe input, injection, auth, secrets). Rank each
+        `BLOCKER` / `MAJOR` / `MINOR` per `AX_SEVERITY_TAGGING`; for any `sev=B`/`sev=M` finding, `act`
+        must name the realistic scenario/impact (who/when/what breaks) and/or `src` the violated
+        contract — a finding with neither is `MINOR` or omitted; a non-blocking
+        hardening/`limit-proposal` or out-of-scope proposal is `sev=m` with `route=backlog`.
+        Lead with the few that matter — report bugs only; leave style nits to lint and drift to audit.
       </Action>
     </Step>
     <Step id="STEP_3_ROUTE">
       <Goal>Route findings; return a verdict. (no edits)</Goal>
       <Action>
         Emit the one read-only `CODE_REVIEW_OUTPUT_FORMAT` block: neutral proposals only
-        (`AX_FINDINGS_AS_PROPOSALS`, `AX_NEUTRAL_FINDINGS`), as ephemeral chat output. A finding routes to `code-fix` and
-        names its owning ticket + phase — either may belong to ANY ticket in the group. Leave every
+        (`AX_FINDINGS_AS_PROPOSALS`, `AX_NEUTRAL_FINDINGS`), as ephemeral chat output. A finding
+        routes to `code-fix` — naming its owning ticket + phase (either may belong to ANY ticket in
+        the group) — or `backlog` for non-blocking hardening/`limit-proposal`/out-of-scope (never a
+        reopen or operator pause). Leave every
         edit to that phase (`AX_NO_AUTO_FIX`). Return literal `verdict=CLEAN` when no finding exists;
-        otherwise `verdict=FINDINGS`. The orchestrator reads the same block: any `sev=B` pauses for
-        the operator; non-blocking findings ride in STEP_8's proposals.
+        otherwise `verdict=FINDINGS`. The orchestrator reads the same block: any `sev=B` or open
+        unacknowledged `sev=M` pauses for the operator; non-blocking findings ride along.
+
+        The terminal receipt verdict this block maps to: no `B` and no open `M` → `PASS`; open
+        `MAJOR` findings already accepted by the operator in the Decision Log → `PASS_RISK`
+        (`PASS_WITH_ACKNOWLEDGED_RISKS`); a blocking finding that reopened a member →
+        `reopened-Round-N`. The orchestrator — never this read-only worker — appends the durable
+        `## Review Rounds` entry (verdict + residual findings; append-only, next to `## Audit
+        Rounds`) and records the review receipt.
       </Action>
     </Step>
   </ExecutionPlan>
@@ -321,11 +357,15 @@
       One EOL-terminated block, no preamble and no edits/applied-lines:
       ```
       @code-review task=<Task-ID|spec-path> mode=<per-task|per-group> verdict=<CLEAN|FINDINGS> counts=B<n>·M<n>·m<n>
-      F-<NN> | sev=<B|M|m> | conf=<H|M|L> | loc=<path:line|—> | ticket=<Task-ID|—> | phase=<P<N>|—> | src=<contract-anchor|—> | route=code-fix | act=<one-line action without pipe>
+      F-<NN> | sev=<B|M|m> | conf=<H|M|L> | loc=<path:line|—> | ticket=<Task-ID|—> | phase=<P<N>|—> | src=<contract-anchor|—> | route=<code-fix|backlog> | act=<one-line action without pipe>
       @glossary suggestions=[]
       ```
       Findings are ordered by severity then id. `CLEAN` requires zero finding lines and zero counts;
-      `FINDINGS` requires at least one. `mode=per-group` uses the owning spec path in `task` and each
+      `FINDINGS` requires at least one. For every `sev=B`/`sev=M` finding, `act` names the realistic
+      scenario/impact (who/when/what breaks) and/or `src` cites the violated contract; a finding with
+      neither cannot be `B`/`M`. `route=code-fix` = concrete code fix; `route=backlog` = only `sev=m`
+      non-blocking hardening/`limit-proposal`/out-of-scope proposal (follow-up, never a reopen or
+      blocker). `mode=per-group` uses the owning spec path in `task` and each
       finding names its ticket + phase; `mode=per-task` uses its Task-ID and may omit the redundant
       ticket as `—`. `loc` is the repository-relative code location; `src` is the contract tested.
       The final glossary line is mandatory: `[]` maps to no `GlossarySuggestions`; each

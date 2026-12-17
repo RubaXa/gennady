@@ -65,6 +65,8 @@ group/task review и verifier остаются fail-closed и требуют с�
 fallback к declared files; любой другой git/corpus/path failure блокирует контекст, а не становится
 пустым списком. Отсутствующий `Deleted Files` допустим только как tombstone с HEAD-базисом.
 
+`--audit-group <ticket>` печатает `audit: due` только когда все тикеты группы `[x] DONE` и на owning spec нет валидной текущей audit-квитанции; при наличии квитанции печатает `audit: recorded (<verdict>)` / `review: recorded (<verdict>)` (включая `PASS_RISK`, audit `PASS [tool-gap: <id>]` и `reopened-Round-N`), а `review: due` — только если валидной текущей review-квитанции ещё нет. Квитанции перепроверяются тем же re-derivation, что и `sdd-check`: `FAIL`/произвольный текст или устаревшая подпись квитанцией не считаются и дают `due`.
+
 **Key properties:**
 
 - Planning-only — Meta, Phases Overview, gates, и per-phase manifest; никогда не тела фаз/код
