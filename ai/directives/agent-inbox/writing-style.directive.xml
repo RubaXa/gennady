@@ -56,12 +56,20 @@
   </Rules>
 
   <ColorCoding>
-    Фиксированные classDef, один смысл — один цвет:
-    - ok / new: `fill:#dafbe1,stroke:#2da44e,color:#24292f`
-    - changed / suspect: `fill:#fff8c5,stroke:#bf8700,color:#24292f`
-    - break / deleted: `fill:#ffebe9,stroke:#cf222e,color:#24292f`
-    - related: `fill:#f6f8fa,stroke:#999,color:#24292f`
+    Универсальная палитра для СВЕТЛОЙ И ТЁМНОЙ темы одновременно. Каждая `classDef` обязана задавать
+    `fill`, `stroke` и ЯВНЫЙ `color` для текста; полагаться на цвет текста темы нельзя — в тёмной теме
+    он белый и пропадает на светлой заливке. Все узлы диаграммы должны иметь явный класс с цветами из
+    палитры; белые буквы на светлой заливке запрещены; контраст текста к заливке — не ниже 4.5:1
+    (проверяется валидатором). Линии/стрелки — средний тон `#64748b` (читается на светлом и тёмном).
+    - ok / new: `fill:#dafbe1,stroke:#2da44e,color:#1f2328`
+    - changed / suspect: `fill:#fff8c5,stroke:#bf8700,color:#1f2328`
+    - break / deleted: `fill:#ffebe9,stroke:#cf222e,color:#1f2328`
+    - related / outside: `fill:#f6f8fa,stroke:#8c959f,color:#1f2328`
     Defect-path: рабочий путь зелёный, непроверенный шаг жёлтый, обрыв красный. Лимит узлов: ≤7 (в комментарии ≤5).
+    PlantUML: `skinparam backgroundColor #FFFFFF`, `skinparam defaultFontColor #1f2328` (или
+    `componentFontColor`), заливки узлов — те же светлые тона; текст всегда явный тёмный.
+    Для Mermaid: в каждом `classDef` обязателен `color:#1f2328`; при использовании светлых заливок
+    без `color` валидатор `inbox-review-plan --validate` падает.
   </ColorCoding>
 
   <Details>
@@ -107,8 +115,8 @@ flowchart LR
   F[Отказ независимой доставки] --> A{отложенная оплата?}
   A -- да --> W[awedged]
   A -- нет --> OK[освобождён]
-  classDef break fill:#ffebe9,stroke:#cf222e,color:#24292f
-  classDef ok fill:#dafbe1,stroke:#2da44e,color:#24292f
+  classDef break fill:#ffebe9,stroke:#cf222e,color:#1f2328
+  classDef ok fill:#dafbe1,stroke:#2da44e,color:#1f2328
   class W break
   class OK ok
 ```

@@ -197,8 +197,8 @@ flowchart LR
   B --> C["Redis недоступен"]:::break
   C --> D["ошибка проглочена"]:::break
   D --> E["snapshot() отдаёт старую сессию"]:::break
-  classDef ok fill:#dafbe1,stroke:#2da44e
-  classDef break fill:#ffebe9,stroke:#cf222e
+  classDef ok fill:#dafbe1,stroke:#2da44e,color:#1f2328
+  classDef break fill:#ffebe9,stroke:#cf222e,color:#1f2328
 ```
 
 **Ожидаемо:** ошибка записи переключает на память или возвращает ошибку — сессия не выглядит сохранённой.

@@ -170,7 +170,7 @@
             IF --> RDS[RedisStore]
           end
         ```
-      classDef (GitLab, copy as-is): new fill #dafbe1 stroke #2da44e · modified fill #fff8c5 stroke #bf8700 · deleted fill #ffebe9 stroke #cf222e · outside fill #f6f8fa stroke #999 dashed.
+      classDef (GitLab, copy as-is — universal light/dark palette from `writing-style ColorCoding`): new fill #dafbe1 stroke #2da44e color #1f2328 · modified fill #fff8c5 stroke #bf8700 color #1f2328 · deleted fill #ffebe9 stroke #cf222e color #1f2328 · outside fill #f6f8fa stroke #8c959f color #1f2328 dashed. Every node MUST have a class with explicit `color`; never rely on host theme text color.
     </Type>
 
     <Type name="sequence">
@@ -260,9 +260,9 @@
           FL --> MEM[memory]:::ok
           FL --> RDS[redis недоступен]:::break
           RDS --> SYM[симптом: сессия не сброшена]:::break
-          classDef ok fill:#dafbe1,stroke:#2da44e
-          classDef suspect fill:#fff8c5,stroke:#bf8700
-          classDef break fill:#ffebe9,stroke:#cf222e
+          classDef ok fill:#dafbe1,stroke:#2da44e,color:#1f2328
+          classDef suspect fill:#fff8c5,stroke:#bf8700,color:#1f2328
+          classDef break fill:#ffebe9,stroke:#cf222e,color:#1f2328
         ```
       Use `suspect` for a hop the proof could not verify; never colour an unverified hop green.
     </Type>
@@ -270,24 +270,28 @@
     <Type name="api-dx-diff (API/DX before→after)">
       Chat / Mermaid intent: two real call examples (было / стало) + one diagram with removed (red),
       added (green), changed (yellow) nodes and the caller break point marked.
-      GitLab PlantUML (preferred combined one-image form):
+      GitLab PlantUML (preferred combined one-image form; universal light/dark colors):
         ```plantuml
         @startuml
+        skinparam backgroundColor #FFFFFF
+        skinparam defaultFontColor #1f2328
         skinparam componentStyle rectangle
+        skinparam component {
+          BackgroundColor #f6f8fa
+          BorderColor #64748b
+          FontColor #1f2328
+        }
         package "Было" {
-          [Старый вызов: api.create(meta)] as O1:::deleted
-          [Контракт v1] as C1
+          component "Старый вызов: api.create(meta)" as O1 #ffebe9
+          component "Контракт v1" as C1
           O1 --> C1
         }
         package "Стало" {
-          [Новый вызов: api.create(meta, opts)] as N1:::added
-          [Контракт v2] as C2:::changed
+          component "Новый вызов: api.create(meta, opts)" as N1 #dafbe1
+          component "Контракт v2" as C2 #fff8c5
           N1 --> C2
         }
         C1 .> C2 : breaking: opts обязателен
-        classDef deleted fill:#ffebe9,stroke:#cf222e
-        classDef added fill:#dafbe1,stroke:#2da44e
-        classDef changed fill:#fff8c5,stroke:#bf8700
         @enduml
         ```
       Real code blocks `было`/`стало` with file:line sit next to the diagram; no pseudocode.
@@ -301,8 +305,8 @@
           B --> C["assertCanEdit(doc)"]:::ok
           C --> D["persist()"]:::break
           D --> E["state: saved=false → потеря черновика"]:::break
-          classDef ok fill:#dafbe1,stroke:#2da44e
-          classDef break fill:#ffebe9,stroke:#cf222e
+          classDef ok fill:#dafbe1,stroke:#2da44e,color:#1f2328
+          classDef break fill:#ffebe9,stroke:#cf222e,color:#1f2328
         ```
       Use real function/path names from the repo with a file:line anchor; red = the observable break point.
     </Type>
