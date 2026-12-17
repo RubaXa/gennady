@@ -69,6 +69,10 @@ npx gennady review-verify group/repo!42
 # Только XML issues
 npx gennady review-issues --ref=group/repo!42
 
+# Проверить читаемость текста перед постингом/выводом в чат
+npx gennady readability --surface gitlab --file comment.md
+npx gennady readability --surface chat --text '...'
+
 # Ответить на discussion-треды
 echo '[{"discussionId":"abc","body":"Fixed"}]' | \
   npx gennady vcs-reply --project=group/repo --iid=42
@@ -210,6 +214,7 @@ npx gennady peer send TestClaudeSess "Начни рефакторинг моду
 | `review-verify`     | Сборка промпта для верификации MR/PR discussions                                       |
 | `review-issues`     | XML-артефакт issues из MR/PR                                                           |
 | `vcs-reply`         | Постинг ответов в GitLab MR discussions                                                |
+| `readability`       | Проверка читаемости текста для чата/GitLab (длина, пути, жаргон, цепочки)              |
 | `vcs-draft-note`    | Управление черновиками (draft notes) в GitLab MR                                       |
 | `vcs-approve`       | Approve / отзыв approve GitLab MR через API                                            |
 | `vcs-diff`          | Список изменённых файлов или содержимое файла в MR                                     |

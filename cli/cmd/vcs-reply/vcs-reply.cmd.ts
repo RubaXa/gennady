@@ -9,6 +9,7 @@ import { VcsGithubClient } from '../../../services/vcs-client/github/vcs-github-
 import type { VcsClient } from '../../../services/vcs-client/abstract/vcs-client.ts';
 import { checkSpecMermaid } from '../../../shared/sdd/mermaid-check.ts';
 import { checkSpecPlantUml } from '../../../shared/sdd/plantuml-check.ts';
+import { checkReadability } from '../../../shared/writing/readability.ts';
 import type { VcsDiscussionPosition } from '../../../services/vcs-client/abstract/vcs-client-merge-discussions.ts';
 import { parseArgs } from '../../../shared/common/parse-args.ts';
 import { style } from '../../../shared/common/style.ts';
@@ -234,6 +235,33 @@ async function validateReplyDiagrams(
   return errors;
 }
 
+/**
+ * @purpose Check every outgoing body/reply for human readability before posting to GitLab.
+ * @param items Reply items to check.
+ * @returns Errors with item index and readability rule message; empty when readable.
+ * @sideEffect None; pure text analysis.
+ */
+function validateReplyReadability(items: ReplyItem[]): Array<{ index: number; error: string }> {
+  const errors: Array<{ index: number; error: string }> = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const bodies: string[] = [];
+    if (typeof it.body === 'string') bodies.push(it.body);
+    if (Array.isArray(it.replies)) {
+      for (const rep of it.replies) bodies.push(typeof rep === 'string' ? rep : rep.body);
+    }
+    for (const body of bodies) {
+      const result = checkReadability(body, { surface: 'gitlab' });
+      for (const issue of result.issues) {
+        if (issue.severity === 'error') {
+          errors.push({ index: i, error: `readability[${issue.code}]: ${issue.message}` });
+        }
+      }
+    }
+  }
+  return errors;
+}
+
 type MainOpts = {
   project?: string;
   iid?: string;
@@ -446,7 +474,8 @@ export async function main(opts: MainOpts = {}): Promise<{
 
     const validationErrors = validateReplyItems(items, discussions, diffPaths, provider);
     const diagramErrors = await validateReplyDiagrams(items);
-    const allErrors = [...(validationErrors ?? []), ...diagramErrors];
+    const readabilityErrors = validateReplyReadability(items);
+    const allErrors = [...(validationErrors ?? []), ...diagramErrors, ...readabilityErrors];
     if (allErrors.length > 0) {
       console.error(style.redBright.bold('✖ Ошибка:'), 'INVALID_ARGS');
       for (const err of allErrors) {

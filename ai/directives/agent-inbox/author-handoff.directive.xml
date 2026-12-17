@@ -427,8 +427,10 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     далее на каждом шаге: 📊 R<N> · <сделано> из <всего> · <ID> · <что дальше>.
     ```
 
-    Forbidden in chat: a step-by-step fix procedure, reply drafts, description bodies, the full
-    per-finding retelling/proof (that lives in `findings.md`). The review-results block is required and
+    The report is also subject to `writing-style ReadabilityContract`: visible text is short and
+    human-readable, no internal machine tokens or pipe-chain walls (`gennady readability --surface chat`
+    can check a draft). Forbidden in chat: a step-by-step fix procedure, reply drafts, description bodies,
+    the full per-finding retelling/proof (that lives in `findings.md`). The review-results block is required and
     stays a tiny pointer to `findings.md`/`response.md` — no per-finding enumeration, no fix plan.
     Finalization Ask offers: ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо назвать причину/блокер) · ☑ применить описания (apply live, no preview) · ☐ вынести
     отвергнутые/отложенные находки в issues (`glab issue create` / `gh issue create`) ·

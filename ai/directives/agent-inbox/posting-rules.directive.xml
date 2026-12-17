@@ -128,6 +128,14 @@
     </Rules>
   </DiagramConversion>
 
+  <ReadabilityGate>
+    Перед постингом каждый `body` и каждый reply обязан пройти `gennady readability --surface gitlab`
+    (проверяет длину видимой части, длину строк/абзацев, сырые `file:line`, внутренний жаргон,
+    pipe-цепочки, лимит code-блоков/диаграмм, закрытость `<details>`). `vcs-reply` выполняет ту же
+    проверку автоматически и возвращает `INVALID_ARGS` с `readability[...]` — такой комментарий не
+    публикуется; перепиши видимую часть короче, детали сложи в `<details>`/артефакт.
+  </ReadabilityGate>
+
   <Clustering>
     **Threshold:** more than 10 findings for one MR → do NOT open a thread per finding.
     **Group by MEANING, not by file:** same root cause / same boundary / same axis / same proof path.
@@ -136,16 +144,17 @@
     discussion when no finding has a line), then post each finding's details as a REPLY in the same
     discussion:
     - **Root (summary):** opens with `🤖 Группа N — <смысл кластера>`; one line what the cluster is
-      about; a compact table `ID | file:line | проблема (кратко) | важность | доказательство`; ONE
+      about; a compact table `ID | Где (модуль или ссылка) | Проблема (кратко) | Важность`; ONE
       overview diagram of the group if relational; line «Детали — ответами в этом треде; у каждого
-      пункта свой пример, схема, proof и `.patch`; применяйте по своему усмотрению.» Root stays
-      short and readable; no proof bodies, no per-item patch blocks beyond the summary table.
-    - **Replies (details):** one reply per finding, each self-contained and formatted like a normal
-      finding (`<FindingShape>`): problem, real code example, diagram (Mermaid/PlantUML validated),
-      proof path, why tests missed it, how to re-check, closing «Предлагаемая правка: <patch link>».
-      Heavy parts inside `&lt;details&gt;`; first diagram visible. If a finding has no patch or no
-      diagram, say why explicitly. Nothing is dropped or merged away — the cluster is a delivery
-      container, not a summary.
+      пункта свой пример, схема и `.patch`; применяйте по своему усмотрению.» Root stays short and
+      readable (<= ~1000 chars): no raw `file:line`, no proof bodies, no per-item patch blocks. If a
+      path is useful, use a clickable markdown link to code/spec — not bare `path:line`.
+    - **Replies (details):** one reply per finding, formatted by `<FindingShape>`: short visible part
+      (problem, reproduction, optional one diagram, expected) + folded `<details>` with proof path,
+      test-gap answer, re-check step and «Предлагаемая правка: <patch link>». Heavy parts inside
+      `&lt;details&gt;`; first diagram visible. If a finding has no patch or no diagram, say why
+      explicitly. Nothing is dropped or merged away — the cluster is a delivery container, not a
+      summary.
     - **Mechanics:** post as a single `vcs-reply` cluster item — root `body` + `position` (optional)
       plus `replies: [...]` (array of detail bodies); `vcs-reply` creates the discussion, takes its
       returned `discussionId` and posts every reply into it (two-phase handled by the tool). Do not
@@ -194,33 +203,34 @@
   </Axiom>
 
   <FindingShape>
-    Every posted finding — line comment, thread reply, or general comment — is self-sufficient for a
-    stranger (person or agent) and proves itself in these steps. A reader who opens only this comment
-    must see what is wrong, how the real code is called and where it breaks, what the diagram shows,
-    why the current tests did not notice, how to reproduce, and what to change.
-    1. **Problem** — one sentence, plain words, tied to a user/product scenario (not „synthetic").
-    2. **Real code example** — actual invocation/usage from the repo or diff with `file:line` and real
-       symbols (old/new calls for an API/DX change); never `foo()/bar()` pseudocode. Shows how the code
-       is called, what state changes, and where it breaks. Required for API/behaviour/state/contract
-       findings; validated deterministically by `inbox-review-plan --validate`.
-    3. **Diagram** — a Mermaid or PlantUML block tied to the same code: `call-trace`, `defect-path`,
-       `state-diff`, `api-dx-diff` or the intent-type from `visual-vocabulary`; ≤7 nodes (≤5 in a
-       comment), caption; a relational finding without a diagram is not posted. Heavy/secondary schemes
-       go inside `&lt;details&gt;`. Every block is validated before posting.
-    4. **Proof** — the path `file:line → … → symptom` + trigger + counter-check (from
-       arch-interrogation STEP_4_DEFECT_PROOF).
-    5. **Why the current tests missed it** — the tests-track verdict (`no-test` / `wrong-assertion` /
-       `mocked-away` / `synthetic` / `untestable-at-this-level`), what the existing test asserts or
-       mocks away, and the one test that would turn red. Same for a peer's MR: the author must see
-       that the problem is in the tests too, not only in the code.
-    6. **How to re-check in one step** — a command or a click that reproduces the symptom.
-    A finding without step 5 is not posted; if the verification track has not answered yet, the
-    finding goes back to it (synthesis gate). All real code examples + diagrams for changed API/DX
-    surfaces come from `<CodeTiedVisuals>`; an absence of examples/diagrams blocks validation.
-    In GitLab findings/threads, link real code (files/lines) and specs/ADRs where that helps the
-    author click through and verify — GitLab provides clickable context. Chat stays operator-level
-    (`AX_CHAT_OPERATOR_VIEW`): no raw micro-details; the operator asks follow-up questions when he
-    wants them.
+    Every posted finding — line comment, thread reply, or general comment — is human-readable first and
+    self-sufficient for a stranger (person or agent). The VISIBLE part is short (writing-style
+    `ReadabilityContract`; budget <=1000 chars, max 1600) and readable in one screen; heavy proof lives
+    folded in `<details>` or the artifact.
+
+    **Visible part (before `<details>`):**
+    1. **Title line** — `🤖 **<ID> <icon> <Russian severity> · <проблема простыми словами>**`; no raw
+       `file:line`, no path in the title.
+    2. **Что не так** — 1–2 sentences in plain Russian with the user/product consequence.
+    3. **Как воспроизвести** — ONE minimal real call/reproduction snippet (2–8 lines, real symbols,
+       not scattered fragments, not private-method narration) or a 2–4 step numbered scenario. For
+       trivial JSDoc/comment/typo findings one example line is enough.
+    4. **Схема** — at most ONE Mermaid/PlantUML diagram (universal colors, <=7 nodes; <=5 in a comment)
+       when the point is relational; omit it for single-point nitpicks. Validated before posting.
+    5. **Ожидаемо** — one line what should happen instead.
+
+    **Folded `<details><summary>Детали и проверка</summary>` (for author/agent verification):**
+    - proof path as short bullet lines (not a pipe-separated single line), with clickable links to real
+      code/specs where useful; trigger; counter-check; triage/root-cause if relevant;
+    - why the current tests missed it — Russian explanation + machine verdict token allowed only here;
+    - how to re-check in one step (command/click) and the patch link when attached;
+    - no repetition of the visible text; keep details scannable.
+    A finding without the test-gap answer is not posted; if the verification track has not answered
+    yet, the finding goes back to it (synthesis gate). Trivial/minor contract/comment findings:
+    visible <=~500 chars, no diagram and no proof parade. Internal machine tokens (`proven`, `no-test`,
+    `AX_*`, `D-*`, `major`…) are forbidden in the visible part; use plain Russian + icons.
+    All real examples/diagrams for API/DX come from `CodeTiedVisuals`; `vcs-reply` re-validates
+    readability and diagrams before POST, so a non-readable comment is rejected.
   </FindingShape>
 
   <CommentFormat>

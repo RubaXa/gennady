@@ -145,4 +145,22 @@ describe('vcs-reply cluster', () => {
     assert.strictEqual(result.error, 'INVALID_ARGS');
     assert.match(result.detail ?? '', /cluster root body is required/);
   });
+
+  it('rejects unreadable comment body before POST', async () => {
+    const ctx = makeCtx();
+    const result = await main({
+      project: 'g/r',
+      iid: '42',
+      vcsContext: ctx.vcsContext,
+      vcs: ctx.mockVcs as any,
+      stdinJsonArray: [
+        {
+          body: '🤖 **CF1 🟡 minor · `@purpose` содержит rationale** — src/foo.ts:60\n**цепочка:** a.ts:1 → b.ts:2 | триггер: правка | контрпроверка: нет | вердикт: proven',
+        },
+      ],
+    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error, 'INVALID_ARGS');
+    assert.match(result.detail ?? '', /readability\[/);
+  });
 });

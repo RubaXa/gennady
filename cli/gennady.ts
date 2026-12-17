@@ -55,6 +55,10 @@ if (restArgs.some((a) => helpFlags.has(a))) {
       await import('./cmd/vcs-reply/help.ts').then((m) => m.printHelp());
       helpLoaded = true;
       break;
+    case 'readability':
+      await import('./cmd/readability/help.ts').then((m) => m.printHelp());
+      helpLoaded = true;
+      break;
     case 'review-verify':
       await import('./cmd/review-verify/help.ts').then((m) => m.printHelp());
       helpLoaded = true;
@@ -292,6 +296,10 @@ switch (command) {
 
   case 'vcs-reply':
     await import('./cmd/vcs-reply/index.ts');
+    break;
+
+  case 'readability':
+    await import('./cmd/readability/index.ts');
     break;
 
   case 'review-verify':
