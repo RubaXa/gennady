@@ -129,9 +129,24 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Источник: ./findings.md (round history inside). Append a NEW round; do not edit previous rounds.
 
     ## Как работать (обязательно)
-    0. **До любых изменений — проверь конфликт с target-веткой MR** (`origin/<targetBranch>`, обычно
-       `master`/`main`). `git fetch origin` и сухая проверка слияния (`git merge-tree --write-tree
-       HEAD origin/<targetBranch>` либо `git merge --no-commit --no-ff`
+    0. **Сначала — разбор и согласование с оператором, до любых правок.** Прочитай `findings.md` и
+       проверь КАЖДЫЙ ID по коду (не на слово). Вынеси оператору фактуру и варианты:
+       - по каждому ID: подтверждается проблема или нет, что реально происходит, воспроизводится ли;
+       - что ты предлагаешь: делать / не делать / отложить / нужен вопрос; какие есть варианты
+         решения и чем они отличаются (объём, риски, цена);
+       - если считаешь, что это не проблема — докажи по коду; если проблема — покажи, как её
+         исправлять и какие альтернативы.
+       Сведи это в компактную таблицу в чате и задай вопрос нативным Ask-инструментом/вариантами:
+       `ID | проверка по коду | мой вывод | варианты | что предлагаю`. Оператор может не согласиться
+       с твоей оценкой или выбрать другой вариант — это нормально; зафиксируй его решение в
+       `### Решение оператора` в `response.md` и следуй ему. **Не начинай правки, коммиты и push, пока
+       оператор не подтвердит план** (исключение — явное «делай без обсуждения» от оператора,
+       зафиксированное в `### Решение оператора`). Если оператор говорит «не проблема» — статус
+       `not fixed` с причиной «решение оператора: не считать проблемой»; если выбрал вариант —
+       реализуй выбранный вариант.
+    0а. **После согласования, до любых изменений — проверь конфликт с target-веткой MR**
+       (`origin/<targetBranch>`, обычно `master`/`main`). `git fetch origin` и сухая проверка слияния
+       (`git merge-tree --write-tree HEAD origin/<targetBranch>` либо `git merge --no-commit --no-ff`
        в отдельной копии). Конфликта нет — так и напиши одной строкой в ответе и работай дальше.
        Конфликт есть — разбирай ПО СМЫСЛУ, а не «resolve conflicts»: посмотри коммиты обеих сторон в
        конфликтующих файлах (`git log <база>..origin/<targetBranch> -- <файл>`, свои коммиты), найди задачи и
@@ -186,6 +201,11 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     📊 <готово> из <всего> · в работе: <ID> · дальше: <ID, ID> · обновлено <ДД.ММ ЧЧ:ММ>
     Δ: <что изменилось с прошлого раунда — по пункту на событие>
 
+    ### Решение оператора (до правок)
+    | ID | проверка по коду | мой вывод | варианты | решение оператора |
+    | F-01 | подтверждается: … | проблема | A: исправить …; B: не исправлять | выбран A |
+    | F-02 | не подтверждается: guard … | не проблема | — | оператор: не считать проблемой |
+
     | ID | hypothesis | status | how (files, commit SHA) | why not | notes |
     | F-01 | agree point-fix | fixed | src/y.ts:15, commit abc1234 | — | RED: test/x.test.ts:88 |
     | F-02 | agree arch-suspect, cause found | fixed | src/boundary/x.ts, commit def5678 | — | местную правку не делал — исправлял границу |
@@ -211,12 +231,40 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     себе раунд не двигает.
     Accepted statuses: `fixed` (только с запушенным head SHA) / `blocked` (правка есть, доставка
     упёрлась в гейт — с именами упавших наборов и тем, что нужно) / `not fixed` (решено не править,
-    с причиной) / `needs decision` / `unresolved` (проверить не удалось — не догадывайся) /
-    `rejected` (с обоснованием по коду) / `deferred` (со ссылкой на issue из §9). Каждый ID из
+    с причиной — в том числе отказ оператора) / `needs decision` / `unresolved` (проверить не удалось —
+    не догадывайся) / `rejected` (с обоснованием по коду) / `deferred` (со ссылкой на issue из §9). Каждый ID из
     `findings.md` обязан присутствовать, ID не переименовываются и не удаляются, ссылайся на
     F/T/P-ID, на который отвечаешь. `findings.md` разработчик не правит.
   </ResponseContract>
 
+
+  <OperatorAlignmentContract ver="1.0">
+    <Mission>
+      The development agent never starts fixing silently. Review results are a proposal: the dev agent
+      first verifies every finding against the code, states the facts, says what it proposes to do / not
+      do / defer, offers options with tradeoffs, and aligns with the operator before editing.
+    </Mission>
+    <Rules>
+      1. **Verify every ID first.** Read `findings.md`; check each finding against the code; reproduce
+         when possible. Do not treat findings as orders.
+      2. **Bring facts + options to the operator.** For each ID: confirmed or not; what happens; your
+         verdict; what you propose (do / not do / defer / question); solution options with scope and
+         risks. Compact table in chat: `ID | проверка по коду | мой вывод | варианты | что предлагаю`.
+         If you think it is not a problem, prove it by code; if it is a problem, show the proposed fix
+         and alternatives.
+      3. **Ask and wait.** Ask the operator through the host's native Ask/question tool (single-select /
+         multi-select options) or numbered options in chat. Never start edits, commits or push before the
+         operator confirms the plan (unless the operator explicitly said «делай без обсуждения» — record
+         that words in `### Решение оператора`).
+      4. **Operator can disagree.** Operator may disagree with your verdict or reject your chosen option.
+         Record their decision in `### Решение оператора` in `response.md` and follow it: a refused
+         finding becomes `not fixed` with reason «решение оператора: не считать проблемой»; a chosen
+         option is implemented as chosen.
+      5. **Evidence of alignment.** Each `response.md` round contains `### Решение оператора` (table
+         with the verified facts and the operator's choice) before the result rows; without it the
+         round is incomplete. If the operator has not answered yet — stay waiting and do not edit code.
+    </Rules>
+  </OperatorAlignmentContract>
 
   <PushContract ver="1.0">
     <Mission>
@@ -421,6 +469,7 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Читать: <abs findings.md> — разбор, находки, доказательства и границы работы.
     Писать: <abs response.md> — новый раунд R<N> (append, прошлые не правь): по каждому ID
     запушенная правка с head SHA либо причина по коду.
+    До правок: проверь находки по коду и согласуй с оператором, что делаем и что не делаем.
     Проверяется удалённая ветка MR; локальный коммит без пуша результат не подтверждает.
     Порядок работы, дифф и минимизация — в шапке response.md.
     Статус в чат короткими строками: 📊 R<N> · взято в работу · 0 из <всего> · начинаю с <ID>,
