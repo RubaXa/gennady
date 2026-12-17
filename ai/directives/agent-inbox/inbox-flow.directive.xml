@@ -700,8 +700,8 @@
        log, reconcile its latest round against the code, regenerate `descriptions.md`. Findings are NOT
        written to threads on my own MR, and no step-by-step fix procedure is printed in chat — chat is
        the SAME canonical review report as reviewer mode (golden skeleton; difference only in
-       finalization) + the copyable review-results block (open findings → «проверь по коду; исправь
-       и запушь либо напиши причину/блокер»). A round whose rows are all "agree" and which contains no pushed commit and no
+       finalization) + the tiny copyable review-results block (pointer to `findings.md`/`response.md`;
+       no per-finding enumeration, no fix plan). A round whose rows are all "agree" and which contains no pushed commit and no
        named blocker is `invalid round`: say so in one line and do NOT re-analyse it, do NOT close a
        finding on it.
        **Push rule:** the dev agent's fixes are reviewable only after they are committed and pushed to

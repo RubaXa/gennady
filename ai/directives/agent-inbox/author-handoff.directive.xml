@@ -356,60 +356,30 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     cutoff is invalid (`AX_THREAD_FRESHNESS`).
 
     **Результаты ревью — ОБЯЗАТЕЛЬНЫЙ copyable fenced block.** This is exactly what the
-    operator copies into the development-agent session. It is NOT an instruction manual and NOT a fix
-    procedure, but it IS a delivery contract: it hands over the findings, states where the result is
-    verified (the remote branch), and expects an explicit decision per finding — a pushed fix with the
-    head SHA, or a written reason/blocker. Frame it as review results, not as a task: the developer
-    decides what to accept, dispute or defer; nothing applies itself. Never phrase it as «разберись и
-    ответь», which reads as "think about it and write down your opinion" and licenses silent
-    agreement. Emit it as a ```text fence with ABSOLUTE paths, the round, and every open finding
-    (ID + one-line problem + `file:line`):
+    operator copies into the development-agent session. Keep it TINY: it only sets the boundaries —
+    what to read, where to write, how to report status. Do NOT enumerate findings in this block and
+    do NOT restate fix instructions: the full list (IDs, problems, proof, patches, test-gap answers)
+    already lives in `findings.md`, and the working order (target-branch conflict check by meaning,
+    RED→CODE→GREEN→SYNC SPECS, no `sdd-fix`) lives in the header of `response.md`. Frame it as review
+    results, not as a task: the developer decides what to accept, dispute or defer. Emit it as a
+    ```text fence with ABSOLUTE paths and the round:
 
     ```text
     Результаты ревью — <ref>, раунд R<N>.
 
-    Это результаты ревью, а не задание. Решение, что с ними делать, — твоё: принять, оспорить
-    или отложить. Ничего не применяется само.
-
-    Файл с разбором: <abs findings.md> — гипотезы после второго прохода; проверь каждую по коду,
-    ревьюер может ошибаться. По каждому ID зафиксируй в <abs response.md> (новый раунд R<N>,
-    append): принял и исправил → commit → push в ветку MR, назови запушенный head SHA;
-    не принял → причина по коду (`rejected` с доказательством, `deferred` со ссылкой на issue,
-    `needs decision`, `not fixed` или `blocked` с командой, упавшим набором и тем, что нужно,
-    чтобы двинуться).
-
-    Твой результат проверяется в УДАЛЁННОЙ ветке MR, а не в твоём рабочем каталоге.
-    Локальный коммит без пуша результат не подтверждает.
-
-    ПЕРВЫМ ДЕЛОМ, до любых правок — проверь конфликт с target-веткой MR:
-      git fetch origin && git merge-tree --write-tree HEAD origin/<targetBranch>
-    Конфликта нет — подтверди строкой и работай. Конфликт есть — разбирай ПО СМЫСЛУ, а не
-    «resolve conflicts»: посмотри коммиты обеих сторон в конфликтующих файлах, найди задачи и
-    спеки, из которых они выросли, прочитай намерение каждой стороны и реши, чьё намерение
-    сохраняется и почему. Если оба намерения продуктовые и противоречат друг другу — остановись
-    и спроси оператора, приложив оба намерения, файлы и коммиты. Разбирай сам, не перекладывай
-    на подагента.
-
-    Находки к ответу (у каждой — почему текущие тесты это не поймали):
-    - F-01 — <одна строка: проблема> (<file:line>) · тесты: <вердикт> — <что нынешний тест не проверяет>
-    - F-02 — <одна строка: проблема> (<file:line>) · тесты: <вердикт> — <...>
-
-    Ответ — в <abs response.md>, новый раунд R<N> (append, прошлые не правь). По каждому ID
-    ожидается явное решение: запушенная правка либо причина. Согласие без правки и без причины —
-    не ответ; такой раунд возвращается без разбора. Не используй sdd-fix. Хук не обходи.
-
-    Пока работаешь — ПИШИ СТАТУС В ЧАТ, чтобы было видно, что дело идёт и что именно делается:
-      📊 R<N> · взял в работу · <сколько находок> · начинаю с <ID>
-      📊 R<N> · <сделано> из <всего> · <ID> закрыт (<SHA>) · в работе <ID>
-      Δ: что изменилось с прошлого сообщения — по пункту на событие
-    Обновляй при каждом заметном шаге (нашёл причину, закрыл ID, прогнал тесты, упёрся в гейт,
-    нужно решение). Не молчи до конца. Финальная строка — сколько закрыто, что запушено, что
-    осталось; её же продублируй первой строкой раунда в response.md.
+    Это результаты ревью, а не задание: решение по каждому пункту — твоё.
+    Читать: <abs findings.md> — разбор, находки, доказательства и границы работы.
+    Писать: <abs response.md> — новый раунд R<N> (append, прошлые не правь): по каждому ID
+    запушенная правка с head SHA либо причина по коду.
+    Проверяется удалённая ветка MR; локальный коммит без пуша результат не подтверждает.
+    Порядок работы и проверки — в шапке response.md.
+    Статус в чат короткими строками: 📊 R<N> · взято в работу · 0 из <всего> · начинаю с <ID>,
+    далее на каждом шаге: 📊 R<N> · <сделано> из <всего> · <ID> · <что дальше>.
     ```
 
     Forbidden in chat: a step-by-step fix procedure, reply drafts, description bodies, the full
     per-finding retelling/proof (that lives in `findings.md`). The review-results block is required and
-    stays findings-only — it must never grow into a fix plan.
+    stays a tiny pointer to `findings.md`/`response.md` — no per-finding enumeration, no fix plan.
     Finalization Ask offers: ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо назвать причину/блокер) · ☑ применить описания (apply live, no preview) · ☐ вынести
     отвергнутые/отложенные находки в issues (`glab issue create` / `gh issue create`) ·
     ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
