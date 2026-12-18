@@ -94,6 +94,11 @@
       growth does not correspond to the stated task, or when compensating constructions appear
       (`<DesignReview>`): ask the author why the code is needed, what problem it solves, and why no
       refactor avoids the growth.
+    - **Minimal is not code golf.** When suggesting a smaller diff/volume, propose simplifying the
+      meaning, boundary or mechanism — never cram several statements/branches into one line, use
+      nested ternaries/`;` chains, shorten meaningful names, drop error handling/checks/tests/specs,
+      or bypass format/lint/hooks to reduce a line count. Line count is a signal, not a target;
+      readability and maintainability outrank a smaller `−Y`.
   </DuplicationAndVolume>
 
   <WebSearchGuard>
