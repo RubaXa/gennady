@@ -547,7 +547,7 @@
          8. **Доказательство у каждой находки** (`STEP_4_DEFECT_PROOF`): путь с `file:line` на каждом шаге, конкретный триггер и контрпроверка. `blocker` только с `proven`; `plausible` называет непроверенный шаг. Без proof-блока находка в §9 не попадает. ✗/✓
          8а. **Примеры кода и схемы (`CodeTiedVisuals`):** при изменении/добавлении API или DX есть реальные примеры вызова «было/стало» с `file:line` и диаграмма `api-dx-diff`; у связанной с API/поведением/состоянием/контрактом находки есть реальный пример вызова и своя диаграмма. Все Mermaid/PlantUML-блоки прошли валидацию (`inbox-review-plan --validate`). Нет примеров или схемы без `n/a — <причина>` → ✗. ✗/✓
          9. **Отозванные** — `refuted` перечислены отдельным компактным списком «Отозвано при проверке» с причиной, а не молча удалены. ✗/✓
-         10. **Подвал** — повтор markdown-ссылки `[ref](webUrl)` (кликабельная, не голый URL). ✗/✓
+         10. **Статус-бар** — последняя строка сообщения: первым элементом кликабельная `[ref](webUrl)`, далее роль, найдено/закрыто/открыто, пайплайн/конфликты/DM, один канонический финальный статус (`AX_MESSAGE_STATUS_BAR`). Не просто повтор ссылки. ✗/✓
 
          Если все пункты ✓ — отдавай отчёт оператору.
        </SelfCheck>
@@ -619,7 +619,7 @@
        команд запуска — вместо них ссылка на раздел артефакта (и на комментарий GitLab после
        постинга). Полный proof-блок остаётся в README/GitLab и проверяется валидатором.
     ---
-    10. **Подвал [footer] — mandatory.** Repeats the `[ref](webUrl)` markdown link (clickable, never a bare URL) so the operator jumps to GitLab without scrolling up.
+    10. **Статус-бар [status bar] — mandatory, LAST line.** Standardized footer per `AX_MESSAGE_STATUS_BAR`: clickable `[ref](webUrl)` FIRST, then role, found/closed/open counts, pipeline/conflicts/DM, and the ONE canonical final-state token from `AX_REVIEW_COMPLETION_STATE` (`✅ ГОТОВО` / `⏳ ЖДЁМ РЕВЬЮЕРА` / `⏳ ЖДЁМ АВТОРА` / `⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ` / `🚀 ГОТОВ К МЕРЖУ` / `🔴 ОСТАЛОСЬ`). Never a bare repeated link or prose footer.
   </OutputFormat>
 
   <AuthorMode>
@@ -658,10 +658,16 @@
        answer as a new round. IDs are permanent, history is never rewritten.
     3. Descriptions are durable product/engineering documents validated by
        `inbox-review-plan --validate-description` before applying (`author-handoff IX_DescriptionRewrite`).
-    4. Ask options: ☑ передать результаты ревью агенту разработки · ☑ применить описания MR (сразу,
-       без preview; только после `--validate-description`; `--dry-run` только по явной просьбе) ·
-       ☐ опубликовать ответы/реакции per `posting-rules` (`vcs-reply`/`vcs-react` only after consent) ·
-       ☐ skip. No reviewer comments yet → the self-review feeds `findings.md` the same way.
+    4. Ask options: ☑ передать результаты ревью агенту разработки (только если в `findings.md` есть
+       открытые F-ID/действия; если всё закрыто — не предлагать handoff и не печатать
+       review-results block) · ☑ применить описания MR (сразу, без preview; только после
+       `--validate-description`; `--dry-run` только по явной просьбе) · ☐ опубликовать
+       ответы/реакции per `posting-rules` (`vcs-reply`/`vcs-react` only after consent) · ☐ skip.
+       No reviewer comments yet → the self-review feeds `findings.md` the same way. When nothing
+       remains, emit the ONE matching `AX_REVIEW_COMPLETION_STATE` token: `⏳ ЖДЁМ РЕВЬЮЕРА` if only
+       reviewer-owned threads/approvals remain (notify all reviewers), `🚀 ГОТОВ К МЕРЖУ` when
+       approvals are satisfied (give merge link; never merge), or `✅ ГОТОВО` only when `AX_DONE`
+       holds. End every operator message with `AX_MESSAGE_STATUS_BAR` (MR link first).
        After checked actions execute, the mandatory DM gate (`AX_DM_GATE`) still runs before close
        (proposal + Ask, or explicit skip line) — never silently skip it.
 

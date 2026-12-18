@@ -510,14 +510,41 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     The report is also subject to `writing-style ReadabilityContract`: visible text is short and
     human-readable, no internal machine tokens or pipe-chain walls (`gennady readability --surface chat`
     can check a draft). Forbidden in chat: a step-by-step fix procedure, reply drafts, description bodies,
-    the full per-finding retelling/proof (that lives in `findings.md`). The review-results block is required and
-    stays a tiny pointer to `findings.md`/`response.md` — no per-finding enumeration, no fix plan.
-    Finalization Ask offers: ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо назвать причину/блокер) · ☑ применить описания (apply live, no preview) · ☐ вынести
-    отвергнутые/отложенные находки в issues (`glab issue create` / `gh issue create`) ·
-    ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
+    the full per-finding retelling/proof (that lives in `findings.md`). The review-results block is required
+    ONLY while open developer actions remain; it stays a tiny pointer to `findings.md`/`response.md` —
+    no per-finding enumeration, no fix plan.
+    **Completion state (`AX_REVIEW_COMPLETION_STATE`):** derive it from latest F-statuses in
+    `findings.md`/`response.md` + live threads/pipeline/conflicts — NOT from the mere existence of
+    handoff files (they are history and may stay after all IDs are closed).
+    - If any F-ID is open / needs fix / needs decision → finalization Ask offers ☑ передать результаты
+      ревью разработчику (`findings.md`: разобрать, исправить и запушить либо назвать причину/блокер)
+      and chat carries the review-results block + `🔴 ОСТАЛОСЬ` table.
+    - If all findings are closed / fixed in the remote branch and no developer action remains → DO NOT
+      offer handoff to developer and DO NOT emit the actionable review-results block. Choose ONE
+      canonical state:
+      - `⏳ ЖДЁМ РЕВЬЮЕРА — наша часть завершена; MR чист и готов к ревью/апруву; передавать
+        разработчику нечего; ждём ревьюера: <open reviewer threads N, approvals X/Y>.` when
+        reviewer-owned unresolved threads or approvals < required remain;
+      - `🚀 ГОТОВ К МЕРЖУ — MR готов к мержу; слить: <ссылка на MR/мерж>; агент сам не мержит.` when
+        approvals are satisfied and no blockers remain (agent never merges itself — link first);
+      - `✅ ГОТОВО — Ревью завершено: все находки исправлены/обработаны, открытых задач для
+        разработчика нет; MR чист и готов.` only when `AX_DONE` holds (no open actions at all).
+      Finalization Ask offers notifications to reviewers / descriptions / issues / skip only.
+    Finalization Ask offers: ☑ передать результаты ревью разработчику (только при открытых F-ID) ·
+    ☑ применить описания (apply live, no preview) · ☐ вынести отвергнутые/отложенные находки в issues
+    (`glab issue create` / `gh issue create`) · ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
     After executing the checked actions, the mandatory DM gate (`AX_DM_GATE`, `inbox-flow`
     InteractiveProcedure step 10) STILL runs before close: show «📨 Сводка в личку» for reviewers
-    whose threads you addressed + Ask send/edit/skip, or print `📨 Сводка в личку: пропущена — <причина>`.
+    whose threads you addressed AND (when state is `⏳ ЖДЁМ РЕВЬЮЕРА` or `🚀 ГОТОВ К МЕРЖУ`) notify
+    ALL current reviewers with the factual status «MR готов к ревью/апруву: все находки
+    исправлены/обработаны, пайплайн зелёный, конфликтов нет» or «MR готов к мержу» + Ask
+    send/edit/skip, or print `📨 Сводка в личку: пропущена — <причина>`. Also put the matching
+    explicit `**DONE:**` status line into `README.md` (`✅ ГОТОВО` / `⏳ ЖДЁТ …` / `🔴 ОСТАЛОСЬ …`).
+    Every operator-facing author message ends with the standardized status bar
+    (`AX_MESSAGE_STATUS_BAR`): link to MR first, role, counts, checks, DM, final state.
+    In reviewer mode the same rule applies with role `reviewer` — when our review/replies are done
+    and the author has open actions, state is `⏳ ЖДЁМ АВТОРА`; notify only the MR author per normal
+    DM rules, never «all reviewers».
   </ChatOutput>
 
   <HaltConditions>

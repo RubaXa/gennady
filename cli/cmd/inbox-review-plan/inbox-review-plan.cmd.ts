@@ -2130,11 +2130,15 @@ export function assessReviewQuality(dir: string): QualityResult {
   });
 
   const doneLine = /\*\*DONE:\*\*/.test(readme);
+  const doneStateLine = readme.split('\n').find((l) => l.includes('**DONE:**')) ?? '';
+  const doneExplicit = /^\s*\*\*DONE:\*\*\s*(?:✅\s*ГОТОВО|⏳\s*ЖД[ЕЁ]Т|🔴\s*ОСТАЛОСЬ)/.test(
+    doneStateLine
+  );
   checks.push({
     id: 'done-line',
-    ok: doneLine,
+    ok: doneLine && doneExplicit,
     weight: 2,
-    hint: 'добавь **DONE:** (треды/боты/пайплайн/конфликты/открыто)',
+    hint: '**DONE:** должен начинаться с явного статуса: ✅ ГОТОВО / ⏳ ЖДЁТ … / 🔴 ОСТАЛОСЬ …',
   });
 
   const cand = extractSection(readme, 'Кандидаты') ?? '';

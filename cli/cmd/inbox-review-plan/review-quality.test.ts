@@ -18,7 +18,7 @@ function fixture(status = 'filled') {
   );
   writeFileSync(
     join(dir, 'README.md'),
-    '## Карта изменения\nx\n\n## Архитектура\n```mermaid\nflowchart LR\nA-->B\n```\n\n## Поведение\nx\n\n## Сценарии\nx\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\n## Вердикт\nok\n\n**Проверки:** 🚦 🔀 🔁 🧪\n**DONE:** треды 1/1\n'
+    '## Карта изменения\nx\n\n## Архитектура\n```mermaid\nflowchart LR\nA-->B\n```\n\n## Поведение\nx\n\n## Сценарии\nx\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\n## Вердикт\nok\n\n**Проверки:** 🚦 🔀 🔁 🧪\n**DONE:** ✅ ГОТОВО · треды 1/1\n'
   );
   return dir;
 }
@@ -27,6 +27,25 @@ test('quality — filled complete report scores high', () => {
   const r = assessReviewQuality(fixture('filled'));
   assert.ok(r.score >= 80, JSON.stringify(r));
   assert.ok(!r.missing.some((m) => m.startsWith('tasks-filled')));
+});
+
+test('quality — ambiguous or misplaced DONE state is flagged', () => {
+  for (const done of [
+    '**DONE:** почти — открытых находок нет',
+    '**DONE:** треды 1/1 — ✅ ГОТОВО',
+  ]) {
+    const dir = fixture('filled');
+    const readme = readFileSync(join(dir, 'README.md'), 'utf8').replace(
+      '**DONE:** ✅ ГОТОВО · треды 1/1',
+      done
+    );
+    writeFileSync(join(dir, 'README.md'), readme);
+    const r = assessReviewQuality(dir);
+    assert.ok(
+      r.missing.some((m) => m.startsWith('done-line')),
+      `${done} → ${JSON.stringify(r.missing)}`
+    );
+  }
 });
 
 test('quality — scaffolded tasks are flagged', () => {

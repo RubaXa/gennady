@@ -233,6 +233,50 @@
       MR завершён (DONE) ⇔ все треды отвечены/закрыты по правилам ∧ пайплайн 🟢 ∧ конфликтов нет ∧ проблем ревьюверов нет.
       Отдельный факт (findings передан / запушено / CI зелёный) — НЕ завершение. В дайджесте — блок DONE.
     </Axiom>
+    <Axiom id="AX_REVIEW_COMPLETION_STATE">
+      Every review session MUST end with ONE unambiguous final verdict — short, no wall of text.
+      Emit `**Состояние:** <token> — <одна строка>`; only if open items exist add ≤5 compact rows
+      `Что осталось | Владелец | Действие`. Derive the state from live facts (findings/statuses,
+      threads, pipeline, conflicts, approvals), never from the presence of artifacts. Pick EXACTLY
+      ONE token:
+      - `🔴 ОСТАЛОСЬ — <N> действий` — actions on OUR side remain (unanswered own thread, unresolved
+        bot thread, red pipeline/conflict, open operator decision). Table lists each with owner.
+        Reviewer-owned unresolved threads / approvals < required are NOT here — they map to
+        `⏳ ЖДЁМ РЕВЬЮЕРА` (author mode) / `⏳ ЖДЁМ АВТОРА` (reviewer mode). One remainder → one state.
+      - `⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ` — author mode: open F-IDs / required fixes remain; handoff to the
+        development agent is the next step; never say «готов».
+      - `⏳ ЖДЁМ РЕВЬЮЕРА` — author mode: our side is finished (all F-IDs closed in the remote branch,
+        no dev tasks; pipeline 🟢; no conflicts; bot threads resolved), but reviewer-owned unresolved
+        threads or approvals < required remain; say MR чист и готов к ревью/апруву, передавать
+        разработчику нечего, and name the reviewer next step/count.
+      - `⏳ ЖДЁМ АВТОРА` — reviewer mode: our review/replies are done; waiting for the author to fix
+        findings/reply; name what awaits the author.
+      - `🚀 ГОТОВ К МЕРЖУ` — author mode: approvals satisfied/required and no blockers remain. The
+        agent NEVER merges the MR itself: state «MR готов к мержу», give the merge link (the MR
+        webUrl, or the host's merge page if known) and leave the merge to the operator.
+      - `✅ ГОТОВО — Ревью завершено: все находки исправлены/обработаны, открытых задач для
+        разработчика нет; MR чист и готов.` — fully complete: all `AX_DONE` conditions satisfied
+        (or reviewer mode: nothing left, approved/closed). No open actions.
+      Never mix tokens; never write «готов» while our/dev actions remain. When state is
+      `⏳ ЖДЁМ РЕВЬЮЕРА` or `🚀 ГОТОВ К МЕРЖУ` in author mode, notify ALL current reviewers via the
+      DM gate `AX_DM_GATE` with a factual line: «MR готов к ревью/апруву: все находки
+      исправлены/обработаны, пайплайн зелёный, конфликтов нет» or «MR готов к мержу» (статус, а не
+      просьба; см. `writing-style` exception). No reviewers → explicit skip line with reason.
+      Reviewer mode keeps the normal DM recipient rules (MR author), not «all reviewers».
+    </Axiom>
+    <Axiom id="AX_MESSAGE_STATUS_BAR">
+      Every operator-facing message about an MR (full report, delta/outdate digest, final-state
+      reply, Ask follow-up summary) ends with ONE standardized status bar — a compact factual line,
+      not an optional prose footer. First element is the clickable MR link; then role, problem
+      counts, checks, notification and final state:
+      `**Статус:** [<ref>](<webUrl>) · роль <reviewer|author> · найдено <N> · закрыто <K> · открыто
+      <M> · 🚦 <status> · конфликты <нет|есть> · 📨 <отправлено|пропущено|ожидает> · <state>`
+      Where `<state>` is the canonical token from `AX_REVIEW_COMPLETION_STATE`; counts are factual
+      (`0`/`—` when none); keep this field order, omit inapplicable fields. The header still carries
+      the MR link (invariant 6); the status bar repeats it as the first element of the footer and is
+      the LAST line of the message. The GitLab/MR comment and DM envelope stay owned by
+      `posting-rules` (DM already starts with the MR link and stays ≤3 lines).
+    </Axiom>
     <Axiom id="AX_ANSWER_COVERS_CHANGE">
       Тронут код/строка → по каждому треду обязателен содержательный ответ (один из ReplyTypes); resolve/👍/«changed this line» ≠ ответ.
     </Axiom>
@@ -779,10 +823,15 @@
 
         - **Candidates** from loaded MR data: `review_needed`/`reply_needed` → the MR author;
           `author` (my MR) → each reviewer whose threads I addressed (resolved, replied to,
-          or reacted to). No candidates / no meaningful content → выведи в чате
-          «📨 Сводка в личку: пропущена — <нет адресатов / нечего сообщить>» → Step 11 (не молчать).
-          **Exception:** in reviewer mode a stale / live-UI-polluted MR description is a standalone
-          reason to DM the MR author even when they opened no threads and nothing else is asked of them.
+          or reacted to). **Completion notification:** in `author` mode when state is
+          `⏳ ЖДЁМ РЕВЬЮЕРА` or `🚀 ГОТОВ К МЕРЖУ` (`AX_REVIEW_COMPLETION_STATE`) — ALL current
+          reviewers are candidates with the factual ready message «MR готов к ревью/апруву: все
+          находки исправлены/обработаны, пайплайн зелёный, конфликтов нет» or «MR готов к мержу»;
+          if there are no reviewers — явная строка пропуска «ревьюеров нет». No candidates / no
+          meaningful content → выведи в чате «📨 Сводка в личку: пропущена — <нет адресатов /
+          нечего сообщить>» → Step 11 (не молчать). **Exception:** in reviewer mode a stale /
+          live-UI-polluted MR description is a standalone reason to DM the MR author even when they
+          opened no threads and nothing else is asked of them.
 
         - **Summary text — short and about meaning, not quantity.** One to three lines after the link.
           Generalise: if he left a hundred remarks, group them by meaning into one phrase and say what
@@ -793,7 +842,11 @@
           («пайплайн зелёный», «MR обновлён»), and any closing instruction to the reader —
           «если согласен, закрой треды», «поставь апрув, пожалуйста», «посмотри» — plus explanations of
           our own policy («чужие треды не резолвлю»). He knows his job better than we do; such a line is
-          pure noise. A real question, decision or description fix is the only thing worth a final line.
+          pure noise. **Exception — completion status (author mode, `AX_REVIEW_COMPLETION_STATE`):**
+          when our side is finished, the factual line «MR готов к ревью/апруву: все находки
+          исправлены/обработаны, пайплайн зелёный, конфликтов нет» IS the meaningful signal; it is
+          allowed and required. A real question, decision or description fix is the only other thing
+          worth a final line.
           **Description feedback (reviewer mode only):** if the MR description contradicts the code
           or contains stale/live-UI data (pipeline/test/commit counts, approval/conflict state, state
           line), do NOT post a finding or thread for it — put one short line about what the author
@@ -838,12 +891,25 @@
           to Step 11.
     11. **Approve + Close (after DM gate).** If the operator checked approve in Step 8, execute it
         now: `vcs-approve --url <webUrl>` (or `--revoke` if that was the explicit choice). If approve
-        was not checked — do not approve. Then close: summary — a short digest in chat (rule 8:
-        operator gets chat only).
-        End the digest with an **Артефакты** line of clickable markdown links (invariant 6) so the
-        operator can open the files: the report folder + each artifact —
-        `**Артефакты:** [папка](abs/dir) · [README](abs/README.md) · [HISTORY](abs/HISTORY.md) · [logic.task](abs/tasks/architecture.task.md) · …`
-        (absolute paths from `mrReportsDir`). → next MR.
+        was not checked — do not approve. Then emit the mandatory **final-state block**
+        (`AX_REVIEW_COMPLETION_STATE`) BEFORE the digest — ONE canonical token, short:
+        ```
+        **Состояние:** ✅ ГОТОВО — Ревью завершено: все находки исправлены/обработаны, открытых задач для разработчика нет; MR чист и готов.
+        **Состояние:** ⏳ ЖДЁМ РЕВЬЮЕРА — наша часть завершена; MR чист и готов к ревью/апруву; передавать разработчику нечего; ждём ревьюера: <open reviewer threads N, approvals X/Y>.
+        **Состояние:** ⏳ ЖДЁМ АВТОРА — наша часть завершена; ждём автора: <что осталось>.
+        **Состояние:** ⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ — открытые F-ID/действия: <список>; следующий шаг — агент разработки.
+        **Состояние:** 🚀 ГОТОВ К МЕРЖУ — MR готов к мержу; слить: <ссылка на MR/мерж>; агент сам не мержит.
+        **Состояние:** 🔴 ОСТАЛОСЬ — <N> действий + компактная таблица `Что осталось | Владелец | Действие`
+        ```
+        Never say «готов» if anything still needs us or the developer. Then close: summary — a short
+        digest in chat (rule 8: operator gets chat only). The report `README.md` must carry the
+        matching explicit `**DONE:**` state line (`✅ ГОТОВО` / `⏳ ЖДЁТ …` / `🔴 ОСТАЛОСЬ …`).
+        End the digest with an **Артефакты** line and a single standardized **status bar**
+        (`AX_MESSAGE_STATUS_BAR`) as the LAST line — clickable MR link FIRST, then role, counts,
+        pipeline/conflicts/DM, final state:
+        `**Статус:** [ref](webUrl) · роль reviewer|author · найдено N · закрыто K · открыто M · 🚦 успешно · конфликты нет · 📨 пропущено · ✅ ГОТОВО`
+        (clickable artifact links: report folder + each artifact — absolute paths from
+        `mrReportsDir`). → next MR.
   </InteractiveProcedure>
 
   <WhenNotToSkip>
@@ -940,6 +1006,8 @@
     - **Масштабируемость (второй экземпляр):** architecture/review worker обязан пройти `AX_SECOND_INSTANCE_TEST` и заполнить ряд «Масштабируемость» в `## Соответствие архитектуре` (в табличном режиме; для тривиального изменения — вся секция `n/a — <причина>`): что придётся менять при втором таком же объекте. Разброс веток/параллельных списков → находка `C`/тезис с одним швом; один владелец/источник правила или единственность объекта → `ok`/`n/a` (причина в «Что проверил»). YAGNI сохраняется.
     - **Логирование выбора (`LOG`):** если MR добавляет логику выбора/переключения/ветвления (флаг, режим, стратегия, fallback, маршрутизация, лимит/исключение, смена состояния), проверь по `code-interrogation <ChoiceObservability>`: по штатным логам/метрикам/трейсам проекта должно быть видно, какая ветка сработала и почему. Нет диагностического следа → находка `LOG` (`major`) с конкретной точкой и минимальными полями события; использовать штатный механизм проекта, не требовать логов для чистых локальных вычислений и тривиальных guard, не логировать секреты/PII.
     - **DM-шлюз (`AX_DM_GATE`):** перед approve/закрытием обязательно показать в чате блок «📨 Сводка в личку» (получатель + роль + точный текст) и задать native Ask (отправить/отредактировать/пропустить) либо явно напечатать строку «📨 Сводка в личку: пропущена — <причина>»; отправка только после ✅; молчаливая отправка и молчаливый пропуск запрещены; порядок треды → DM-шлюз → approve.
+    - **Финальное состояние (`AX_REVIEW_COMPLETION_STATE`):** в конце один однозначный токен: `✅ ГОТОВО` / `⏳ ЖДЁМ РЕВЬЮЕРА` / `⏳ ЖДЁМ АВТОРА` / `⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ` / `🚀 ГОТОВ К МЕРЖУ` / `🔴 ОСТАЛОСЬ`; кратко (одна строка + ≤5 строк/таблица только при остатке); роль-специфично; в `author` при готовности — уведомление всем ревьюерам через DM-шлюз; при `🚀 ГОТОВ К МЕРЖУ` — ссылка на мерж, агент сам не мержит; «готов» запрещено при открытых находках/красном пайплайне/конфликтах; `**DONE:**` в README — тот же явный статус.
+    - **Статус-бар (`AX_MESSAGE_STATUS_BAR`):** последняя строка каждого операторского сообщения по MR — одна компактная строка, первым элементом кликабельная ссылка на MR, далее роль, найдено/закрыто/открыто, пайплайн/конфликты/DM, финальный статус; не прозаический футер.
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Один вывод для author и reviewer:** анализ, task-файлы, README/HISTORY, канонический чат-отчёт и его скелет ИДЕНТИЧНЫ; различается только финализация — reviewer постит находки в GitLab (устаревшее описание → строкой в DM автору, не находкой/тредом), author передаёт результаты разработчику и применяет описания (`--validate-description`).
@@ -992,9 +1060,11 @@
     | воркеры вернули только ack-указатель (≤5 строк: статус · путь · счётчики · блокер); синтез читает task-файлы с диска, не пересказы | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |
     | DM-шлюз (`AX_DM_GATE`): в чате показан блок «📨 Сводка в личку» (получатель + роль + точный текст) или явная строка «пропущена — <причина>»; задан native Ask (отправить/отредактировать/пропустить); правка через Other → повторный Ask; самовольной отправки без ✅ нет; approve выполнен после DM-шлюза | □ |
+    | финальное состояние (`AX_REVIEW_COMPLETION_STATE`): ровно один токен из ✅ ГОТОВО / ⏳ ЖДЁМ РЕВЬЮЕРА / ⏳ ЖДЁМ АВТОРА / ⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ / 🚀 ГОТОВ К МЕРЖУ / 🔴 ОСТАЛОСЬ; кратко — одна строка + таблица только при остатке; роль-специфично; в author при ⏳ ЖДЁМ РЕВЬЮЕРА / 🚀 ГОТОВ К МЕРЖУ — уведомление всем ревьюерам через DM-шлюз (или явный пропуск); для 🚀 ссылка на мерж, агент не мержит; `**DONE:**` в README несёт тот же статус; «готов» не написан при открытых находках/красном пайплайне/конфликтах | □ |
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |
     | 4 схемы + manifest; `Проверки:` 🚦🔁🧪 + конфликты словами + `DONE:` | □ |
     | header/footer `[ref](webUrl)`; Артефакты; только pushed head | □ |
+    | статус-бар (`AX_MESSAGE_STATUS_BAR`): последняя строка сообщения; первым элементом кликабельная ссылка на MR, далее роль/найдено/закрыто/открыто/пайплайн/конфликты/DM/финальный статус; не прозаический футер | □ |
     | нет неотвеченных `[DYN-*]` (каждый → ✅/❗/➖) | □ |
     | `--quality` ≥ 80 и `missing[]` пуст | □ |
     Any □ empty → go back (H_NO_REVIEW_PLAN, если task files не материализованы).
