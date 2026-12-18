@@ -747,6 +747,13 @@
         > `reachable`/`synthetic`; a test no real actor can reach, or whose setup reproduces the problem
         > only via internal API/runtime debug interfaces/test hooks/impossible state/emulated defect, is a `TEST` finding
         > (false green), not coverage;
+        > **Removed/changed tests:** fill `## Удалённые и изменённые тесты` for every `DYN-TEST-*`
+        > flag (deleted test file / removed test case / changed or removed assertions / removed test
+        > code): what changed, covered functionality/scenario, author reason, reason check, verdict
+        > (`restored`/`equivalent`/`justified`/`lost-coverage`/`red-flag-pending`) and operator
+        > approval (`approved`/`rejected`/`pending`). Any deletion/assertion change is a red flag
+        > (`TEST`, ≥`major`); even a justified change requires explicit operator approval in the
+        > finalization Ask; no explanation + lost coverage → restore or add an equivalent test;
         > Russian prose with no banned words (`фикса`, `гейт`, `блокер`, `medium`, calques…); no
         > unescaped `|` inside a table cell.
 
@@ -798,6 +805,10 @@
        **Research in the package:** if `research.md` exists, add checkbox `📚 опубликовать ресерч
        отдельным кластером` (separate general discussion/cluster built from `research.md`, never mixed
        into findings). The research Ask itself fired before synthesis (Review pipeline, step 8).
+       **Removed/changed tests from `## Удалённые и изменённые тесты`:** for every row add an explicit
+       Ask item (checkbox/sub-choice) «Согласовать удаление/изменение теста <file/test>: <что покрывал>
+       — восстановить / одобрить»; even a `justified` row needs operator approval; `lost-coverage`
+       without an equivalent test blocks approve until restored. Record the operator choice.
        **`author` variant:** the package is the artifacts, not comment text — Ask options are
        ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо
        назвать причину/блокер) · ☑ применить `descriptions.md` (сразу, без preview; только после
@@ -1012,6 +1023,7 @@
     - **DM-шлюз (`AX_DM_GATE`):** перед approve/закрытием обязательно показать в чате блок «📨 Сводка в личку» (получатель + роль + точный текст) и задать native Ask (отправить/отредактировать/пропустить) либо явно напечатать строку «📨 Сводка в личку: пропущена — <причина>»; отправка только после ✅; молчаливая отправка и молчаливый пропуск запрещены; порядок треды → DM-шлюз → approve.
     - **Финальное состояние (`AX_REVIEW_COMPLETION_STATE`):** в конце один однозначный токен: `✅ ГОТОВО` / `⏳ ЖДЁМ РЕВЬЮЕРА` / `⏳ ЖДЁМ АВТОРА` / `⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ` / `🚀 ГОТОВ К МЕРЖУ` / `🔴 ОСТАЛОСЬ`; кратко (одна строка + ≤5 строк/таблица только при остатке); роль-специфично; в `author` при готовности — уведомление всем ревьюерам через DM-шлюз; при `🚀 ГОТОВ К МЕРЖУ` — ссылка на мерж, агент сам не мержит; «готов» запрещено при открытых находках/красном пайплайне/конфликтах; `**DONE:**` в README — тот же явный статус.
     - **Статус-бар (`AX_MESSAGE_STATUS_BAR`):** последняя строка каждого операторского сообщения по MR — одна компактная строка, первым элементом кликабельная ссылка на MR, далее роль, найдено/закрыто/открыто, пайплайн/конфликты/DM, финальный статус; не прозаический футер.
+    - **Удалённые/изменённые тесты (`AX_TEST_CHANGE_RED_FLAG`):** любой `DYN-TEST-*` (удалён тестовый файл/кейс, изменены/удалены ассерты, удалён значимый тестовый код) — красный флаг: заполнить «## Удалённые и изменённые тесты», проследить покрытый функционал/сценарий из base+спеки, проверить причину; без объяснения/потери покрытия — восстановить или эквивалентный тест; даже при обосновании — явное согласование оператора в финальном Ask; без решения оператора и при `lost-coverage` без эквивалента approve не предлагать.
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Один вывод для author и reviewer:** анализ, task-файлы, README/HISTORY, канонический чат-отчёт и его скелет ИДЕНТИЧНЫ; различается только финализация — reviewer постит находки в GitLab (устаревшее описание → строкой в DM автору, не находкой/тредом), author передаёт результаты разработчику и применяет описания (`--validate-description`).
@@ -1060,6 +1072,7 @@
     | архитектурный конформанс: `## Соответствие архитектуре` заполнена по пунктам чек-листа `ArchitectureConformance` (принципы проекта, переиспользование, внутренний фреймворк, границы слоёв, продуктовое видение, радиус, владелец/цикл, контракт/состояние, компенсация/рост, масштабируемость); `violation` стал находкой | □ |
     | масштабируемость (второй экземпляр): при табличном `## Соответствие архитектуре` ряд «Масштабируемость» заполнен по `AX_SECOND_INSTANCE_TEST` — что изменится при втором таком же объекте; разброс веток/параллельных списков → находка и один шов; единственность обоснована → `ok`/`n/a` (причина в «Что проверил») | □ |
     | логирование выбора (`LOG`): для логики выбора/переключения/ветвления проверено, что по штатным логам/метрикам/трейсам видно, какая ветка сработала и почему; нет следа → находка `LOG` с конкретной точкой и полями; без требования логов для чистых локальных вычислений и без секретов/PII | □ |
+    | удалённые/изменённые тесты (`AX_TEST_CHANGE_RED_FLAG`): все `DYN-TEST-*` разобраны в «## Удалённые и изменённые тесты»; удаление файла/кейса или изменение ассертов помечено красным флагом, прослежены функционал/сценарий, проверена причина; потеря покрытия → восстановить/эквивалентный тест; даже обоснованное изменение согласовано с оператором (approved) до approve/закрытия | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | воркеры вернули только ack-указатель (≤5 строк: статус · путь · счётчики · блокер); синтез читает task-файлы с диска, не пересказы | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |

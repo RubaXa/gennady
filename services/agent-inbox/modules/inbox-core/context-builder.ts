@@ -14,6 +14,7 @@ import {
   type HeuristicTrack,
   type InjectedRequirement,
 } from './heuristics.ts';
+import { detectTestChangeFlags, type TestChangeFlag } from './test-change-detector.ts';
 
 const gitAsync = promisify(execFile);
 
@@ -230,8 +231,18 @@ async function runGit(args: string[], worktreePath: string): Promise<string> {
   }
 }
 
-function renderAttentionLines(track: string, shape: MrShape, newSymbolNames: string[]): string[] {
+function renderAttentionLines(
+  track: string,
+  shape: MrShape,
+  newSymbolNames: string[],
+  testChangeCount = 0
+): string[] {
   const lines: string[] = [];
+  if (testChangeCount > 0) {
+    lines.push(
+      `- 🔴 Удалённые/изменённые тесты (${testChangeCount}) — красный флаг: разобрать покрытый функционал/сценарий, причину и согласовать с оператором (test-interrogation AX_TEST_CHANGE_RED_FLAG).`
+    );
+  }
   if (shape.newSymbols) {
     lines.push(
       `- ⚠ Новый экспортируемый символ \`${newSymbolNames.join('`, `')}\` — шаг «нет ли уже такого / тот ли слой» (AI-44 dedup-шаг).`
@@ -250,6 +261,38 @@ function renderAttentionLines(track: string, shape: MrShape, newSymbolNames: str
     lines.push('- 🔒 Повышенный приоритет: SUPPLY/INJ/SECRET-пробы (§5.3.1 depth-modulation).');
   }
   return lines;
+}
+
+function testChangeRequirement(flag: TestChangeFlag, track: string): InjectedRequirement {
+  const id =
+    flag.kind === 'deleted-test-file'
+      ? 'DYN-TEST-DELETED'
+      : flag.kind === 'removed-test-case'
+        ? 'DYN-TEST-REMOVED'
+        : flag.kind === 'changed-assertion'
+          ? 'DYN-TEST-ASSERTION'
+          : 'DYN-TEST-CODE';
+  const what =
+    flag.kind === 'deleted-test-file'
+      ? `Удалён тестовый файл (${flag.removedLines ?? 0} строк)`
+      : flag.kind === 'removed-test-case'
+        ? `Удалён тест-кейс ${flag.name ? `«${flag.name}»` : ''}`
+        : flag.kind === 'changed-assertion'
+          ? `Изменены/удалены ассерты (удалено ${flag.removedAssertions ?? 0}, добавлено ${flag.addedAssertions ?? 0})`
+          : `Удалён значимый фрагмент тестового кода (${flag.removedLines ?? 0} строк)`;
+  return {
+    id,
+    track,
+    file: flag.file,
+    line: flag.line,
+    snippet: flag.snippet,
+    requirement: `${what} — КРАСНЫЙ ФЛАГ тестов: найти функционал/сценарий, который он покрывал, проверить причину и вынести согласование оператору.`,
+    guidance:
+      'Раскрути исходный тест (git show <base>:<path>), сопоставь его с графом сценариев/спекой и перечисли функционал, сценарий и класс входа; без объяснения и при потере покрытия — восстановить тест или добавить эквивалентный на тот же честный сценарий. Даже при убедительном обосновании удаление/изменение теста требует явного согласования оператора (native Ask в финализации). Заполни «## Удалённые и изменённые тесты».',
+    counterCheck:
+      'Удалён/изменён только дублирующий тест, а тот же честный сценарий/ассерты остаются в другом тесте? Докажи ссылкой на эквивалентный тест; согласование оператора всё равно обязательно.',
+    severity: 'major',
+  };
 }
 
 /**
@@ -289,9 +332,15 @@ export async function buildTrackContext(
   const shape = computeMrShape(changeset, diffText);
   const parsedFiles = parseUnifiedDiff(diffText);
   const caps = detectCapabilities(worktreePath);
+  const testFlags =
+    track === 'verification' || track === 'review'
+      ? detectTestChangeFlags(changeset, diffText)
+      : [];
+  const testRequirements = testFlags.map((flag) => testChangeRequirement(flag, track));
   const dynamicRequirements = [
     ...matchStandingHeuristics(track, caps),
     ...matchHeuristics(track, parsedFiles, caps),
+    ...testRequirements,
   ];
 
   const injectedEntities: InjectedEntity[] = [];
@@ -324,7 +373,7 @@ export async function buildTrackContext(
   }
   // #endregion END_BUILD_ENTITIES_AND_HUNKS
 
-  const attentionLines = renderAttentionLines(track, shape, newSymbolNames);
+  const attentionLines = renderAttentionLines(track, shape, newSymbolNames, testFlags.length);
 
   const commitsSection = `**Коммитов (${commits.length}):**\n${commits.map((c) => `- ${c}`).join('\n')}`;
   const hunksSection = hunkSections.length

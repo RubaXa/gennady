@@ -1432,7 +1432,8 @@ const GAP_SEPARATOR = '| --- | --- | --- | --- |';
 function testsTaskContent(
   reachability: string,
   track = 'verification',
-  gap = 'n/a — находок нет'
+  gap = 'n/a — находок нет',
+  removedTests = 'n/a — удалённых/изменённых тестов нет.'
 ): string {
   return `---
 ref: group/project!1
@@ -1459,6 +1460,10 @@ ${reachability}
 
 ${gap}
 
+## Удалённые и изменённые тесты
+
+${removedTests}
+
 ## Примеры
 
 n/a — примеров нет.
@@ -1482,13 +1487,17 @@ ${CANDIDATES_SEPARATOR}
 `;
 }
 
-function setupTestsReportDir(reachability: string, gap = 'n/a — находок нет'): string {
+function setupTestsReportDir(
+  reachability: string,
+  gap = 'n/a — находок нет',
+  removedTests = 'n/a — удалённых/изменённых тестов нет.'
+): string {
   const dir = mkdtempSync(join(tmpdir(), 'inbox-reach-'));
   mkdirSync(join(dir, 'tasks'), { recursive: true });
   writeFileSync(join(dir, 'PLAN.md'), planContent());
   writeFileSync(
     join(dir, 'tasks', 'verification.task.md'),
-    testsTaskContent(reachability, 'verification', gap)
+    testsTaskContent(reachability, 'verification', gap, removedTests)
   );
   writeFileSync(join(dir, 'README.md'), VALID_README);
   return dir;
@@ -1601,6 +1610,26 @@ describe('inbox-review-plan --validate reachability gate', () => {
       assert.notStrictEqual(r.status, 0);
       const result = JSON.parse(r.stdout.trim());
       assert.ok(result.errors.some((e: { error: string }) => /invalid Вердикт/.test(e.error)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('removed/changed tests section empty → {ok:false}', () => {
+    const dir = setupTestsReportDir(
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | example-flow: вход через UI → действие → наблюдаемый результат | результат виден в UI | reachable |\n`,
+      'n/a — находок нет',
+      ''
+    );
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /## Удалённые и изменённые тесты is empty/.test(e.error)
+        )
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

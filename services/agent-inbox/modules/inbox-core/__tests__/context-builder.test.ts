@@ -302,3 +302,30 @@ describe('buildTrackContext', () => {
     }
   });
 });
+
+describe('buildTrackContext test-change red flags', () => {
+  it('injects DYN-TEST-REMOVED for a removed test case in the verification track', async () => {
+    const repo = makeGitRepo();
+    try {
+      writeFiles(repo, {
+        'foo.test.ts': ["it('old behavior', () => {", '  expect(1).toBe(1);', '});', ''].join('\n'),
+      });
+      commitAll(repo, 'base');
+      writeFiles(repo, {
+        'foo.test.ts': ["it('new behavior', () => {", '  expect(2).toBe(2);', '});', ''].join('\n'),
+      });
+      commitAll(repo, 'change');
+
+      const { dynamicRequirements, markdown } = await buildTrackContext(
+        'verification',
+        { files: [{ path: 'foo.test.ts', status: 'M', plus: 3, minus: 3 }] },
+        'HEAD~1',
+        repo
+      );
+      assert.ok(dynamicRequirements.some((r) => r.id === 'DYN-TEST-REMOVED'));
+      assert.match(markdown, /Удалённые\/изменённые тесты/);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});

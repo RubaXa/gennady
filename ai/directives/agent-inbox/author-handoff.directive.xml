@@ -533,6 +533,10 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Finalization Ask offers: ☑ передать результаты ревью разработчику (только при открытых F-ID) ·
     ☑ применить описания (apply live, no preview) · ☐ вынести отвергнутые/отложенные находки в issues
     (`glab issue create` / `gh issue create`) · ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
+    If `## Удалённые и изменённые тесты` has rows (deleted/significantly changed tests, `DYN-TEST-*`),
+    include an explicit approval item per row («Согласовать удаление/изменение теста <file/test>:
+    <что покрывал> — восстановить / одобрить»); even justified changes require operator approval, and
+    `lost-coverage` without an equivalent test blocks approve until restored.
     After executing the checked actions, the mandatory DM gate (`AX_DM_GATE`, `inbox-flow`
     InteractiveProcedure step 10) STILL runs before close: show «📨 Сводка в личку» for reviewers
     whose threads you addressed AND (when state is `⏳ ЖДЁМ РЕВЬЮЕРА` or `🚀 ГОТОВ К МЕРЖУ`) notify

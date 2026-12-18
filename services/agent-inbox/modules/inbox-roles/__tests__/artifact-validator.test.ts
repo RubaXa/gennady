@@ -590,6 +590,10 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
           /## Почему тесты не поймали\n\n<!-- FILL: agent[^\n]*-->\n\n\|[^\n]*\n\|[^\n]*/,
           '## Почему тесты не поймали\n\nn/a — находок нет'
         )
+        .replace(
+          /## Удалённые и изменённые тесты\n\n<!-- FILL: agent[^\n]*-->\n\n\|[^\n]*\n\|[^\n]*/,
+          '## Удалённые и изменённые тесты\n\nn/a — удалённых/изменённых тестов нет.'
+        )
         .replace(/→ 🔲/g, '→ ✅');
       writeFileSync(taskPath, filled);
       writeFileSync(join(reportDir, 'README.md'), readmeWithMermaid());

@@ -805,6 +805,15 @@ function renderTaskTemplate(
         '\n'
       : '';
 
+  const removedTestsSections =
+    track === 'verification' || track === 'review'
+      ? '\n## Удалённые и изменённые тесты\n\n<!-- FILL: agent — КРАСНЫЙ ФЛАГ: удалённый тестовый файл / тест-кейс / изменённые или удалённые ассерты (см. DYN-TEST-*). По каждому: какой функционал/сценарий покрывал (из base + spec.task.md), причина автора, проверка причины, что сделать, и согласование с оператором. Даже при обоснованной причине нужно явное согласование оператора в финальном Ask. Нет удалённых/изменённых тестов → «n/a — удалённых/изменённых тестов нет». -->\n\n' +
+        REMOVED_TESTS_HEADER +
+        '\n' +
+        REMOVED_TESTS_SEPARATOR +
+        '\n'
+      : '';
+
   const dynamicRequirementsSection =
     dynamicRequirements && dynamicRequirements.length > 0
       ? `\n## Динамические требования\n\n${renderDynamicRequirements(dynamicRequirements)}\n`
@@ -840,6 +849,7 @@ ${thesisSections}
 ${conformanceSections}
 ${reachabilitySections}
 ${gapSections}
+${removedTestsSections}
 ${yagniMarkdown ?? ''}
 ${dynamicRequirementsSection}
 ${focusSection}
@@ -1373,6 +1383,26 @@ const REACHABILITY_COLUMNS = [
 const REACHABILITY_HEADER = `| ${REACHABILITY_COLUMNS.join(' | ')} |`;
 const REACHABILITY_SEPARATOR = `| ${REACHABILITY_COLUMNS.map(() => '---').join(' | ')} |`;
 
+const REMOVED_TESTS_COLUMNS = [
+  'Тест / файл',
+  'Что изменено',
+  'Функционал / сценарий',
+  'Причина',
+  'Проверка причины',
+  'Вердикт',
+  'Согласование с оператором',
+];
+const REMOVED_TESTS_HEADER = `| ${REMOVED_TESTS_COLUMNS.join(' | ')} |`;
+const REMOVED_TESTS_SEPARATOR = `| ${REMOVED_TESTS_COLUMNS.map(() => '---').join(' | ')} |`;
+const VALID_TEST_CHANGE_VERDICTS = new Set([
+  'restored',
+  'equivalent',
+  'justified',
+  'lost-coverage',
+  'red-flag-pending',
+]);
+const VALID_TEST_CHANGE_APPROVALS = new Set(['approved', 'rejected', 'pending']);
+
 const VALID_ENTRY_CLASSES = new Set(['user', 'app', 'backend', 'timer', 'system', 'synthetic']);
 
 const VALID_REACHABILITY_VERDICTS = new Set(['reachable', 'synthetic']);
@@ -1670,6 +1700,98 @@ function validateGapTable(taskPath: string, body: string, errors: ValidateError[
   }
 }
 
+function validateRemovedTestsTable(taskPath: string, body: string, errors: ValidateError[]): void {
+  const section = extractSection(body, 'Удалённые и изменённые тесты');
+  if (!section || /^<!--\s*FILL:/.test(section)) {
+    errors.push({ file: taskPath, error: '## Удалённые и изменённые тесты is empty' });
+    return;
+  }
+  if (/^n\/a\b/i.test(section)) {
+    if (!/^n\/a\s*[—-]\s*\S/i.test(section)) {
+      errors.push({
+        file: taskPath,
+        error: `## Удалённые и изменённые тесты has 'n/a' without a reason`,
+      });
+    }
+    if (/\[DYN-TEST-/.test(body)) {
+      errors.push({
+        file: taskPath,
+        error:
+          '## Удалённые и изменённые тесты has DYN-TEST-* flags — fill the table instead of n/a',
+      });
+    }
+    return;
+  }
+  const rows = section
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|'));
+  if (rows.length === 0) {
+    errors.push({ file: taskPath, error: 'Удалённые и изменённые тесты: table header missing' });
+    return;
+  }
+  const header = rows[0]!
+    .split('|')
+    .slice(1, -1)
+    .map((c) => c.trim());
+  if (header.join('|') !== REMOVED_TESTS_COLUMNS.join('|')) {
+    errors.push({
+      file: taskPath,
+      error: `Удалённые и изменённые тесты header mismatch: expected [${REMOVED_TESTS_COLUMNS.join(', ')}]`,
+    });
+    return;
+  }
+  const isEmptyCell = (c: string | undefined) =>
+    c === undefined || c === '' || c === '—' || c === '-';
+  for (const row of rows.slice(2)) {
+    const cells = row
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
+    if (cells.every(isEmptyCell)) continue;
+    const [testFile, changed, coverage, reason, check, verdict, approval] = cells;
+    if (isEmptyCell(testFile)) {
+      errors.push({
+        file: taskPath,
+        error: 'Удалённые и изменённые тесты: «Тест / файл» is required',
+      });
+    }
+    if (isEmptyCell(changed)) {
+      errors.push({
+        file: taskPath,
+        error: 'Удалённые и изменённые тесты: «Что изменено» is required',
+      });
+    }
+    if (isEmptyCell(coverage)) {
+      errors.push({
+        file: taskPath,
+        error: 'Удалённые и изменённые тесты: «Функционал / сценарий» is required',
+      });
+    }
+    if (isEmptyCell(reason)) {
+      errors.push({ file: taskPath, error: 'Удалённые и изменённые тесты: «Причина» is required' });
+    }
+    if (isEmptyCell(check)) {
+      errors.push({
+        file: taskPath,
+        error: 'Удалённые и изменённые тесты: «Проверка причины» is required',
+      });
+    }
+    if (verdict === undefined || !VALID_TEST_CHANGE_VERDICTS.has(verdict)) {
+      errors.push({
+        file: taskPath,
+        error: `invalid Вердикт теста: ${verdict ?? 'missing'} (${[...VALID_TEST_CHANGE_VERDICTS].join('|')})`,
+      });
+    }
+    if (approval === undefined || !VALID_TEST_CHANGE_APPROVALS.has(approval)) {
+      errors.push({
+        file: taskPath,
+        error: `invalid Согласование с оператором: ${approval ?? 'missing'} (${[...VALID_TEST_CHANGE_APPROVALS].join('|')})`,
+      });
+    }
+  }
+}
+
 /**
  * @purpose True when the text contains a closed non-diagram code fence (```ts/```json/…).
  * @param text Markdown section body.
@@ -1820,6 +1942,7 @@ function validateTaskFile(
   if (stage === 'filled' && (track === 'verification' || track === 'review')) {
     validateReachabilityTable(taskPath, body, errors, docsNodeIds);
     validateGapTable(taskPath, body, errors);
+    validateRemovedTestsTable(taskPath, body, errors);
   }
 
   if (findUnclosedMermaidBlock(body)) {

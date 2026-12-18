@@ -1,5 +1,5 @@
 <TestInterrogation type="directive" ver="1.1"
-  keywords="test review, realistic user paths, product scenarios, realistic test setup, environment simulation, honest scenarios, false green tests, reachable mocks, test reachability, synthetic tests, test-only production code">
+  keywords="test review, realistic user paths, product scenarios, realistic test setup, environment simulation, honest scenarios, false green tests, reachable mocks, test reachability, synthetic tests, test-only production code, deleted tests, removed test cases, changed assertions, test red flag">
   <Mission>
     Check whether the supplied tests, the existing tests, or the missing coverage follow the
     specification track's scenario graph AND test honest product scenarios in realistic environments.
@@ -43,6 +43,32 @@
       counting it as coverage. If a real case exists but cannot be hosted at this test level, name the
       layer that must own it (`e2e`/backend/manual) or mark it `untestable-at-this-level` with the
       missing environment.
+    </Axiom>
+    <Axiom id="AX_TEST_CHANGE_RED_FLAG">
+      Deleting a test file, removing/rewriting a test case, or changing/removing assertions in
+      existing tests is a RED FLAG — green CI never justifies it silently. Mechanical evidence:
+      scaffold injects `DYN-TEST-DELETED` / `DYN-TEST-REMOVED` / `DYN-TEST-ASSERTION` /
+      `DYN-TEST-CODE` from the diff; EVERY flag must be answered, never skipped.
+      For every deleted or significantly modified test:
+      1. **Mark immediately.** Raise a finding (`TEST`, at least `major`; `blocker` if proven
+         functionality/scenario coverage is lost without an equivalent replacement) and surface it in
+         chat; do not count green CI as absolution.
+      2. **Trace the original coverage.** Read the base version (`git show <base>:<path>`), map the
+         original test to `spec.task.md` graph / product scenario / observable outcome and entry
+         class; name exactly WHAT functionality and scenario it protected.
+      3. **Verify the explanation and restore if coverage is lost.** Demand an author explanation and
+         check it against code/spec. No explanation — or functionality is still required but lost —
+         → restore the test/scenario or add an equivalent test on the same honest product path (same
+         scenario and assertions, not weaker). A moved/renamed equivalent is `equivalent` only after
+         proving coverage parity.
+      4. **Operator approval is mandatory even for a justified change.** Put every deleted/significantly
+         modified test into the finalization Ask / decision block with `file/test`, covered
+         functionality, reason, and restore/approve choice; record the operator decision. Never
+         auto-approve. Operator rejects → restore/keep coverage. Do not approve while a test change is
+         `red-flag-pending` or `lost-coverage` without an equivalent test.
+      Pure additions of new tests are not flagged. Refactoring a test file with removed lines but no
+      deleted scenario/assertions may be `equivalent`/`justified` only after this trace and operator
+      approval.
     </Axiom>
     <Axiom id="AX_TEST_GAP_ANSWER">
       Every finding from any track ends with one question the verification track MUST answer: «почему
@@ -108,15 +134,32 @@
        назови его). В `Почему не поймали` — конкретный тест или его отсутствие и что именно он
        утверждает/не утверждает. В `Что добавить` — один реальный тест, который покраснеет на этой
        находке на честном сценарии/реалистичном окружении. Нет находок — `n/a — находок нет`.
+
+    7. **Removed or significantly changed tests — mandatory red-flag gate.** The scaffold injects
+       mechanical `DYN-TEST-*` flags from the diff: deleted test file, removed/rewritten test case,
+       removed/changed assertions, significant removed test code. For every flagged item fill
+       `## Удалённые и изменённые тесты` in the task file:
+       `Тест / файл` | `Что изменено` | `Функционал / сценарий` | `Причина` | `Проверка причины` |
+       `Вердикт` | `Согласование с оператором`.
+       `Вердикт` ∈ `restored` | `equivalent` | `justified` | `lost-coverage` | `red-flag-pending`;
+       `Согласование с оператором` ∈ `approved` | `rejected` | `pending`. No flags → `n/a —
+       удалённых/изменённых тестов нет`. Any deleted file/test case or changed/removed assertion is
+       a red flag (`TEST`, at least `major`) — never silently accept green CI. Trace what the
+       original test covered from the base revision and spec graph; no explanation + lost coverage →
+       restore or add an equivalent test; even justified → operator approval is MANDATORY in the
+       finalization Ask; rejected → restore coverage. Do not approve while a relevant test change is
+       `pending` / `lost-coverage` without an equivalent replacement.
   </Checks>
 
   <Output>
-    Record tested transitions, honest scenario/setup, outcomes, and evidence gaps in the task file
-    (`## Достижимость тестов`, `## Почему тесты не поймали`, `## Находки` / `## Доказательства` /
-    `## Вердикт`). For a blocker, show the minimal real product path and what the test must observe so
-    the developer can repair it. For a synthetic/false-green test, name the missing product scenario,
-    entry class, realistic environment, impossible setup/shortcut or test-only production code it
-    forces, so the author can replace it with a real scenario or delete it instead of growing the
-    codebase around it.
+    Record tested transitions, honest scenario/setup, outcomes, removed/changed tests, and evidence
+    gaps in the task file (`## Достижимость тестов`, `## Удалённые и изменённые тесты`,
+    `## Почему тесты не поймали`, `## Находки` / `## Доказательства` / `## Вердикт`). For a blocker,
+    show the minimal real product path and what the test must observe so the developer can repair it.
+    For a synthetic/false-green test, name the missing product scenario, entry class, realistic
+    environment, impossible setup/shortcut or test-only production code it forces, so the author can
+    replace it with a real scenario or delete it instead of growing the codebase around it. For a
+    deleted/changed test, name the covered functionality/scenario to restore and the operator
+    approval decision.
   </Output>
 </TestInterrogation>
