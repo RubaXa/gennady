@@ -1,4 +1,4 @@
-<ArchInterrogation keywords="architecture interrogation, entity interrogation, design review, yagni, premature abstraction, boundary check, decomposition, reuse, analog, package extraction, shared library, data ownership, coupling, dependency direction, one-way door, reversibility, helicopter view, c4, visualize, mr review context" type="directive" ver="1.0">
+<ArchInterrogation keywords="architecture interrogation, entity interrogation, design review, yagni, premature abstraction, boundary check, decomposition, reuse, analog, package extraction, shared library, data ownership, coupling, dependency direction, one-way door, reversibility, helicopter view, c4, visualize, mr review context, scalability, second instance, extensibility, hardcoded exception, parallel list, change radius" type="directive" ver="1.0">
   <Mission>
     Interrogate every entity, data store, and flow introduced or changed by an MR, and emit a helicopter-view picture in which each element carries a justification verdict. Replace the human architect's reflex questions — "why does this exist, is there an analog, how is it done here, is this YAGNI, why two services and not one" — with a fixed, repo-grounded battery applied to all changed code.
 
@@ -30,6 +30,32 @@
 
     <Axiom id="AX_RECONSTRUCT_RATIONALE">
       For each entity, first harvest the author's stated rationale. If none exists, reconstruct the *implied* decision as a one-line ADR (context → decision → rejected alternative) and test that. The single highest-leverage prompt across all design-doc traditions is mandatory per entity: **"what was NOT done instead, and why."** An entity whose only answer is "no alternative was considered" is `weak` by default.
+    </Axiom>
+
+    <Axiom id="AX_SECOND_INSTANCE_TEST">
+      For every rule, exception, flag, limit or mapping introduced for ONE concrete object/instance
+      (for example: an integration, provider, channel, platform, tenant, role, format, feature
+      variant, action), ask the scalability question: **«что будет, если понадобится второе такое же
+      решение?»** — what must change when a second object of the same kind arrives, or the same
+      object gets a second rule? This is NOT speculative future-proofing (YAGNI still wins): run it
+      when the change adds a special case inside a shared path, touches several consumers/surfaces,
+      or introduces a manual enumeration or classification. Check three things:
+      1. **Радиус второго экземпляра** — is the special case encoded as branches/booleans/constants
+         in each consumer/surface? If a second instance requires synchronous edits in N independent
+         places (or a new parallel flag/field on every contract), record a scalability finding
+         (`C` finding; architectural → thesis) and name ONE seam that owns the decision (policy, capability,
+         registry, config) instead of distributing it.
+      2. **Единый источник правила** — does the new rule maintain its own enumeration, field list
+         or classification of facts when an existing mechanism already computes those facts? Adding
+         a new case must edit one place, not several parallel lists; if the parallel copy already
+         diverged from the source of truth, it is also a duplication/defect finding.
+      3. **Один владелец решения** — consumers should ask an owner for the decision (allow / deny /
+         hide / limit / transform or equivalent), not re-check instance-specific flags themselves.
+      **Positive stop criterion.** If the requirement explicitly covers a single object, the special
+      case is local to one call site with no shared mechanism, or no existing second instance/
+      confirmed requirement makes the knowledge shared — record `ok` or `n/a — <reason>` and do NOT
+      demand abstraction. A finding needs a concrete change radius (files/surfaces/lists), not a
+      hypothetical future.
     </Axiom>
 
     <Axiom id="AX_ROOT_CAUSE_TRIAGE">
@@ -256,7 +282,33 @@
        (`<DesignReview>` п.2–3).
     9. **Компенсация и рост** — какие новые guard-ы компенсируют прежние решения; как вырос объём
        фикс-изменения (`<DesignReview>` п.4–5).
+    10. **Масштабируемость (второй экземпляр)** — примени `AX_SECOND_INSTANCE_TEST` /
+       `<ScalabilityReview>`: что придётся менять при появлении второго такого же объекта?
+       Разбросанные ветки, новый параллельный флаг/список или N синхронных правок → `violation`
+       (находка `C`; архитектурная — архитектурный тезис) с одним предложенным швом; один владелец/источник правила или
+       единственность объекта по постановке → `ok`/`n/a` (причина — в колонке «Что проверил»).
+       В табличном режиме ряд `Масштабируемость` обязателен (проверяется `inbox-review-plan
+       --validate`); тривиальное изменение может сдать всю секцию как `n/a — <причина>`.
   </ArchitectureConformance>
+
+  <ScalabilityReview>
+    Operational side of `AX_SECOND_INSTANCE_TEST`; runs inside the existing `architecture`/`review`
+    track (`STEP_3_INTERROGATE`), not as a separate track. Record the row `Масштабируемость` in
+    `## Соответствие архитектуре` (in a table section the row cannot be omitted — `--validate`
+    rejects it; a trivial change may submit the whole section as `n/a — <reason>`).
+    1. **Второй экземпляр.** Name the concrete second case (another integration/provider/platform/
+       role/format/action, or a second rule for the same object) and list the exact files/surfaces/
+       lists that would have to change — measure the edit radius, not "is it clean".
+    2. **Вердикт.** `violation` when the second case touches multiple independent consumers, adds a
+       parallel flag/list, or duplicates a fact already computed elsewhere; `ok` when one owner/seam
+       covers it; `n/a` with the reason in the «Что проверил» cell when the object is provably
+       singular or the change is a local leaf.
+    3. **Шов (для violation).** Name ONE seam that owns the rule (policy/capability/registry/config)
+       and which surface calls it instead of branching on instance specifics. Make it a `C` finding
+       (`SLOC` when compensating growth), architectural → a thesis with current/target diagrams.
+       State the concrete second case and exact edit radius; never post a bare «make it scalable».
+    Without a concrete second instance or confirmed requirement, do NOT demand abstraction (YAGNI).
+  </ScalabilityReview>
 
   <DesignReview>
     A review that only checks the lines it was given is shallow: before synthesis, read the change as a
@@ -290,6 +342,10 @@
     5. **Compensating complexity and growth.** Name the earlier decision each new guard/limit
        compensates. Compare code and tests with the change history (if available): does a corrective
        change grow through constructions that only sustain earlier decisions?
+    6. **Second instance / scalability.** Where the change adds a special case for one concrete
+       object, apply `AX_SECOND_INSTANCE_TEST` / `<ScalabilityReview>`: distributed branches or
+       parallel lists are a design-level cause (axis `C`), not a local patch; one owner/seam or a
+       provably singular scope is `justified`. Do not demand speculative abstraction.
     **Positive stop criterion (mandatory).** A mechanism is justified when it serves a confirmed
     requirement, environment constraint or compatibility need, and an alternative does not give the
     same guarantees — record `justified` and do NOT raise a thesis or suggest simplification. Complexity
@@ -368,6 +424,8 @@
         2. Axes `B` and `D` REQUIRE repo search (analogs, prior examples) — record path+symbol or "inconclusive". Never assert a convention without a reference (`AX_GROUNDED_IN_REPO`).
         3a. Run `<ArchitectureConformance>` — all listed items, one row each in
             `## Соответствие архитектуре`; a violation becomes a finding with the source path of the rule.
+            Item 10 (`Масштабируемость`) applies `<ScalabilityReview>` / `AX_SECOND_INSTANCE_TEST`:
+            the `Масштабируемость` row is mandatory; a violation becomes a `C` finding / thesis.
         3. Name the quality attribute each non-trivial entity serves and the tradeoff it makes
            (lightweight ATAM): sensitivity point vs tradeoff point. An entity that serves no nameable
            attribute, or whose tradeoff is unacknowledged, is a finding. For a new service/store also

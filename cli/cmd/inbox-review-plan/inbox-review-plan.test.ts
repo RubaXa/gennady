@@ -620,6 +620,11 @@ describe('inbox-review-plan --scaffold', () => {
       const logicContent = readFileSync(logicTask, 'utf8');
       assert.match(logicContent, /### `foo\.ts`/);
       assert.ok(!/### `auth\.ts`/.test(logicContent), 'logic track must not see auth.ts hunks');
+      assert.match(
+        logicContent,
+        /Обязательный ряд «Масштабируемость»/,
+        'architecture scaffold must instruct the mandatory second-instance scalability row'
+      );
     } finally {
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
@@ -1356,9 +1361,12 @@ describe('inbox-review-plan --validate architecture conformance gate', () => {
     }
   });
 
+  const SCALABILITY_ROW =
+    '| Масштабируемость | AX_SECOND_INSTANCE_TEST | second instance changes one seam only | ok |';
+
   it('violation row with a source rule → {ok:true}, unknown verdict → {ok:false}', () => {
     const good = setupConformanceDir(
-      `${HEADER}\n${SEP}\n| Переиспользование | AGENTS.md#shared | не нашёл аналога, новый хелпер | violation |\n`
+      `${HEADER}\n${SEP}\n| Переиспользование | AGENTS.md#shared | не нашёл аналога, новый хелпер | violation |\n${SCALABILITY_ROW}\n`
     );
     try {
       const r = runValidate(good);
@@ -1367,7 +1375,7 @@ describe('inbox-review-plan --validate architecture conformance gate', () => {
       rmSync(good, { recursive: true, force: true });
     }
     const bad = setupConformanceDir(
-      `${HEADER}\n${SEP}\n| Переиспользование | — | смотрел | наверное |\n`
+      `${HEADER}\n${SEP}\n| Переиспользование | — | смотрел | наверное |\n${SCALABILITY_ROW}\n`
     );
     try {
       const r = runValidate(bad);
@@ -1376,6 +1384,24 @@ describe('inbox-review-plan --validate architecture conformance gate', () => {
       assert.ok(result.errors.some((e: { error: string }) => /invalid Вердикт/.test(e.error)));
     } finally {
       rmSync(bad, { recursive: true, force: true });
+    }
+  });
+
+  it('conformance table without the mandatory scalability row → {ok:false}', () => {
+    const dir = setupConformanceDir(
+      `${HEADER}\n${SEP}\n| Переиспользование | AGENTS.md#shared | не нашёл аналога | ok |\n`
+    );
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /missing mandatory row «Масштабируемость»/.test(e.error)
+        )
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

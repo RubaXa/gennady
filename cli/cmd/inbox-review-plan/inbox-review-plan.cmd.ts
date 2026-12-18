@@ -386,6 +386,9 @@ function getTrackFocus(track: string): string {
   if (track === 'dependencies') return 'SUPPLY probe';
   if (track === 'security') return 'SEC+INPUT+AUTHZ+SECRET+SUPPLY+BLAST+INJ probes';
   if (track === 'contracts') return CONTRACT_TRACK_FOCUS;
+  if (track === 'architecture' || track === 'review') {
+    return 'NAT+IDIOM+LIT+DEP+GLOBAL+BIZ+TYPO probes; масштабируемость: второй экземпляр (AX_SECOND_INSTANCE_TEST)';
+  }
   return TRACK_RULES[track]?.focus ?? 'NAT+IDIOM+LIT+DEP+GLOBAL+BIZ+TYPO probes';
 }
 
@@ -775,7 +778,7 @@ function renderTaskTemplate(
       : '';
   const conformanceSections =
     track === 'architecture' || track === 'review'
-      ? '\n## Соответствие архитектуре\n\n<!-- FILL: agent — по ряду на каждый пункт ArchitectureConformance: Принципы проекта, Переиспользование, Внутренний фреймворк, Границы слоёв, Продуктовое видение, Радиус изменений. Вердикт ∈ ok/violation/n/a, источник правила — путь. -->\n\n' +
+      ? '\n## Соответствие архитектуре\n\n<!-- FILL: agent — по ряду на каждый пункт ArchitectureConformance: Принципы проекта, Переиспользование, Внутренний фреймворк, Границы слоёв, Продуктовое видение, Радиус изменений, Владелец и цикл, Контракт и состояние, Компенсация и рост, Масштабируемость (второй экземпляр). Обязательный ряд «Масштабируемость» (AX_SECOND_INSTANCE_TEST): что придётся менять при втором таком же объекте; разброс веток/параллельных списков → violation, один шов/источник правила → ok; единственный объект по постановке → n/a (причина — в «Что проверил»). Вердикт — точный токен ok|violation|n/a, источник правила — путь. -->\n\n' +
         CONFORMANCE_HEADER +
         '\n' +
         CONFORMANCE_SEPARATOR +
@@ -1553,6 +1556,7 @@ function validateConformanceTable(taskPath: string, body: string, errors: Valida
   }
   const isEmptyCell = (c: string | undefined) =>
     c === undefined || c === '' || c === '—' || c === '-';
+  let hasScalabilityRow = false;
   for (const row of rows.slice(2)) {
     const cells = row
       .split('|')
@@ -1560,6 +1564,9 @@ function validateConformanceTable(taskPath: string, body: string, errors: Valida
       .map((c) => c.trim());
     if (cells.every(isEmptyCell)) continue;
     const [item, rule, checked, verdict] = cells;
+    if (item && /масштабируем|масштабирован|второй экземпляр|second.instance/i.test(item)) {
+      hasScalabilityRow = true;
+    }
     if (isEmptyCell(item)) {
       errors.push({ file: taskPath, error: 'Соответствие архитектуре: «Пункт» is required' });
     }
@@ -1581,6 +1588,13 @@ function validateConformanceTable(taskPath: string, body: string, errors: Valida
         error: `invalid Вердикт: ${verdict ?? 'missing'} (ok|violation|n/a)`,
       });
     }
+  }
+  if (!hasScalabilityRow) {
+    errors.push({
+      file: taskPath,
+      error:
+        'Соответствие архитектуре: missing mandatory row «Масштабируемость» (AX_SECOND_INSTANCE_TEST: что изменится при втором таком же объекте)',
+    });
   }
 }
 
