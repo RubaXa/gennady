@@ -1422,8 +1422,9 @@ describe('inbox-review-plan --validate architecture conformance gate', () => {
 // #endregion END_CONFORMANCE_GATE_TESTS
 
 // #region START_REACHABILITY_GATE_TESTS — AX_TEST_REACHABILITY Check 5 enforced by --validate
-const REACHABILITY_HEADER = '| Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт |';
-const REACHABILITY_SEPARATOR = '| --- | --- | --- | --- | --- |';
+const REACHABILITY_HEADER =
+  '| Тест | Узел графа | Класс входа | Сценарий и подготовка | Наблюдаемый результат | Вердикт |';
+const REACHABILITY_SEPARATOR = '| --- | --- | --- | --- | --- | --- |';
 
 const GAP_HEADER = '| Находка | Вердикт | Почему не поймали | Что добавить |';
 const GAP_SEPARATOR = '| --- | --- | --- | --- |';
@@ -1511,7 +1512,7 @@ describe('inbox-review-plan --validate reachability gate', () => {
 
   it('reachable test row → {ok:true}', () => {
     const dir = setupTestsReportDir(
-      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка через меню | MENU | user | поле и шапка показывают код | reachable |\n`
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | example-flow: вход через UI → действие → наблюдаемый результат | результат виден в UI | reachable |\n`
     );
     try {
       const r = runValidate(dir);
@@ -1522,9 +1523,27 @@ describe('inbox-review-plan --validate reachability gate', () => {
     }
   });
 
+  it('reachability row without scenario/setup → {ok:false}', () => {
+    const dir = setupTestsReportDir(
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | — | код в поле | reachable |\n`
+    );
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /«Сценарий и подготовка» is required/.test(e.error)
+        )
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('synthetic row marked reachable → {ok:false}', () => {
     const dir = setupTestsReportDir(
-      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| внутренний вызов | — | synthetic | нет наблюдения | reachable |\n`
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| внутренний вызов | — | synthetic | прямой вызов внутреннего API; пользователь не может повторить | нет наблюдения | reachable |\n`
     );
     try {
       const r = runValidate(dir);
@@ -1542,7 +1561,7 @@ describe('inbox-review-plan --validate reachability gate', () => {
 
   it('gap table missing → {ok:false}', () => {
     const dir = setupTestsReportDir(
-      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | код в поле | reachable |\n`,
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | example-flow: вход через UI → действие → наблюдаемый результат | результат виден в UI | reachable |\n`,
       ''
     );
     try {
@@ -1561,7 +1580,7 @@ describe('inbox-review-plan --validate reachability gate', () => {
 
   it('gap table with a valid answer → {ok:true}', () => {
     const dir = setupTestsReportDir(
-      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | код в поле | reachable |\n`,
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | example-flow: вход через UI → действие → наблюдаемый результат | результат виден в UI | reachable |\n`,
       `${GAP_HEADER}\n${GAP_SEPARATOR}\n| F-01 | wrong-assertion | тест проверяет поле, а не сохранённый запрос | проверить тело editMessage |\n`
     );
     try {
@@ -1574,7 +1593,7 @@ describe('inbox-review-plan --validate reachability gate', () => {
 
   it('gap table with an unknown verdict → {ok:false}', () => {
     const dir = setupTestsReportDir(
-      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | код в поле | reachable |\n`,
+      `${REACHABILITY_HEADER}\n${REACHABILITY_SEPARATOR}\n| правка | MENU | user | example-flow: вход через UI → действие → наблюдаемый результат | результат виден в UI | reachable |\n`,
       `${GAP_HEADER}\n${GAP_SEPARATOR}\n| F-01 | не знаю | без причины | — |\n`
     );
     try {

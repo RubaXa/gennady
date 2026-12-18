@@ -694,9 +694,11 @@
         > for the `verification`/`review` track also fill `## Почему тесты не поймали` — one row per finding
         > (`Находка | Вердикт | Почему не поймали | Что добавить`, verdict ∈ `no-test`/`wrong-assertion`/
         > `mocked-away`/`synthetic`/`untestable-at-this-level`), and `## Достижимость тестов` — one row per new or changed
-        > test: `Тест | Узел графа | Класс входа | Наблюдаемый результат | Вердикт`, where the entry
+        > test: `Тест | Узел графа | Класс входа | Сценарий и подготовка | Наблюдаемый результат | Вердикт`, where the entry
         > class is `user`/`app`/`backend`/`timer`/`system`/`synthetic` and the verdict is
-        > `reachable`/`synthetic`; a test no real actor can reach is a `TEST` finding, not coverage;
+        > `reachable`/`synthetic`; a test no real actor can reach, or whose setup reproduces the problem
+        > only via internal API/runtime debug interfaces/test hooks/impossible state/emulated defect, is a `TEST` finding
+        > (false green), not coverage;
         > Russian prose with no banned words (`фикса`, `гейт`, `блокер`, `medium`, calques…); no
         > unescaped `|` inside a table cell.
 
@@ -975,7 +977,7 @@
     | spec barrier пройден 1 воркером; группы A/B/C параллельно, фикс-порядок | □ |
     | воркер = (MR, одна единица), без переиспользования | □ |
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
-    | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + вердикт); `synthetic` → находка `TEST`; код только под тесты → `ORPHAN` | □ |
+    | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + честный продуктовый сценарий/реалистичная подготовка + вердикт); `synthetic`/невозможная подготовка/эмуляция проблемы → находка `TEST` (ложный зелёный); код только под тесты → `ORPHAN` | □ |
     | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки `verification` | □ |
     | у каждого кандидата в отчёте и в результатах ревью есть «почему тесты не поймали» + одной командой перепроверяется; у находки про API/поведение/состояние/контракт есть реальный пример вызова с `file:line` и схема (`FindingShape`, `CodeTiedVisuals`) | □ |
     | API/DX: при изменении/добавлении API есть примеры «было/стало» + `api-dx-diff`; все Mermaid/PlantUML прошли `--validate`; `--validate` и `--validate-description` (author) зелёные | □ |

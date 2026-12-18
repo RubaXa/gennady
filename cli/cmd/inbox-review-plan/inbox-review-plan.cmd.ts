@@ -790,7 +790,7 @@ function renderTaskTemplate(
       : '';
   const reachabilitySections =
     track === 'verification' || track === 'review'
-      ? '\n## Достижимость тестов\n\n<!-- FILL: agent — одна строка на каждый новый или изменённый тест: кто может дойти до поведения в продукте. Класс входа ∈ user/app/backend/timer/system/synthetic; Вердикт ∈ reachable/synthetic. Тест без реального класса входа или построенный на невозможном состоянии → находка (ось TEST, major). Тестов нет → «n/a — тестовых файлов в MR нет». -->\n\n' +
+      ? '\n## Достижимость тестов\n\n<!-- FILL: agent — одна строка на каждый новый или изменённый тест: кто может дойти до поведения в продукте и как честный продуктовый сценарий/реалистичное окружение воспроизводят проблему. Класс входа ∈ user/app/backend/timer/system/synthetic; Вердикт ∈ reachable/synthetic. В «Сценарий и подготовка»: реальный продуктовый сценарий/честная вариация + как подготовка и окружение воспроизводят проблему через реальный путь и границу (без внутреннего API/отладочных интерфейсов среды исполнения/тест-хуков/невозможного состояния/эмуляции проблемы). Тест без реального класса входа, с synthetic-подготовкой или эмулирующий проблему → находка (ось TEST, major), ложный зелёный. Тестов нет → «n/a — тестовых файлов в MR нет». -->\n\n' +
         REACHABILITY_HEADER +
         '\n' +
         REACHABILITY_SEPARATOR +
@@ -1237,7 +1237,7 @@ function validateReachabilityTable(
       .slice(1, -1)
       .map((c) => c.trim());
     if (cells.every(isEmptyCell)) continue;
-    const [testName, node, entryClass, outcome, verdict] = cells;
+    const [testName, node, entryClass, scenario, outcome, verdict] = cells;
     if (isEmptyCell(testName)) {
       errors.push({ file: taskPath, error: 'Достижимость тестов: «Тест» is required' });
     }
@@ -1257,6 +1257,12 @@ function validateReachabilityTable(
       errors.push({
         file: taskPath,
         error: 'synthetic class cannot be reachable — mark the row synthetic or name a real actor',
+      });
+    }
+    if (isEmptyCell(scenario)) {
+      errors.push({
+        file: taskPath,
+        error: 'Достижимость тестов: «Сценарий и подготовка» is required',
       });
     }
     if (isEmptyCell(outcome)) {
@@ -1360,6 +1366,7 @@ const REACHABILITY_COLUMNS = [
   'Тест',
   'Узел графа',
   'Класс входа',
+  'Сценарий и подготовка',
   'Наблюдаемый результат',
   'Вердикт',
 ];

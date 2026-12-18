@@ -1,10 +1,13 @@
 <TestInterrogation type="directive" ver="1.1"
-  keywords="test review, realistic user paths, happy path, scenario graph, reachable mocks, test reachability, synthetic tests, test-only production code">
+  keywords="test review, realistic user paths, product scenarios, realistic test setup, environment simulation, honest scenarios, false green tests, reachable mocks, test reachability, synthetic tests, test-only production code">
   <Mission>
     Check whether the supplied tests, the existing tests, or the missing coverage follow the
-    specification track's scenario graph. Apply this check even when the MR contains no test files.
-    A test is evidence only when a real actor can reach it: prove that chain, or report the test as
-    synthetic weight instead of counting it as coverage.
+    specification track's scenario graph AND test honest product scenarios in realistic environments.
+    Apply this check even when the MR contains no test files. A test is evidence only when (1) a real
+    actor can reach it through a real product entry point, AND (2) its setup/environment reproduces the
+    problem through conditions that actor can encounter — not through internal APIs, dev tools,
+    test-only hooks, impossible states or mocks that emulate the defect. Otherwise it is a synthetic
+    false green, not coverage.
   </Mission>
 
   <BeliefState>
@@ -18,6 +21,28 @@
       a finding, never counted as coverage. Production code that exists only to serve such a test — an
       export, injected dependency or flag whose sole consumer is a test file — is the same defect one
       level up: it is codebase inflation, not a fix.
+    </Axiom>
+    <Axiom id="AX_TEST_SCENARIO_REALISM">
+      Every test — especially integration and end-to-end — is judged on TWO independent axes:
+      **A. Honest scenario (WHAT is tested).** The test describes a real product scenario or an honest
+      variation of it from the specification graph/tickets: real actor entry class, realistic
+      inputs/states, observable outcome. It MUST NOT invent impossible combinations, test internal
+      plumbing instead of the promised scenario, or assert implementation details a user cannot see.
+      **B. Realistic setup and environment (HOW the problem is reproduced).** Test preparation creates a
+      precondition a real actor can reach and shapes the environment (time, network, storage,
+      permissions, backend responses, concurrency, locale, external failures — as applicable) so the
+      real scenario triggers the defect or branch. Mocks may simulate the external environment, failure
+      or timing at a real boundary; they MUST NOT emulate the problem itself, replace product layers the
+      actor passes through, or inject a result that bypasses the real path.
+      **Tune the environment, not the test to the task.** Forcing an outcome by calling an internal
+      API/private method, mutating internal stores/state directly, using runtime debug interfaces/devtools
+      where they exist, test-only hooks/flags/seams, synthetic events, or an impossible fixture state that a
+      real actor cannot produce is synthetic. If no real product scenario can reproduce the problem — or
+      the only setup that does is such a synthetic shortcut — the test is a **false green** (`synthetic`,
+      `TEST`, `major`): name the missing product scenario/entry or realistic environment instead of
+      counting it as coverage. If a real case exists but cannot be hosted at this test level, name the
+      layer that must own it (`e2e`/backend/manual) or mark it `untestable-at-this-level` with the
+      missing environment.
     </Axiom>
     <Axiom id="AX_TEST_GAP_ANSWER">
       Every finding from any track ends with one question the verification track MUST answer: «почему
@@ -33,30 +58,44 @@
   <Checks>
     1. Read the completed `spec.task.md` first. Map the main success path from a supported UI, public
        API, or caller entry point all the way to its observable outcome. Verify that each new key
-       scenario has a check through that entry point. A lower-level contract may have a lower-level
-       entry point — choose the proof level of the behavior actually promised.
-    2. For each relevant test, cite the graph transition, the test setup and action, and the
-       assertion on observable behavior. Cover the normal path first, then the reachable alternate
-       and failure paths that matter for the change. Compare the same path against the implementation,
-       including conflicting functional and non-functional requirements.
-    3. Verify that each mocked response, clock, or state can arise at the real boundary. A mock may
-       control an external failure or timing, and a unit test may verify a smaller public contract —
-       but calling an internal method does not by itself prove that a user can complete the scenario.
-       Example: delaying a real API response to check a loading state is valid; calling an internal
-       method that clears a counter does not prove a user can clear it from the UI.
+       scenario has a check through that entry point and that the test exercises the HONEST product
+       scenario (or a reachable variation from the graph), not an invented one. A lower-level contract
+       may have a lower-level public entry point — choose the proof level of the behavior actually
+       promised, keeping preconditions realistic for that level.
+    2. For each relevant test, cite the graph transition, the product scenario/actor, HOW the setup and
+       environment reproduce the problem (which real precondition and which external conditions are
+       shaped: time, network, storage, permissions, responses, concurrency, etc.), the action, and the
+       assertion on observable behavior. Cover the normal path first, then the reachable alternate and
+       failure paths that matter for the change. Compare the same path against the implementation,
+       including conflicting functional and non-functional requirements. A test that only works because
+       setup bypasses the product entry/layers or emulates the bug is a false green, not a check.
+    3. Verify that each mocked response, clock, or state can arise at the real boundary and simulates
+       the realistic environment rather than the defect itself. A mock may control an external failure
+       or timing, and a unit test may verify a smaller public contract — but calling an internal method,
+       mutating internal state, using runtime debug interfaces/devtools/test-only hooks/flags, or injecting a synthetic event
+       does not by itself prove that a user or caller can complete the scenario. Example: delaying a
+       real API response to check a loading state is valid; calling an internal method that clears a
+       counter, or setting an impossible store state to fake the failure, does not prove a user can
+       reach it.
     4. Block on: a proven divergence of the code from the specification or graph; a new key scenario
-       with no adequate check; a test that pins a proven unreachable or conflicting transition. Cite
-       the actual entry point and guard, the conflicting graph edge or contract, and the asserting
-       line. When reachability is uncertain, record the missing evidence — do not classify it as
-       proven.
+       with no adequate check; a test that pins a proven unreachable or conflicting transition; a test
+       whose setup reproduces the problem only via an impossible state, internal API/runtime debug interface/test hook,
+       or mocks that emulate the defect (false green). Cite the actual entry point and guard, the
+       conflicting graph edge or contract, the setup shortcut and the asserting line. When reachability
+       or scenario honesty is uncertain, record the missing evidence — do not classify it as proven.
     5. **Reachability table — mandatory, one row per new or changed test.** Fill
        `## Достижимость тестов` in the task file: `Тест` | `Узел графа` | `Класс входа` |
-       `Наблюдаемый результат` | `Вердикт`. `Узел графа` is a node of `spec.task.md`, or `—` when the
-       test adds no graph node. `Класс входа` ∈ `user` | `app` | `backend` | `timer` | `system` |
-       `synthetic`. `Вердикт` ∈ `reachable` | `synthetic`. A row whose class is `synthetic`, or whose
-       chain to a real actor cannot be named, is a finding (`TEST`, `major`) with the reason and the
-       proof that the state is unreachable — unless the reviewer can show the chain. When the change
-       adds no tests at all, write `n/a — тестовых файлов в MR нет` with the reason.
+       `Сценарий и подготовка` | `Наблюдаемый результат` | `Вердикт`. `Узел графа` is a node of
+       `spec.task.md`, or `—` when the test adds no graph node. `Класс входа` ∈ `user` | `app` |
+       `backend` | `timer` | `system` | `synthetic`. `Сценарий и подготовка` — кратко: какой
+       продуктовый сценарий/честная вариация проверяется и как подготовка/окружение воспроизводят
+       проблему через реальный путь и реальную границу; для `synthetic` — какой synthetic shortcut
+       (внутренний API/отладочный интерфейс среды исполнения/тест-хук/невозможное состояние/эмуляция проблемы) использован.
+       `Вердикт` ∈ `reachable` | `synthetic`. A row whose class is `synthetic`, whose chain to a real
+       actor cannot be named, or whose setup is impossible/dev-only/emulates the problem is a finding
+       (`TEST`, `major`) with the reason and proof — unless the reviewer can show a real product chain
+       and realistic setup. When the change adds no tests at all, write `n/a — тестовых файлов в MR
+       нет` with the reason.
 
     6. **Gap answer for every finding — mandatory.** For each finding in `spec.task.md`,
        `architecture.task.md`, `interface.task.md`, `contracts.task.md` (and the review file when inline), answer
@@ -64,17 +103,20 @@
        `Находка` | `Вердикт` | `Почему не поймали` | `Что добавить`. `Вердикт` ∈ `no-test` (такого
        случая нет в наборе) | `wrong-assertion` (тест есть, но проверяет не тот результат) |
        `mocked-away` (мок или пропуск убирает путь, на котором дефект виден) | `synthetic` (тест
-       проверяет придуманное состояние) | `untestable-at-this-level` (нужен другой уровень: e2e,
-       бэкенд, ручная проверка — назови его). В `Почему не поймали` — конкретный тест или его
-       отсутствие и что именно он утверждает/не утверждает. В `Что добавить` — один тест, который
-       покраснеет на этой находке. Нет находок — `n/a — находок нет`.
+       проверяет придуманное состояние, невозможную подготовку или эмулирует проблему — ложный
+       зелёный) | `untestable-at-this-level` (нужен другой уровень: e2e, бэкенд, ручная проверка —
+       назови его). В `Почему не поймали` — конкретный тест или его отсутствие и что именно он
+       утверждает/не утверждает. В `Что добавить` — один реальный тест, который покраснеет на этой
+       находке на честном сценарии/реалистичном окружении. Нет находок — `n/a — находок нет`.
   </Checks>
 
   <Output>
-    Record tested transitions, outcomes, and evidence gaps in the task file (`## Достижимость тестов`,
-    `## Почему тесты не поймали`, `## Находки` / `## Доказательства` / `## Вердикт`). For a blocker, show the minimal valid path and
-    what the test must observe so the developer can repair it. For a synthetic test, name the missing
-    entry class, the impossible state or the test-only production code it forces, so the author can
-    delete it instead of growing the codebase around it.
+    Record tested transitions, honest scenario/setup, outcomes, and evidence gaps in the task file
+    (`## Достижимость тестов`, `## Почему тесты не поймали`, `## Находки` / `## Доказательства` /
+    `## Вердикт`). For a blocker, show the minimal real product path and what the test must observe so
+    the developer can repair it. For a synthetic/false-green test, name the missing product scenario,
+    entry class, realistic environment, impossible setup/shortcut or test-only production code it
+    forces, so the author can replace it with a real scenario or delete it instead of growing the
+    codebase around it.
   </Output>
 </TestInterrogation>

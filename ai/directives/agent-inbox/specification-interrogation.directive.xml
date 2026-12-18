@@ -20,7 +20,8 @@
        `system` (a runtime hook) — the trigger, and the observable result. A node that no class can
        reach is marked `[[synthetic]]`: it is not a scenario of the product, it may not justify code
        growth, and any test built solely around it is synthetic weight (see
-       `test-interrogation` `AX_TEST_REACHABILITY`). Keep node IDs stable — other tracks cite them.
+       `test-interrogation` `AX_TEST_REACHABILITY` + `AX_TEST_SCENARIO_REALISM`). Keep node IDs stable —
+       other tracks cite them.
     3. **Find the project's own architecture rules before judging the code.** Look for the
        repository's declarations — wherever this repo keeps them (README, docs, ADRs, specs, lint and
        architecture tests, `AGENTS.md`/`CLAUDE.md`, language style guides): vision, module boundaries,

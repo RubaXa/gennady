@@ -106,8 +106,10 @@
     ```
 
     Rules: one problem = one ID; every finding carries a `test-gap` answer from the verification track — why the
-current suite did not catch it (`no-test` / `wrong-assertion` / `mocked-away` / `synthetic` /
-`untestable-at-this-level`) and the one test that would turn red; a finding without it is incomplete and
+current suite did not catch it (`no-test` / `wrong-assertion` / `mocked-away` / `synthetic` — тест
+проверяет придуманное состояние/нереалистичную подготовку или эмулирует проблему, ложный зелёный /
+`untestable-at-this-level`) and the one real product-scenario test that would turn red on a realistic
+environment; a finding without it is incomplete and
 goes back to the verification track before handoff. IDs are permanent (a closed `F-04` is never reused or renumbered);
     `Round` = the round the row was FIRST emitted; current status is derived from §6 (latest row per
     ID wins); a finding re-raised by a reviewer after closure → NEW row in §6
