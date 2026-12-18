@@ -662,6 +662,8 @@
        без preview; только после `--validate-description`; `--dry-run` только по явной просьбе) ·
        ☐ опубликовать ответы/реакции per `posting-rules` (`vcs-reply`/`vcs-react` only after consent) ·
        ☐ skip. No reviewer comments yet → the self-review feeds `findings.md` the same way.
+       After checked actions execute, the mandatory DM gate (`AX_DM_GATE`) still runs before close
+       (proposal + Ask, or explicit skip line) — never silently skip it.
 
     HaltCondition: `H_AUTHOR_NOTHING` — no diff and no reviewer comments → nothing to assist with.
   </AuthorMode>

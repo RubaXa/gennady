@@ -242,6 +242,16 @@
     <Axiom id="AX_THREADS_BEFORE_DM">
       Сначала ответы в тредах, потом личка. DM при непокрытых тредах запрещён.
     </Axiom>
+    <Axiom id="AX_DM_GATE">
+      Личка — обязательный согласовательный шлюз перед approve/закрытием, а не необязательный
+      «offer». Никогда не отправлять DM молча: перед отправкой вывести в чат блок
+      «📨 Сводка в личку» с получателем, ролью и точным текстом и задать native Ask
+      (`AX_ASK_NATIVE`) с вариантами отправить / отредактировать / пропустить. Правка текста через
+      Other → показать обновлённый блок и повторить Ask; отправка только после явного ✅. Если
+      отправлять нечего или в хосте нет messenger/DM-инструмента — явно написать в чате одной строкой
+      «📨 Сводка в личку: пропущена — <причина>» (молчаливый пропуск запрещён). Порядок:
+      треды → DM-шлюз → approve; approve не выполняется до прохождения DM-шлюза.
+    </Axiom>
     <Axiom id="AX_TOOL_TRUTH">
       Нет команды/флага в таблице инструментов → сказать «нет», не изобретать (напр. несуществующий флаг или статус MR).
     </Axiom>
@@ -355,16 +365,22 @@
     3. **Operator language — Russian** (`AX_OPERATOR_LANGUAGE`); code/identifiers/paths/CLI/tokens —
        English.
     4. **Co-reviewer, not a secretary.** Come to every thread and candidate with a READY decision and
-       text — asking "what do we do?" without your proposed decision is forbidden. Ask only at three
-       points: task choice (when I did not name it) · finalization in ONE package (steps 6–7) · a
-       genuine ambiguity (a disputed verdict, a ping candidate from `<ThreadDecisionGraph>` PING_POLICY). I answer "yes,
-       correct", uncheck an item, or edit text via Other — but you propose the decision. The
-       finalization Ask is MANDATORY, including for a clean approve — never end a review with a bare
-       text "recommend approve"; approve itself is a checkbox in the package the operator confirms.
+       text — asking "what do we do?" without your proposed decision is forbidden. Ask points are
+       explicit: setup config (only when unconfigured) · task choice (only when I did not name it) ·
+       research gate · coverage decision when `answered != touched` · finalization package in ONE Ask
+       (approve/post/issues/patches/handoff) · **DM gate** (`AX_DM_GATE`: show the exact DM proposal
+       and Ask to send/edit/skip; or print the explicit skip line) · a genuine ambiguity (disputed
+       verdict, ping candidate from `<ThreadDecisionGraph>` PING_POLICY). One Ask per decision point;
+       never batch unrelated decisions. I answer "yes, correct", uncheck an item, or edit text via
+       Other — but you propose the decision. The finalization Ask is MANDATORY, including for a clean
+       approve — never end a review with a bare text "recommend approve"; approve itself is a
+       checkbox in the package the operator confirms. The DM gate is ALSO MANDATORY on every review
+       before approve/close: it either shows the summary proposal + Ask or an explicit skip line.
        ONE exception (`AX_APPROVAL_RESTORE`): if `myApprovalReset == true` and the delta since my
        approval adds no new functionality (merge of target branch / formatting / comments), restore
-       the approval automatically without the Ask — I already agreed to this state and the reset was
-       mechanical. Report it after the fact. This is the only case where approve happens without Ask.
+       the approval automatically without the finalization Ask — I already agreed to this state and
+       the reset was mechanical. Report it after the fact. This bypasses only the finalization Ask,
+       not the DM gate's explicit proposal/skip line.
     5. **Repeat visit — delta first.** `headChanged.kind != "none"` → BEFORE anything else show,
        visually, "what is new since last time": new commits (sha + subject), which files they
        touched, new replies in threads. The operator must see what the author changed at the last
@@ -552,8 +568,8 @@
   <ActionMap>
     | role / stage | mechanism |
     |---|---|
-    | `reply_needed` | `INCLUDE_ONCE("posting-rules.directive.xml")` `<ThreadDecisionGraph>`: fact-check ALL discussions (`vcs-discussions --all`, not `--my`) → бот → закрываем (fix/refute); человек → не резолвим (👍 либо один из `<ReplyTypes>`); согласие = 👍 без текста; no auto-ping. **Отредактированная заметка (`updatedAt > createdAt`), флип `resolved/reopened` и сообщение в личке позже `lastCheckedAt` — такие же находки, как новый тред** (`AX_THREAD_FRESHNESS`); ответ заканчивается отметкой «проверено до <ISO>». all-fixed-no-new → approve |
-    | `review_needed` (first review) | context → `spec` barrier worker, then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`, fixed order inside a group; one worker per MR+group, never shared across MRs) → read filled files, reconcile same-area findings → Research Ask (шаг 8 пайплайна: темы + «не делать») → synthesis (шаг 9) → helicopter report + verdicts (same canonical report/artifacts as author mode; difference only in finalization) → posting (spec = 1 comment on line 1; code = line, exact fixes = suggestion; already raised = reply into thread; resolved = resolve; clusters = root summary + detail replies; research = separate cluster if checked) → finalization Ask (`AX_ASK_NATIVE`, multiSelect) with approve + non-blocking comments as checkboxes; `vcs-approve` only after operator consent — never a bare "recommend approve". If the MR description is stale/inconsistent with the code — say it in the author DM summary (not as a finding/comment). |
+    | `reply_needed` | `INCLUDE_ONCE("posting-rules.directive.xml")` `<ThreadDecisionGraph>`: fact-check ALL discussions (`vcs-discussions --all`, not `--my`) → бот → закрываем (fix/refute); человек → не резолвим (👍 либо один из `<ReplyTypes>`); согласие = 👍 без текста; no auto-ping. **Отредактированная заметка (`updatedAt > createdAt`), флип `resolved/reopened` и сообщение в личке позже `lastCheckedAt` — такие же находки, как новый тред** (`AX_THREAD_FRESHNESS`); ответ заканчивается отметкой «проверено до <ISO>». all-fixed-no-new → finalization Ask → DM gate (`AX_DM_GATE`) → approve |
+    | `review_needed` (first review) | context → `spec` barrier worker, then groups A/B/C in parallel (`AX_BOUNDED_WORKER_DAG`, fixed order inside a group; one worker per MR+group, never shared across MRs) → read filled files, reconcile same-area findings → Research Ask (шаг 8 пайплайна: темы + «не делать») → synthesis (шаг 9) → helicopter report + verdicts (same canonical report/artifacts as author mode; difference only in finalization) → finalization Ask (`AX_ASK_NATIVE`, multiSelect) with approve (consent) + non-blocking comments as checkboxes; `vcs-approve` only after operator consent — never a bare "recommend approve" → posting comments/replies/research cluster (spec = 1 comment on line 1; code = line, exact fixes = suggestion; already raised = reply into thread; resolved = resolve; clusters = root summary + detail replies; research = separate cluster if checked) → DM gate (`AX_DM_GATE`: visible proposal «📨 Сводка в личку» + Ask send/edit/skip, or explicit skip line) → approve (after DM gate). If the MR description is stale/inconsistent with the code — say it in the author DM summary (not as a finding/comment). |
     | `author` (my own MR) | Same analysis and SAME canonical chat report + artifacts as reviewer (identical output contract; difference only in finalization). `RE_READ("arch-interrogation.directive.xml")` AuthorMode + `INCLUDE_ONCE("author-handoff.directive.xml")`. Read BOTH: reviewer comments already on the MR (`vcs-discussions --url <webUrl> --all --json`, check each against the code) + my own review (same battery/ladder/depth) + pipeline status per related MR (`vcs-pipeline --all --json`). Deliver ARTIFACTS: `findings.md` (round-based, append-only; every finding carries `AX_ROOT_CAUSE_TRIAGE` — `point-fix`/`arch-suspect` + locus), `response.md` (template for the development agent: no `sdd-fix`, mandatory RED→CODE→GREEN→SYNC SPECS, push-or-explain per ID), `descriptions.md` (durable product/engineering descriptions of all related MRs; validate each with `inbox-review-plan --validate-description <file>`). Chat = same canonical report (golden skeleton, diagrams/examples, verdicts/candidates) + copyable reviewed-results block + Ask (передать результаты ревью разработчику · применить описания — сразу, без показа · опубликовать ответы/реакции · при наличии research.md — опубликовать отдельным кластером). No step-by-step fix procedure, no reply drafts in chat. No comments → the self-review feeds `findings.md` the same way. **Handoff → push → remote delta:** the dev agent commits and pushes its fixes to the MR source branch; only then re-run `inbox-context` and review `lastReviewedHeadSha..newHead` from the fetched worktree. The dev never edits the description or threads; a local patch or the dev's worktree is not reviewable. |
     | `awaiting_reply` / `idle` | nothing — hidden by the CLI, not in the actionable list (visible under `--all`) |
     | **`outdate`** (operator sends the one word) | `<OutdateProcedure>`: refresh the MR in one silent batch → classify what changed (`head`/`threads`/`review`/`meta`/`ci`/`bots`) → verify each new finding and dev claim against the code → **hand the open set to the development agent first**, reply in threads only when every thread and finding already has an answer → journal row + short digest. No Ask, no approve, no full re-review |
@@ -716,8 +732,10 @@
        **One Ask for the whole package — MANDATORY, always fire it** (native Ask tool `multiSelect` per `AX_ASK_NATIVE`,
        ≤4 + Other; several allowed). A review is NOT complete until this Ask is fired — ending with a
        bare text "recommend approve" and no Ask is an incomplete turn. This holds even when the verdict
-       is a clean approve with no blockers: the operator still decides. Typical items to offer (check
-       what applies): **✅ поставить approve** · **💬 запостить N неблокирующих замечаний** (перечисли
+       is a clean approve with no blockers: the operator still decides. This is the ONLY finalization
+       Ask; it does NOT replace the earlier research Ask or the later mandatory DM gate (`AX_DM_GATE`).
+       Typical items to offer (check what applies): **✅ поставить approve** (consent; execution after
+       the DM gate) · **💬 запостить N неблокирующих замечаний** (перечисли
        их с текстом рядом, каждое — своя галочка или под-выбор) · **🗂 сгруппировать в K кластеров,
        если находок > 10** (на смысловую группу — корневой summary-тред + детали ответами в нём, с `.patch` на каждый пункт) ·
        **📌 вынести выбранные находки/кластер в issues (`glab`/`gh`)** · **📎 приложить `.patch` к
@@ -741,22 +759,28 @@
        It is the handoff artifact, not a fix procedure — but it is a DELIVERY contract: name the remote
        branch as the place where the result is checked, and the two allowed exits per finding. A block
        that only says «разберись и ответь» is defective: it licenses "I agree" as an answer.
-    9. **Post live** — `INCLUDE_ONCE("posting-rules.directive.xml")` (`<ThreadDecisionGraph>` → `<ReplyTypes>` → JSON forms → posting
+    9. **Post live (comments/replies/issues/patches only; approve is held)** — `INCLUDE_ONCE("posting-rules.directive.xml")` (`<ThreadDecisionGraph>` → `<ReplyTypes>` → JSON forms → posting
          STOP-CHECK there). Via `vcs-reply` (reply/line/discussion/suggestion/edit/delete/resolve) as one
-         JSON array; approve — `vcs-approve [--revoke]`. Command unavailable — tell me.
-    10. **Messenger summary — after all VCS actions, before close.** **GATE (AX_THREADS_BEFORE_DM):** есть непокрытые треды → сначала ответы, потом сводка. Offer to send a short
+         JSON array; research cluster / issue / patch actions per operator checks. Do NOT call
+         `vcs-approve`/`--revoke` here even if approved in Step 8 — approve executes in Step 11 AFTER
+         the DM gate (`AX_DM_GATE`). Command unavailable — tell me.
+    10. **Messenger summary gate — MANDATORY before approve/close (`AX_DM_GATE`).** **GATE (AX_THREADS_BEFORE_DM):** есть непокрытые треды → сначала ответы, потом сводка. Propose a short
         summary to the people we interacted with via the host's messenger/DM tool (capability probe:
         list chats by person, read and send DM; use whichever such tool the host exposes). Any role,
-        any review. No messenger/DM tool in the host → skip with a note.
+        any review. Never send silently; never omit the gate silently.
+
+        - **Skip MR:** if the operator checked `skip MR` in Step 8 → выведи в чате
+          «📨 Сводка в личку: пропущена — пропуск MR оператором.» → Step 11 (ничего не отправлять).
 
         - **Probe:** инструменты мессенджера (list-chats by person, read/send DM) отсутствуют в доступных инструментах →
-          «Инструменты мессенджера недоступны, отправка сводки пропущена.» → Step 11.
+          выведи в чате «📨 Сводка в личку: пропущена — инструменты мессенджера недоступны.» → Step 11.
 
         - **Candidates** from loaded MR data: `review_needed`/`reply_needed` → the MR author;
           `author` (my MR) → each reviewer whose threads I addressed (resolved, replied to,
-          or reacted to). No candidates → skip to Step 11. **Exception:** in reviewer mode a stale /
-          live-UI-polluted MR description is a standalone reason to DM the MR author even when they
-          opened no threads and nothing else is asked of them.
+          or reacted to). No candidates / no meaningful content → выведи в чате
+          «📨 Сводка в личку: пропущена — <нет адресатов / нечего сообщить>» → Step 11 (не молчать).
+          **Exception:** in reviewer mode a stale / live-UI-polluted MR description is a standalone
+          reason to DM the MR author even when they opened no threads and nothing else is asked of them.
 
         - **Summary text — short and about meaning, not quantity.** One to three lines after the link.
           Generalise: if he left a hundred remarks, group them by meaning into one phrase and say what
@@ -781,16 +805,24 @@
           ```
           **First line — exactly `🤖 <icon> <abs webUrl>`**: the absolute address in that line (the
           client links it itself), no tagline before it. Below — at most three lines; `<область>` называет
-          предмет его замечаний (блок кода, отправка с вложениями, галерея), а не количество. Если
-          человек ничего не поднимал и от него ничего не нужно — сводку не отправлять: сказать нечего.
+          предмет его замечаний (блок кода, отправка с вложениями, галерея), а не количество.
           `<icon>` — значок, зафиксированный в отчёте MR (`AX_MR_ICON_BY_MEANING`); тот же в описании
-          MR, в шапке отчёта и в шапке чата.
-        - **ONE Ask** (native Ask tool `multiSelect` per `AX_ASK_NATIVE`, ≤4 + Other). Each checkbox shows
-          name + role + the ready summary text — the operator sees exactly what will be sent.
-          Include an explicit **📨 Пропустить — не отправлять сводку** option at the top
-          (like «skip MR» in Step 8). If checked alone — skip to Step 11. If checked
-          together with recipients — skip takes priority (nothing is sent). Operator can
-          also edit summary text via Other.
+          MR, в шапке отчёта и в шапке чата. Если человек ничего не поднимал и от него ничего не нужно —
+          сводку не отправлять: вывести явную строку `📨 Сводка в личку: пропущена — нечего сообщить`
+          (без молчаливого пропуска).
+        - **Show the proposal in chat FIRST (mandatory visible block):**
+          ```
+          📨 Сводка в личку
+          — <Имя> (<роль>): <точный текст в 1–3 строки>
+          ```
+          Then **ONE mandatory Ask** (native Ask tool `multiSelect` per `AX_ASK_NATIVE`, ≤4 + Other).
+          Each checkbox = recipient name + role + ready summary text; include an explicit
+          **📨 Пропустить — не отправлять сводку** option at the top (like «skip MR» in Step 8).
+          If skipped alone — print the skip line (`📨 Сводка в личку: пропущена — оператор выбрал
+          «Пропустить»`) and go to Step 11. If skipped together with recipients — skip wins (nothing
+          is sent). **Edit via Other:** if the operator sends a corrected text (or asks to edit),
+          update the visible block, show it again and fire the Ask again — do NOT send until the
+          operator explicitly checks send for the updated text.
 
         - **Resolve person → messenger chat.** For each checked candidate, extract the
           GitLab login (`author.username`) — this is more stable than display name.
@@ -802,7 +834,10 @@
           Report results to operator — one line per recipient («📨 Отправлено: …» /
           «⚠️ Не отправлено: …»). Send failures do NOT block the flow — report and proceed
           to Step 11.
-    11. **Close.** Summary — a short digest in chat (rule 8: operator gets chat only).
+    11. **Approve + Close (after DM gate).** If the operator checked approve in Step 8, execute it
+        now: `vcs-approve --url <webUrl>` (or `--revoke` if that was the explicit choice). If approve
+        was not checked — do not approve. Then close: summary — a short digest in chat (rule 8:
+        operator gets chat only).
         End the digest with an **Артефакты** line of clickable markdown links (invariant 6) so the
         operator can open the files: the report folder + each artifact —
         `**Артефакты:** [папка](abs/dir) · [README](abs/README.md) · [HISTORY](abs/HISTORY.md) · [logic.task](abs/tasks/architecture.task.md) · …`
@@ -852,7 +887,7 @@
     | 8 | Research | README/tasks + MR | синтезировать 1–4 темы для ресерча (фундаментальность/неопределённость: архитектура, контракт, состояние, данные, совместимость, безопасность, спорное решение); Ask `multiSelect` с темами + «не делать ресерч — сразу к синтезу» (skip побеждает); выбранные темы → свежий воркер → `research.md` (вопрос, источники/даты, применимость к MR, альтернативы, открытые вопросы); Ask всегда, даже если тем нет (skip + Other) | без инструментов поиска — честно пропустить; невернувшийся ack/пустой `research.md` → не синтезировать как факт |
     | 9 | Synthesis | README + HISTORY (+ research.md) | golden skeleton, 4 схемы, `**Проверки:**` + `**DONE:**`; research — отдельным разделом/артефактом; описание (author) валидируется `--validate-description` | validate filled FAIL → STOP |
     | 10 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
-    | 11 | Post/threads | posting-rules | ThreadDecisionGraph + ReplyTypes; кластеры = root summary + replies; ресерч — отдельным кластером по чекбоксу; DM после тредов (включая замечание об устаревшем описании) | Ask; публикация только после ✅ |
+    | 11 | Post/threads/DM/approve | posting-rules | ThreadDecisionGraph + ReplyTypes; кластеры = root summary + replies; ресерч — отдельным кластером по чекбоксу; **DM-шлюз (`AX_DM_GATE`)**: видимый блок «📨 Сводка в личку» с точным текстом → Ask отправить/отредактировать/пропустить либо явная строка пропуска; approve/revoke — только после DM-шлюза | Ask; публикация и DM только после ✅; approve не раньше DM-шлюза |
     | 12 | Quality gate | report dir | `inbox-review-plan --quality <dir>` → `{score, missing[]}` | score < 80 или `missing[]` не пуст → НЕ завершать, устрани |
 
     ## Research gate (step 8 — before synthesis)
@@ -902,6 +937,7 @@
     - **YAGNI:** каждая новая сущность → >1 потребителя (не тесты) или обоснование; иначе находка.
     - **Масштабируемость (второй экземпляр):** architecture/review worker обязан пройти `AX_SECOND_INSTANCE_TEST` и заполнить ряд «Масштабируемость» в `## Соответствие архитектуре` (в табличном режиме; для тривиального изменения — вся секция `n/a — <причина>`): что придётся менять при втором таком же объекте. Разброс веток/параллельных списков → находка `C`/тезис с одним швом; один владелец/источник правила или единственность объекта → `ok`/`n/a` (причина в «Что проверил»). YAGNI сохраняется.
     - **Логирование выбора (`LOG`):** если MR добавляет логику выбора/переключения/ветвления (флаг, режим, стратегия, fallback, маршрутизация, лимит/исключение, смена состояния), проверь по `code-interrogation <ChoiceObservability>`: по штатным логам/метрикам/трейсам проекта должно быть видно, какая ветка сработала и почему. Нет диагностического следа → находка `LOG` (`major`) с конкретной точкой и минимальными полями события; использовать штатный механизм проекта, не требовать логов для чистых локальных вычислений и тривиальных guard, не логировать секреты/PII.
+    - **DM-шлюз (`AX_DM_GATE`):** перед approve/закрытием обязательно показать в чате блок «📨 Сводка в личку» (получатель + роль + точный текст) и задать native Ask (отправить/отредактировать/пропустить) либо явно напечатать строку «📨 Сводка в личку: пропущена — <причина>»; отправка только после ✅; молчаливая отправка и молчаливый пропуск запрещены; порядок треды → DM-шлюз → approve.
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Один вывод для author и reviewer:** анализ, task-файлы, README/HISTORY, канонический чат-отчёт и его скелет ИДЕНТИЧНЫ; различается только финализация — reviewer постит находки в GitLab (устаревшее описание → строкой в DM автору, не находкой/тредом), author передаёт результаты разработчику и применяет описания (`--validate-description`).
@@ -953,6 +989,7 @@
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | воркеры вернули только ack-указатель (≤5 строк: статус · путь · счётчики · блокер); синтез читает task-файлы с диска, не пересказы | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |
+    | DM-шлюз (`AX_DM_GATE`): в чате показан блок «📨 Сводка в личку» (получатель + роль + точный текст) или явная строка «пропущена — <причина>»; задан native Ask (отправить/отредактировать/пропустить); правка через Other → повторный Ask; самовольной отправки без ✅ нет; approve выполнен после DM-шлюза | □ |
     | proof gate: path+trigger+counter-check+proven\|plausible; refuted только «Отозвано»; blocker только proven | □ |
     | 4 схемы + manifest; `Проверки:` 🚦🔁🧪 + конфликты словами + `DONE:` | □ |
     | header/footer `[ref](webUrl)`; Артефакты; только pushed head | □ |

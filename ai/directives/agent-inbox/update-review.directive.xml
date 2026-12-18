@@ -50,12 +50,14 @@
       When `myApprovalReset == true` (I had approved this MR and a later push dropped my approval) AND
       the delta since my approval introduces NO new functionality — it is only a merge of the target
       branch into the MR, formatting/whitespace, comments, or another non-behavioral change — then
-      RESTORE my approval automatically: `vcs-approve --url &lt;webUrl&gt;`, WITHOUT the finalization Ask.
-      I already agreed to this exact state; the reset was mechanical, so restoring it is not a new
-      decision. Still report, briefly, what changed and that the approval was restored. This is the ONE
-      operator-authorized exception to the mandatory finalization Ask. If the delta
-      introduces ANY new functionality or behavioral code change, or the triviality is uncertain — do
-      NOT auto-approve: run the normal update analysis and go through the Ask.
+      pass the DM gate first (`AX_DM_GATE`: show the summary proposal + Ask or print the explicit
+      skip line), then RESTORE my approval automatically: `vcs-approve --url &lt;webUrl&gt;`, WITHOUT the
+      finalization Ask. I already agreed to this exact state; the reset was mechanical, so restoring
+      it is not a new decision. Still report, briefly, what changed and that the approval was
+      restored. This is the ONE operator-authorized exception to the mandatory finalization Ask (it
+      does NOT bypass the DM gate). If the delta introduces ANY new functionality or behavioral code
+      change, or the triviality is uncertain — do NOT auto-approve: run the normal update analysis
+      and go through the Ask.
     </Axiom>
 
     <Axiom id="AX_OPERATOR_LANGUAGE">
@@ -105,7 +107,7 @@
         2. Build a map from `changeset.files`: file path → { status, plus, minus }.
         3. Classify the change nature:
            - ALL files have zero semantic delta (formatting-only) → `AX_PURE_FORMATTING_SKIP` → report "только форматирование" + suggest approve, stop.
-           - `myApprovalReset == true` AND the delta introduces NO new functionality (merge of target branch / formatting / comments / non-behavioral only) → `AX_APPROVAL_RESTORE`: restore approval automatically (`vcs-approve --url &lt;webUrl&gt;`), report the restore in one line, STOP — no Ask.
+           - `myApprovalReset == true` AND the delta introduces NO new functionality (merge of target branch / formatting / comments / non-behavioral only) → `AX_APPROVAL_RESTORE`: pass the DM gate (`AX_DM_GATE`: show the proposal/skip line; no finalization Ask), restore approval automatically (`vcs-approve --url &lt;webUrl&gt;`), report the restore in one line, STOP.
            - Otherwise → proceed to STEP_2.
         4. Collect changed files grouped by category (code, tests, docs, config, assets).
       </Action>

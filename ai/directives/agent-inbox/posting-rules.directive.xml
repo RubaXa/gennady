@@ -356,5 +356,9 @@
     | `H_NO_CANDIDATES` | No comment candidates to post (all dropped by dedup or operator skip) |
     | `H_NO_PATCH_UPLOAD` | A patch was requested but neither `glab` (GitLab) nor `gh` (GitHub) is available — report to operator; do NOT paste the patch as a code block |
     | `H_PATCH_NOT_APPLICABLE` | The generated patch fails `git apply --check` against reviewed HEAD — do not attach it; post the finding without a patch and say why |
+
+    These halt conditions stop the POSTING sub-step only. The interactive DM gate (`AX_DM_GATE`) and
+    close still run per `inbox-flow` `InteractiveProcedure` steps 10–11 (with an explicit skip line
+    when nothing can be posted/sent).
   </HaltConditions>
 </PostingRules>

@@ -497,6 +497,9 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     Finalization Ask offers: ☑ передать результаты ревью разработчику (`findings.md`: разобрать, исправить и запушить либо назвать причину/блокер) · ☑ применить описания (apply live, no preview) · ☐ вынести
     отвергнутые/отложенные находки в issues (`glab issue create` / `gh issue create`) ·
     ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
+    After executing the checked actions, the mandatory DM gate (`AX_DM_GATE`, `inbox-flow`
+    InteractiveProcedure step 10) STILL runs before close: show «📨 Сводка в личку» for reviewers
+    whose threads you addressed + Ask send/edit/skip, or print `📨 Сводка в личку: пропущена — <причина>`.
   </ChatOutput>
 
   <HaltConditions>
