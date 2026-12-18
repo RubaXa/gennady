@@ -1,0 +1,88 @@
+<ReviewRuleAudit keywords="review skill universality audit, no project leakage, anti-overfit, rule authoring, independent audit, source MR facts, review directives, maintainer process" type="directive" ver="1.0">
+  <Mission>
+    Mandatory maintainer audit for ANY change to the review-skill rules: `ai/directives/agent-inbox/**`,
+    `ai/skills/agent-inbox/**`, review validators/templates in `cli/cmd/inbox-review-plan/**`, and
+    review examples/goldens that are referenced as instructions. The goal is independence from the
+    reviewed project: a rule may describe a universal failure class, never the concrete repository,
+    product, domain, stack, MR, team or incident that suggested it. Run this BEFORE commit whenever a
+    review rule is added or changed; a rule change without a recorded PASS audit is incomplete.
+  </Mission>
+
+  <Trigger>
+    Run when the diff touches any of:
+    - `ai/directives/agent-inbox/**` or `ai/skills/agent-inbox/**`;
+    - `ai/kit/templates/sdd-v2/agent-inbox/**` (assembled review lenses);
+    - prompt/template/validator text in `cli/cmd/inbox-review-plan/**`;
+    - review examples or golden artefacts that can be read as rules.
+  </Trigger>
+
+  <LeakCategories>
+    | Category | Examples to reject in rule text |
+    |---|---|
+    | Target project identity | project/repo/product names, internal hostnames, team handles, Jira/ticket prefixes, real MR/commit IDs |
+    | Target domain vocabulary | domain nouns/entities/screens/actions copied from the source MR instead of generic roles/categories |
+    | Target code coordinates | real file paths, module names, symbol names, class/method names from the source MR |
+    | Stack defaults | assuming a language, framework, linter, logger, UI kit, storage or runtime the repository did not declare; use "the repository's own ..." instead |
+    | Single-incident universalisation | a mandatory rule with no "when it applies / when it does not" boundary and no positive stop criterion, derived from one MR and forcing speculative abstraction or logging everywhere |
+    | Answer hints | prescribing the source MR's exact solution/shape instead of the failure class, evidence requirement and allowed outcomes |
+    | Tool/model hardcoding | vendor model names/tiers or hardcoded host/tool names where the capability must be probed or read from the repository |
+  </LeakCategories>
+
+  <Process>
+    <Step id="STEP_1_ISOLATE_FACT">
+      Separate FACT from RULE. In a private audit note (not in the skill file) record the source
+      observation with its concrete names/paths. The rule text gets only the abstracted failure class
+      and the general engineering principle; if a rule needs an illustrative example, use a clearly
+      synthetic, project-neutral one (e.g. `example.com`, `group/proj!1`).
+    </Step>
+    <Step id="STEP_2_MECHANICAL_SCAN">
+      Run the deterministic leak scan over the review-skill roots:
+      `npx tsx scripts/audit-review-skill.ts` — on this repository it scans `ai/directives/agent-inbox/`
+      and `ai/skills/agent-inbox/` for known source-project tokens, internal hosts/tickets, local
+      paths and model names. Fix every reported leak; the command exits non-zero on any finding.
+    </Step>
+    <Step id="STEP_3_INDEPENDENT_AUDIT">
+      Spawn a FRESH independent worker/session (no source MR, no conversation history, no benchmark
+      answer hints). Give it ONLY the changed rule diff/files and this checklist. Require a verdict
+      `PASS` or `FAIL` with `file:line`, the leaked token/category and the minimal fix for every
+      finding. The author fixes the rule and re-runs a fresh audit until `PASS`. A self-review alone
+      is NOT an audit.
+    </Step>
+    <Step id="STEP_4_CHALLENGE_SPECIFICITY">
+      For every new rule confirm all of:
+      1. **Abstract failure class** — states what class of change fails and why, with no names from the
+         source project/MR.
+      2. **When applies / when not** — includes a positive stop criterion (`ok`/`n/a — <reason>`) so a
+         trivial/local/single-instance change is not forced into a finding.
+      3. **Evidence, not answer** — requires grounded proof (path/trigger/counter-check or a recorded
+         checklist row) and offers a general remedy/axis, not the exact patch from the source MR.
+      4. **Stack-neutral** — names the repository's own primitives/conventions, never assumes a
+         language/framework/logger/UI kit.
+      5. **Multiple situations** — derived from an engineering principle or at least two independent
+         situations; a one-off incident stays in the benchmark/audit note, not in the skill rule.
+      6. **Observable output** — new deterministic gates/scaffolds have a test or documented check.
+    </Step>
+    <Step id="STEP_5_REGRESSION_AND_RECORD">
+      Run targeted tests and the leak scan. Prefer one blind run on a different MR/benchmark not used
+      to derive the rule; if not run, state why in the commit/audit note. Record the result in the
+      commit message or PR note: `Audit: PASS (independent, <date>, scan clean)` or `FAIL — fixed ...`.
+    </Step>
+  </Process>
+
+  <OutputFormat>
+    Independent auditor output — compact:
+    `VERDICT: PASS` or `VERDICT: FAIL`
+    then one line per finding: `LEAK <Category> · <file>:<line> · <token/phrase> → <minimal fix>`
+    then a checklist line per Process Step 4 item (1–6) with ✓/✗. No prose report, no suggestions
+    outside the rule diff, no reference to project-specific details beyond naming the leaked token.
+  </OutputFormat>
+
+  <Boundary>
+    Allowed in review rules: the review tool's own CLI commands/flags, VCS provider names (GitLab,
+    GitHub), diagram engines (Mermaid, PlantUML), generic capability descriptions, and synthetic
+    examples clearly marked as illustrative. Forbidden: anything that reveals which real repository,
+    product, team, MR or incident produced the rule, or that presumes that project's stack/domain.
+    When in doubt, prefer the generic role/category and let the reviewer name the repository's own
+    entity/path from the diff.
+  </Boundary>
+</ReviewRuleAudit>

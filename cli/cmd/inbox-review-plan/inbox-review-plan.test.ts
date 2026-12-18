@@ -799,6 +799,20 @@ describe('inbox-review-plan --validate', () => {
     }
   });
 
+  it('LOG axis (choice observability) is a valid candidate axis', () => {
+    const { dir } = setupReportDir({
+      candidatesRow:
+        '| C1 | foo.ts | 10 | ветка выбора без диагностического следа | LOG | new-line-comment | major | point-fix | — | proven | foo.ts:10 | call-trace |',
+    });
+    try {
+      const r = runValidate(dir);
+      assert.strictEqual(r.status, 0);
+      assert.deepStrictEqual(JSON.parse(r.stdout.trim()), { ok: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('--require-spec with a missing spec.task.md → {ok:false}, exit != 0', () => {
     const dir = mkdtempSync(join(tmpdir(), 'inbox-spec-gate-'));
     mkdirSync(join(dir, 'tasks'), { recursive: true });

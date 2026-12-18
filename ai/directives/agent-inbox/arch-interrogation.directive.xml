@@ -346,6 +346,12 @@
        object, apply `AX_SECOND_INSTANCE_TEST` / `<ScalabilityReview>`: distributed branches or
        parallel lists are a design-level cause (axis `C`), not a local patch; one owner/seam or a
        provably singular scope is `justified`. Do not demand speculative abstraction.
+    7. **Choice observability.** If the change adds selection/switching/branching logic (flag, mode,
+       strategy, fallback, routing, limit/exception, state transition), check that an incident can
+       be diagnosed from the project's logs/metrics/traces — which branch fired and why. If the trail
+       is missing, raise a `LOG` finding naming the exact decision point and minimal fields; apply it
+       to behaviour-changing branches only, follow the project's logging idiom, and never ask to log
+       secrets/PII.
     **Positive stop criterion (mandatory).** A mechanism is justified when it serves a confirmed
     requirement, environment constraint or compatibility need, and an alternative does not give the
     same guarantees — record `justified` and do NOT raise a thesis or suggest simplification. Complexity
@@ -430,7 +436,7 @@
            (lightweight ATAM): sensitivity point vs tradeoff point. An entity that serves no nameable
            attribute, or whose tradeoff is unacknowledged, is a finding. For a new service/store also
            probe observability, migration/rollback path, and what happens on error.
-        4. Load `ai/directives/agent-inbox/code-interrogation.directive.xml` and run its code-level battery (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`) per changed unit; honour its `ScopeGuard` (no linter-duplication) and `WebSearchGuard` (web-search off by default). Flags attach to the unit's entity card and become §9 candidates with the probe code in «Ось».
+        4. Load `ai/directives/agent-inbox/code-interrogation.directive.xml` and run its code-level battery (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`LOG`) per changed unit; honour its `ScopeGuard` (no linter-duplication) and `WebSearchGuard` (web-search off by default). Flags attach to the unit's entity card and become §9 candidates with the probe code in «Ось».
         5. Assign a verdict per &lt;VerdictModel&gt;; default `unjustified` until disproven (`AX_ADVERSARIAL_DEFAULT`).
       </Action>
     </Step>

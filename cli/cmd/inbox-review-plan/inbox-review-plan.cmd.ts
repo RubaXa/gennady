@@ -387,7 +387,7 @@ function getTrackFocus(track: string): string {
   if (track === 'security') return 'SEC+INPUT+AUTHZ+SECRET+SUPPLY+BLAST+INJ probes';
   if (track === 'contracts') return CONTRACT_TRACK_FOCUS;
   if (track === 'architecture' || track === 'review') {
-    return 'NAT+IDIOM+LIT+DEP+GLOBAL+BIZ+TYPO probes; масштабируемость: второй экземпляр (AX_SECOND_INSTANCE_TEST)';
+    return 'NAT+IDIOM+LIT+DEP+GLOBAL+BIZ+LOG+TYPO probes; масштабируемость: второй экземпляр (AX_SECOND_INSTANCE_TEST)';
   }
   return TRACK_RULES[track]?.focus ?? 'NAT+IDIOM+LIT+DEP+GLOBAL+BIZ+TYPO probes';
 }
@@ -866,7 +866,7 @@ ${focusSection}
 ## Кандидаты
 
 <!-- FILL: agent — одна строка на замечание. Нет замечаний → оставь только шапку, placeholder-строку из «—» НЕ добавляй.
-     «Ось» = тип находки: архитектурная A–G или код-проба (NAT/IDIOM/LIT/DEP/GLOBAL/TEST/SEC/BIZ/TYPO).
+     «Ось» = тип находки: архитектурная A–G или код-проба (NAT/IDIOM/LIT/DEP/GLOBAL/TEST/SEC/BIZ/LOG/TYPO).
      «Вид» = КАК постим (не тип проблемы!): new-line-comment / reply-to-thread / correction-reply / awaiting-my-reply / suggestion.
      «Важность» = blocker | major | minor | trivial.
      «Разбор» = arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE: point-fix / arch-suspect / undecided (обязателен в каждой строке); «Локус» обязателен для arch-suspect (где предполагается причина выше), иначе «—».
@@ -1302,6 +1302,7 @@ const VALID_AXES = new Set([
   'LIT',
   'DEP',
   'GLOBAL',
+  'LOG',
   'TEST',
   'SEC',
   'BIZ',

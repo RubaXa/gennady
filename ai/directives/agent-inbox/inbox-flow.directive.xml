@@ -577,8 +577,9 @@
     `vcs-discussions --url <webUrl> --all --json-file` (full notes WITH `createdAt`/`updatedAt`),
     `vcs-pipeline --url <webUrl> --all --json`, `vcs-mr-view --url <webUrl> --json` (title,
     description, approvals, `mergeStatus`, `hasConflicts`), and the local `response.md` /
-    `findings.md` of that MR. Личка ревьювера: `tools["vk-ws"]["messenger-list-chats"](people=[login])`
-    → `chat_sn` → `tools["vk-ws"]["messenger-list-messages"](chat_sn)` → время последнего сообщения.
+    `findings.md` of that MR. Личка ревьювера: через capability-probe хоста найти установленный
+    messenger/DM-инструмент, открыть чат с человеком и прочитать время последнего сообщения;
+    конкретное имя инструмента не хардкодить.
     Инструментов лички нет или чат не найден — так и напиши в отметке («личка не проверена»), «тихо»
     без этого не утверждай.
     Compute each thread's `lastActivityAt = max(notes[].updatedAt ?? notes[].createdAt)` and compare
@@ -745,8 +746,8 @@
          JSON array; approve — `vcs-approve [--revoke]`. Command unavailable — tell me.
     10. **Messenger summary — after all VCS actions, before close.** **GATE (AX_THREADS_BEFORE_DM):** есть непокрытые треды → сначала ответы, потом сводка. Offer to send a short
         summary to the people we interacted with via the host's messenger/DM tool (capability probe:
-        list chats by person, read and send DM; e.g. MCP `vk-ws` with `messenger-*` tools). Any role,
-        any review. No messenger tool in the host → skip with a note.
+        list chats by person, read and send DM; use whichever such tool the host exposes). Any role,
+        any review. No messenger/DM tool in the host → skip with a note.
 
         - **Probe:** инструменты мессенджера (list-chats by person, read/send DM) отсутствуют в доступных инструментах →
           «Инструменты мессенджера недоступны, отправка сводки пропущена.» → Step 11.
@@ -900,6 +901,7 @@
     - **JIRA:** key/ссылкa в MR → `jira issue view <KEY> --raw` до анализа; сверь задачу ↔ решение и радиус.
     - **YAGNI:** каждая новая сущность → >1 потребителя (не тесты) или обоснование; иначе находка.
     - **Масштабируемость (второй экземпляр):** architecture/review worker обязан пройти `AX_SECOND_INSTANCE_TEST` и заполнить ряд «Масштабируемость» в `## Соответствие архитектуре` (в табличном режиме; для тривиального изменения — вся секция `n/a — <причина>`): что придётся менять при втором таком же объекте. Разброс веток/параллельных списков → находка `C`/тезис с одним швом; один владелец/источник правила или единственность объекта → `ok`/`n/a` (причина в «Что проверил»). YAGNI сохраняется.
+    - **Логирование выбора (`LOG`):** если MR добавляет логику выбора/переключения/ветвления (флаг, режим, стратегия, fallback, маршрутизация, лимит/исключение, смена состояния), проверь по `code-interrogation <ChoiceObservability>`: по штатным логам/метрикам/трейсам проекта должно быть видно, какая ветка сработала и почему. Нет диагностического следа → находка `LOG` (`major`) с конкретной точкой и минимальными полями события; использовать штатный механизм проекта, не требовать логов для чистых локальных вычислений и тривиальных guard, не логировать секреты/PII.
     - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Один вывод для author и reviewer:** анализ, task-файлы, README/HISTORY, канонический чат-отчёт и его скелет ИДЕНТИЧНЫ; различается только финализация — reviewer постит находки в GitLab (устаревшее описание → строкой в DM автору, не находкой/тредом), author передаёт результаты разработчику и применяет описания (`--validate-description`).
@@ -947,6 +949,7 @@
     | читаемость (`writing-style ReadabilityContract`): видимая часть короткая (≤1000–1600 символов для GitLab-комментария), строки ≤160, абзацы ≤450, нет pipe-цепочек, сырых `file:line` и внутреннего жаргона; `gennady readability --surface gitlab|chat` и `vcs-reply` зелёные | □ |
     | архитектурный конформанс: `## Соответствие архитектуре` заполнена по пунктам чек-листа `ArchitectureConformance` (принципы проекта, переиспользование, внутренний фреймворк, границы слоёв, продуктовое видение, радиус, владелец/цикл, контракт/состояние, компенсация/рост, масштабируемость); `violation` стал находкой | □ |
     | масштабируемость (второй экземпляр): при табличном `## Соответствие архитектуре` ряд «Масштабируемость» заполнен по `AX_SECOND_INSTANCE_TEST` — что изменится при втором таком же объекте; разброс веток/параллельных списков → находка и один шов; единственность обоснована → `ok`/`n/a` (причина в «Что проверил») | □ |
+    | логирование выбора (`LOG`): для логики выбора/переключения/ветвления проверено, что по штатным логам/метрикам/трейсам видно, какая ветка сработала и почему; нет следа → находка `LOG` с конкретной точкой и полями; без требования логов для чистых локальных вычислений и без секретов/PII | □ |
     | `--validate enriched` до dispatch; `--validate filled` до synthesis | □ |
     | воркеры вернули только ack-указатель (≤5 строк: статус · путь · счётчики · блокер); синтез читает task-файлы с диска, не пересказы | □ |
     | coverage answered==touched; порядок threads→DM→approve | □ |

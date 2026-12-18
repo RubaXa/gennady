@@ -191,8 +191,9 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     glob: TS_OR_UI,
     added: /\b(?:FEATURE_[A-Z0-9_]+|featureFlag|isFeatureEnabled|flags?\.[a-zA-Z])\b/,
     requirement:
-      'Новое поведение завязано на флаг/ветку — проверить необходимость флага и rollout.',
-    guidance: 'Флаг — из общего реестра; поведение за ним, а не размазано по коду.',
+      'Новое поведение завязано на флаг/ветку — проверить необходимость флага, rollout и диагностируемость выбора (почему ветка включилась).',
+    guidance:
+      'Флаг — из общего реестра; поведение за ним, а не размазано по коду; выбор ветки оставляет след в штатном logger/метриках (ветка + причина/вход), без секретов/PII.',
     counterCheck:
       'Флаг уже есть и покрыт? Тогда исключение; новый rollout без флага — повод для находки.',
     severity: 'minor',
@@ -262,8 +263,10 @@ export const HEURISTIC_RULES: HeuristicRule[] = [
     tracks: ['logic', 'ui', 'review'],
     glob: TS_OR_UI,
     added: /\bconsole\.(?:log|warn|error|debug|info)\s*\(/,
-    requirement: 'Прямой console.* — проверить общий logger (структурные логи, категории).',
-    guidance: 'Логи — через общий logger с категорией, не console.* в продуктовом коде.',
+    requirement:
+      'Прямой console.* — проверить общий logger (структурные логи, категории, контекст решения).',
+    guidance:
+      'Логи — через общий logger с категорией, не console.* в продуктовом коде; логика выбора/переключения фиксирует ветку и причину.',
     counterCheck:
       'Тест/CLI-вывод/отладка за флагом? Тогда исключение; продуктовый код — повод для находки.',
     severity: 'minor',

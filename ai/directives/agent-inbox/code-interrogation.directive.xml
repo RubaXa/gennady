@@ -1,5 +1,5 @@
 <CodeInterrogation type="directive" ver="1.0"
-  keywords="native stdlib analog, modern idioms, magic literal, constant vs dependency, global dependency, testability, security, business goal alignment, code review checklist">
+  keywords="native stdlib analog, modern idioms, magic literal, constant vs dependency, global dependency, testability, security, business goal alignment, code review checklist, logging, observability, choice branch diagnostics">
   <Mission>
     Second battery, loaded by `arch-interrogation` on the `review_needed` stage. The axes A–G of
     arch-interrogation judge whether an entity should EXIST; these probes judge whether the CODE
@@ -42,6 +42,7 @@
     | `LIT`    | Литерал, похожий на конфиг/константу — обоснуй ОДНО: (a) нужна именованная константа; (b) намеренно локальна и очевидна | Вынесли бездумно ИЛИ захардкодили смысл/повтор/конфиг — без обоснования любой из сторон |
     | `DEP`    | Константа или зависимость? То, что конфигурируется снаружи (URL, таймаут, лимит, путь) — параметр, не `const` | Конфигурация зашита литералом/`const` вместо параметра/инъекции |
     | `GLOBAL` | Почему зависимость берётся глобально (singleton-import, env, `Date.now`, random, fs), а не аргументом? | Необоснованный global — бьёт по тестируемости; нет причины, почему именно глобально |
+    | `LOG`    | Если добавлена логика выбора/переключения/ветвления (режим, стратегия, флаг, fallback, маршрутизация, лимит, исключение, смена состояния), можно ли по штатным логам/метрикам/трейсам понять, какая ветка сработала и почему? | Ветвление меняет наблюдаемое поведение или может отказать, а диагностического следа решения нет (либо он не содержит выбранную ветку/вход/причину) → находка `major`: назови конкретную точку и минимальные поля события/лога. Используй штатный logger/трейс проекта; не вводи новый слой. Чистый локальный расчёт без ветвления и тривиальный guard — не находка. Секреты/PII не логировать |
     | `TEST`   | Можно ли вызвать это в тесте без сети/времени/фс/случайности? | Скрытый сайд-эффект, который нельзя подменить; логика сцеплена с источником данных |
     | `SEC`    | Недоверенный вход (юзер/сеть/файл) валидируется? секрет в коде/логе? инъекция (SQL/shell/path)? | Есть вектор; строгость оценивать через бизнес-цель — что и зачем защищаем |
     | `BIZ`    | Понятна ли из MR бизнес-цель и служит ли ей код? | Цель НЕ ясна из описания → не угадывать: кандидат «попросить автора дописать цель». Код расходится с заявленной целью |
@@ -51,6 +52,19 @@
     | `ORPHAN` | У нового или изменённого экспорта, параметра или флага есть продуктовый потребитель? Кто зовёт это, кроме тестов? | Единственный потребитель — тест-файл, либо seam/флаг добавлен только чтобы подменить поведение в тесте → находка `major`: код обслуживает синтетический тест. Доказательство — перечень потребителей `path:line` |
     | `SPEC`   | Изменён ли спек/JSDoc/контракт в этом MR? Если код изменён, а спек/контракт — нет, вероятно устарел документ, а не код. | Код расходится с не затронутым спеком/контрактом → `SPEC` drift (обновить документ), не дефект кода; дефект кода — только если спека менялась здесь или MR требует прежнее поведение |
   </Probes>
+
+  <ChoiceObservability>
+    `LOG` applies to choice/switch logic: feature flags, mode/strategy selection, routing,
+    fallback, retry, limits, allow/deny/exception branches, state transitions. For each such branch
+    check that an incident can be diagnosed from observability — which branch ran and which
+    input/flag/condition selected it — using the project's own logging/metrics/tracing convention.
+    If the trail is missing, report the exact decision point and the minimal fields (branch selector
+    or input, reason, outcome/error) as a concrete suggestion, not a vague "add logs". Judge only
+    behavior-changing branches; pure local computations, trivial guards with obvious behaviour and
+    test code need no logging. Never require secrets/PII in logs. If the repository has no logging
+    convention, propose a minimal structured event at the decision point as a suggestion, not a
+    blocker.
+  </ChoiceObservability>
 
   <SimplicityQuestions>
     DRY, YAGNI and KISS are not slogans — answer them as questions for every new mechanism:
@@ -92,7 +106,7 @@
 
   <Output>
     Каждый flag — кандидат в таблицу §9 основной директивы, код пробы в колонке «Ось»
-    (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`TYPO`/`DUP`/`SLOC`/`SPEC`). `BIZ`-неясность даёт ОДИН кандидат
+    (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`LOG`/`TYPO`/`DUP`/`SLOC`/`SPEC`). `BIZ`-неясность даёт ОДИН кандидат
     уровня MR («попросить автора описать бизнес-цель»), а не шум на каждую сущность. `TYPO` и любая
     другая точная механическая правка с известным итогом → кандидат `kind: suggestion` (line-comment с fenced-блоком ```suggestion:-0+0, новый текст внутри — формат posting-rules §suggestion), не проза. Отдельного отчёта нет — пробы кормят карточки сущностей и таблицу
     кандидатов arch-interrogation. Каждый flag несёт proof-скелет из `<ProofRequired>`; без него он
