@@ -724,7 +724,8 @@ export function ingestResearchFile(
         sections: {
           Суть: `Источник для темы ${block.id} — ${title}.`,
           'Источники и происхождение': `- ${url}\n\nПроисхождение: ${ref || report} · ${block.id}`,
-          'Практика / решение': block.body,
+          'Практика / решение':
+            'n/a — выводы и результаты хранятся в связанном case-узле (см. ## Связи).',
         },
       });
       sourceCount++;

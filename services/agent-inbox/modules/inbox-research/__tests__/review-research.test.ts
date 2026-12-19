@@ -499,6 +499,8 @@ ${baseLine}
           .filter((id) => id.startsWith('SRC-'))
           .map((id) => showResearchNote(root, id).note!.title);
         assert.equal(new Set(sourceTitles).size, 3);
+        const sourceMarkdown = showResearchNote(root, 'SRC-0001').markdown!;
+        assert.ok(!sourceMarkdown.includes('Инкрементальный кэш ломается'));
         assert.equal(case1.relations.filter((r) => r.rel === 'cites').length, 2);
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
