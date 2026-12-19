@@ -375,6 +375,22 @@ describe('scope-aware multistack target planner', () => {
           'affected',
           'a target file matching stack.anystack.scope must include anystack'
         );
+        const rootConfig = resolve(root, home, ['gennady.yaml']);
+        assert.notStrictEqual(
+          rootConfig.stacks.find((entry) => entry.plugin === 'anystack')?.participation,
+          'affected',
+          'explicit stack.anystack.scope must narrow even a root-config files-scope'
+        );
+        assert.ok(
+          rootConfig.plan.steps.every((step) => step.plugin === 'node'),
+          'a root-config scope excluded by stack.anystack.scope must keep only the owning stack steps'
+        );
+        const rootConfigAndSwift = resolve(root, home, ['gennady.yaml', 'Sources/App.swift']);
+        assert.strictEqual(
+          rootConfigAndSwift.stacks.find((entry) => entry.plugin === 'anystack')?.participation,
+          'affected',
+          'a root-config scope that also matches stack.anystack.scope must include anystack'
+        );
       },
       {
         markers: 'node-go',

@@ -59,7 +59,7 @@ Target multistack planner считает `anystack` affected для unowned scop
 
 ### 4a. Scope declaration (`stack.anystack.scope`)
 
-In the target planner an explicit `stack.use: [<concrete>, anystack]` keeps anystack out of scopes it does not own: optional `stack.anystack.scope` is an array of repo-relative globs, and anystack participates in a files-scope only when at least one scope file matches one of them. An unset/empty list keeps the legacy always-affects behaviour; a global scope (`mode: all`, empty files, or a root config file in scope) always includes anystack. This lets a repository verify Swift/other unowned files through `verify.presets.anystack` without making every Rust/config-only phase pay for those gates. Malformed values are rejected at config load (`stack.anystack.scope: must be an array of non-empty repo-relative glob strings`).
+In the target planner an explicit `stack.use: [<concrete>, anystack]` keeps anystack out of scopes it does not own: optional `stack.anystack.scope` is an array of repo-relative globs, and anystack participates in a files-scope only when at least one scope file matches one of them. An unset/empty list keeps the legacy always-affects behaviour; a scope without a file signal (`mode: all`, empty files) always includes anystack. Explicit globs narrow participation even when a root config file (`gennady.yaml`/`.gennadyrc`) is in scope, so config-only phases stay on their owning stack unless a glob matches. This lets a repository verify Swift/other unowned files through `verify.presets.anystack` without making every Rust/config-only phase pay for those gates. Malformed values are rejected at config load (`stack.anystack.scope: must be an array of non-empty repo-relative glob strings`).
 
 ## 5. Gates
 

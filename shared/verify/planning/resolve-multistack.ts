@@ -295,8 +295,9 @@ function rootConfigInScope(scope: VerifyScope): boolean {
 
 /**
  * @purpose Whether anystack participates in the given scope.
- * @invariant `stack.anystack.scope` globs narrow files-scope participation; unset/empty keeps
- *   legacy always-affects, and a global scope always includes anystack.
+ * @invariant `stack.anystack.scope` globs narrow files-scope participation, including a
+ *   files-scope that contains a root config file; unset/empty keeps legacy always-affects, and a
+ *   scope without a file signal (`mode: all`, empty files) always includes anystack.
  */
 function anystackScopeAllows(config: StackConfig | null, scope: VerifyScope): boolean {
   const patterns = pluginConfigOf(config, 'anystack')?.scope;
@@ -477,7 +478,7 @@ export function resolveProjectSddVerifySelector(
   const globalScope = scope.mode === 'all' || scope.files.length === 0 || rootConfigInScope(scope);
   let participating = selected.filter(
     ({ plugin, detection }) =>
-      (plugin.id !== 'anystack' || globalScope || anystackScopeAllows(stackLoad.config, scope)) &&
+      (plugin.id !== 'anystack' || anystackScopeAllows(stackLoad.config, scope)) &&
       (globalScope || plugin.target?.affectsScope(detection, scope) === true)
   );
   if (
@@ -581,7 +582,7 @@ export function resolveMultistackVerifyPlan(
   const globalScope = rootConfigInScope(scope);
   const initiallyAffected = selected.filter(
     ({ plugin, detection }) =>
-      (plugin.id !== 'anystack' || globalScope || anystackScopeAllows(stackLoad.config, scope)) &&
+      (plugin.id !== 'anystack' || anystackScopeAllows(stackLoad.config, scope)) &&
       (globalScope || plugin.target?.affectsScope(detection, scope) === true)
   );
   if (
@@ -612,9 +613,7 @@ export function resolveMultistackVerifyPlan(
     selected
       .filter(
         ({ plugin, detection }) =>
-          (plugin.id !== 'anystack' ||
-            globalScope ||
-            anystackScopeAllows(stackLoad.config, scope)) &&
+          (plugin.id !== 'anystack' || anystackScopeAllows(stackLoad.config, scope)) &&
           (globalScope || plugin.target?.affectsScope(detection, scope) === true)
       )
       .map((entry) => entry.plugin.id)
