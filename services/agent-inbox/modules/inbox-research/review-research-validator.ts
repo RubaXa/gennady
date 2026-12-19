@@ -200,8 +200,10 @@ export function validateResearchVault(
       }
     }
     const identityKeys = new Set<string>();
-    if (note.title) identityKeys.add(normalizeResearchKey(note.title));
-    for (const alias of note.aliases) identityKeys.add(normalizeResearchKey(alias));
+    if (note.title && note.type !== 'case') identityKeys.add(normalizeResearchKey(note.title));
+    if (note.type !== 'case') {
+      for (const alias of note.aliases) identityKeys.add(normalizeResearchKey(alias));
+    }
     for (const key of identityKeys) {
       if (!key) continue;
       const prev = seenAliases.get(key);

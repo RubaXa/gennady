@@ -29,7 +29,7 @@ import { validateResearchVault } from '../../../services/agent-inbox/modules/inb
 import type { ReviewResearchNodeInput } from '../../../services/agent-inbox/modules/inbox-research/types/review-research-node.type.ts';
 import { printResearchHelp } from './help.ts';
 
-const BOOLEAN_FLAGS = new Set(['json', 'neighbors', 'help', 'full', 'check', 'stdin']);
+const BOOLEAN_FLAGS = new Set(['json', 'neighbors', 'help', 'full', 'check', 'stdin', 'all']);
 const VALUE_FLAGS = new Set([
   'root',
   'state-dir',
@@ -58,6 +58,7 @@ const VALUE_FLAGS = new Set([
   'worker',
   'content',
   'path',
+  'scope',
 ]);
 const REPEATABLE_FLAGS = new Set([
   'tag',
@@ -147,6 +148,15 @@ function flagNumber(flags: ParsedFlags, key: string): number | undefined {
   if (!raw) return undefined;
   const n = Number(raw);
   return Number.isFinite(n) ? n : undefined;
+}
+
+function resolveScope(flags: ParsedFlags): 'knowledge' | 'all' | 'precedents' | 'sources' {
+  if (flags.all === true) return 'all';
+  const raw = flagString(flags, 'scope');
+  if (raw === 'all' || raw === 'precedents' || raw === 'sources' || raw === 'knowledge') {
+    return raw;
+  }
+  return 'knowledge';
 }
 
 function resolveRoot(flags: ParsedFlags): string {
@@ -278,6 +288,7 @@ export async function run(argv: string[] = process.argv): Promise<number> {
           confidences: flagList(flags, 'confidence'),
           relation: flagString(flags, 'rel', 'relation'),
           neighbors: flags.neighbors === true,
+          scope: resolveScope(flags),
         });
         print({ ok: true, root, ...result });
         return 0;
@@ -296,6 +307,7 @@ export async function run(argv: string[] = process.argv): Promise<number> {
           statuses: flagList(flags, 'status'),
           confidences: flagList(flags, 'confidence'),
           relation: flagString(flags, 'rel', 'relation'),
+          scope: resolveScope(flags),
         });
         if (flagString(flags, 'format') === 'markdown' || flagString(flags, 'format') === 'md') {
           console.info(brief.summaryText);
@@ -396,6 +408,20 @@ export async function run(argv: string[] = process.argv): Promise<number> {
         const result = validateResearchVault(root, { lint: sub === 'lint' });
         print(result);
         return result.ok ? 0 : 1;
+      }
+      case 'clusters': {
+        const index = ensureResearchIndex(root);
+        const query = (flagString(flags, 'query') ?? positional.join(' ')).trim().toLowerCase();
+        const clusters = index.clusters.filter((cluster) => {
+          if (!query) return true;
+          if (cluster.label.toLowerCase().includes(query)) return true;
+          if (cluster.terms.some((term) => term.includes(query))) return true;
+          return cluster.knowledgeIds.some((id) =>
+            (index.notes[id]?.title ?? '').toLowerCase().includes(query)
+          );
+        });
+        print({ ok: true, root, total: clusters.length, clusters });
+        return 0;
       }
       case 'stats': {
         const index = ensureResearchIndex(root);

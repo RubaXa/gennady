@@ -62,6 +62,12 @@ describe('gennady research CLI', () => {
       assert.equal(links.status, 0, links.stderr);
       assert.equal(JSON.parse(links.stdout.trim()).id, 'PAT-0001');
 
+      const clusters = runCli(['clusters', '--root', root]);
+      assert.equal(clusters.status, 0, clusters.stderr);
+      const clusterResult = JSON.parse(clusters.stdout.trim());
+      assert.equal(clusterResult.total, 1);
+      assert.ok(clusterResult.clusters[0].knowledgeIds.includes('PAT-0001'));
+
       const addPitfall = runCli([
         'add',
         '--root',

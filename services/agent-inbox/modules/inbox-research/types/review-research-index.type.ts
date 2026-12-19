@@ -89,6 +89,22 @@ export type ReviewResearchManifest = {
   };
 };
 
+/** @purpose Derived dynamic cluster over depersonalized knowledge nodes. */
+export type ReviewResearchCluster = {
+  /** @purpose Deterministic cluster id derived from member knowledge IDs. */
+  id: string;
+  /** @purpose Human-readable top terms label (recomputed on each index build). */
+  label: string;
+  /** @purpose Top distinctive terms shared by cluster members. */
+  terms: string[];
+  /** @purpose Knowledge node IDs in this cluster. */
+  knowledgeIds: string[];
+  /** @purpose Precedent/case IDs linked to members of this cluster. */
+  precedentIds: string[];
+  /** @purpose Source node IDs linked to members/precedents of this cluster. */
+  sourceIds: string[];
+};
+
 /** @purpose Fully loaded derived index. */
 export type ReviewResearchIndex = {
   /** @purpose Snapshot manifest. */
@@ -103,6 +119,8 @@ export type ReviewResearchIndex = {
   byTag: Record<string, string[]>;
   /** @purpose Type -> node IDs. */
   byType: Record<string, string[]>;
+  /** @purpose Dynamic clusters derived from knowledge nodes. */
+  clusters: ReviewResearchCluster[];
   /** @purpose Summary counters. */
   stats: ReviewResearchStats;
 };
@@ -155,6 +173,8 @@ export type ReviewResearchSearchOptions = {
   relation?: string;
   /** @purpose Include graph neighbors in hit payload. */
   neighbors?: boolean;
+  /** @purpose Search scope: knowledge by default, precedents/sources/all explicitly. */
+  scope?: 'knowledge' | 'all' | 'precedents' | 'sources';
 };
 
 /** @purpose One neighbor in a graph traversal. */
@@ -185,6 +205,8 @@ export type ReviewResearchSearchResult = {
   phrase?: string;
   /** @purpose Matching mode actually used. */
   mode: 'all' | 'any' | 'fuzzy' | 'filter';
+  /** @purpose Scope actually searched. */
+  scope?: 'knowledge' | 'all' | 'precedents' | 'sources';
   /** @purpose Total matching notes before limit. */
   total: number;
   /** @purpose Returned hits. */
@@ -230,6 +252,16 @@ export type ReviewResearchBrief = {
   }>;
   /** @purpose Neighbor nodes around top hits. */
   neighbors: ReviewResearchNeighbor[];
+  /** @purpose Dynamic clusters touched by matched knowledge nodes. */
+  clusters: ReviewResearchCluster[];
+  /** @purpose Precedent references linked to matched knowledge nodes (evidence/history). */
+  precedents: Array<{
+    id: string;
+    title: string;
+    ref?: string;
+    topic?: string;
+    path: string;
+  }>;
   /** @purpose Suggested topics to deepen or research honestly. */
   suggestedResearchTopics: string[];
   /** @purpose Exact commands/paths to retrieve full details. */

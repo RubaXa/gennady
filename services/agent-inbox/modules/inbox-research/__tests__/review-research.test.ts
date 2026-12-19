@@ -123,6 +123,45 @@ describe('review-research vault and index', () => {
     });
   });
 
+  it('derives dynamic clusters from knowledge and excludes precedents from default search scope', () => {
+    withRoot((root) => {
+      addResearchNode(root, {
+        type: 'pattern',
+        title: 'Singleflight retry queue',
+        summary: 'Retry and queue dedup.',
+        tags: ['dedup'],
+        sources: [{ url: 'https://example.com/a' }],
+      });
+      addResearchNode(root, {
+        type: 'pattern',
+        title: 'Singleflight retry queue lock',
+        summary: 'Retry and queue lock.',
+        tags: ['dedup'],
+        sources: [{ url: 'https://example.com/b' }],
+      });
+      addResearchNode(root, {
+        type: 'case',
+        title: 'Прецедент: Singleflight retry',
+        summary: 'Precedent.',
+        origin: { mr: 'group/project!99', topic: 'T-01' },
+        sources: [{ url: 'https://example.com/c' }],
+      });
+      buildResearchIndex(root);
+      const index = loadResearchIndex(root)!;
+      assert.equal(index.clusters.length, 1);
+      assert.equal(index.clusters[0]!.knowledgeIds.length, 2);
+      assert.match(index.clusters[0]!.label, /singleflight/i);
+      const defaultSearch = searchResearch(root, 'singleflight');
+      assert.equal(defaultSearch.scope, 'knowledge');
+      assert.equal(defaultSearch.total, 2);
+      assert.ok(defaultSearch.hits.every((h) => h.type !== 'case'));
+      const precedents = searchResearch(root, 'singleflight', { scope: 'precedents' });
+      assert.equal(precedents.scope, 'precedents');
+      assert.equal(precedents.total, 1);
+      assert.equal(precedents.hits[0]!.type, 'case');
+    });
+  });
+
   it('rejects path-traversal or malformed explicit IDs', () => {
     withRoot((root) => {
       assert.throws(
@@ -440,13 +479,13 @@ ${baseLine}
           reportDir,
         });
         assert.equal(validateResearchVault(root).ok, true);
-        assert.equal(first.ids.length, 2);
+        assert.equal(first.ids.length, 3);
         writeResearch('Использованы PAT-0099, CASE-0001 и SRC-0001.');
         const second = ingestResearchFile(root, researchPath, {
           ref: 'group/project!3',
           reportDir,
         });
-        assert.equal(second.ids.length, 2);
+        assert.equal(second.ids.length, 3);
         assert.equal(validateResearchVault(root).ok, true);
         const caseNote = showResearchNote(root, 'CASE-0001').note!;
         assert.ok(
@@ -456,6 +495,7 @@ ${baseLine}
               (r.to === 'CASE-0001' || r.to === 'SRC-0001' || r.to === 'PAT-0099')
           )
         );
+        assert.ok(caseNote.relations.some((r) => r.rel === 'informed_by'));
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
       }
@@ -489,10 +529,10 @@ ${baseLine}
         });
         assert.equal(result.action, 'ingested');
         assert.equal(result.sources, 3);
-        assert.equal(result.ids.length, 5);
+        assert.equal(result.ids.length, 7);
         assert.equal(validateResearchVault(root).ok, true);
         const case1 = showResearchNote(root, 'CASE-0001').note!;
-        assert.equal(case1.title, 'Research group/project!5 — Надёжность кэша');
+        assert.equal(case1.title, 'Прецедент: Надёжность кэша');
         assert.ok(case1.summary.includes('Инкрементальный кэш'));
         assert.ok(case1.summary !== '####');
         const sourceTitles = result.ids
@@ -502,6 +542,10 @@ ${baseLine}
         const sourceMarkdown = showResearchNote(root, 'SRC-0001').markdown!;
         assert.ok(!sourceMarkdown.includes('Инкрементальный кэш ломается'));
         assert.equal(case1.relations.filter((r) => r.rel === 'cites').length, 2);
+        const knowledgeId = case1.relations.find((r) => r.rel === 'informed_by')!.to;
+        const knowledge = showResearchNote(root, knowledgeId).note!;
+        assert.equal(knowledge.title, 'Надёжность кэша');
+        assert.ok(!knowledge.title.includes('group/project!5'));
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
       }
@@ -542,6 +586,16 @@ ${baseLine}
         assert.deepEqual(after.origin, before.origin);
         assert.equal(after.relations.filter((r) => r.rel === 'informs').length, 2);
         assert.ok(!after.body.includes('Вывод —'));
+        const caseIds = second.ids.filter((id) => id.startsWith('CASE-'));
+        assert.deepEqual(caseIds, ['CASE-0002']);
+        assert.equal(showResearchNote(root, 'CASE-0001').note!.title, 'Прецедент: Общая тема');
+        assert.equal(showResearchNote(root, 'CASE-0002').note!.title, 'Прецедент: Общая тема');
+        const knowledgeIds = second.ids.filter(
+          (id) => !id.startsWith('CASE-') && !id.startsWith('SRC-')
+        );
+        assert.equal(knowledgeIds.length, 1);
+        const knowledge = showResearchNote(root, knowledgeIds[0]!).note!;
+        assert.ok(!knowledge.title.includes('group/project'));
         assert.equal(validateResearchVault(root).ok, true);
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
@@ -582,9 +636,13 @@ ${baseLine}
         assert.equal(result.action, 'ingested');
         assert.equal(validateResearchVault(root).ok, true);
         const note = showResearchNote(root, 'CASE-0001').note!;
-        assert.equal(note.title, 'Research group/project!6 — Надёжность кэша');
+        assert.equal(note.title, 'Прецедент: Надёжность кэша');
         assert.ok(note.summary.includes('Текст находки'));
         assert.ok(!note.body.includes('\n####\n'));
+        const knowledgeId = note.relations.find((r) => r.rel === 'informed_by')!.to;
+        const knowledge = showResearchNote(root, knowledgeId).note!;
+        assert.ok(knowledge.summary.includes('Текст находки'));
+        assert.ok(!knowledge.body.includes('\n####\n'));
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
       }

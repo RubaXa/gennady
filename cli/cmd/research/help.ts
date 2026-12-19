@@ -12,8 +12,13 @@ export function printResearchHelp(): void {
   console.info('Usage:');
   console.info('  npx gennady research init [--root <dir>]');
   console.info('  npx gennady research reindex [--full] [--check] [--root <dir>]');
-  console.info('  npx gennady research search "<query>" [--limit N] [--neighbors] [--json]');
-  console.info('  npx gennady research brief "<question>" [--budget N] [--format json|markdown]');
+  console.info(
+    '  npx gennady research search "<query>" [--scope knowledge|all|precedents|sources] [--limit N] [--neighbors]'
+  );
+  console.info(
+    '  npx gennady research brief "<question>" [--scope knowledge|all] [--budget N] [--format json|markdown]'
+  );
+  console.info('  npx gennady research clusters [query]   (dynamic clusters over knowledge)');
   console.info('  npx gennady research show <ID> [--format json|markdown]');
   console.info('  npx gennady research links <ID> [--depth N] [--rel <rel>] [--json]');
   console.info('  npx gennady research add --type <type> --title "<title>" [--summary "..."] ...');
@@ -23,6 +28,7 @@ export function printResearchHelp(): void {
   console.info('  npx gennady research import <file-or-dir> [--ref <ref>]');
   console.info('  npx gennady research validate | lint | stats');
   console.info('');
+  console.info('Default scope is depersonalized knowledge; precedents/sources are explicit.');
   console.info('Default root: ~/.gennady/review-research (override with --root <dir>).');
   console.info('Output is deterministic JSON; use --format markdown for brief/show.');
   console.info(

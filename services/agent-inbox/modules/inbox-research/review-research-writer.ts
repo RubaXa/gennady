@@ -4,7 +4,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
-import { buildResearchIndex } from './review-research-indexer.ts';
+import { buildResearchIndex, isKnowledgeNodeType } from './review-research-indexer.ts';
 import {
   extractResearchSummary,
   initResearchVault,
@@ -247,6 +247,7 @@ function findExisting(
     const hit = notes.find((n) => n.id === input.id);
     return hit ? { note: hit, by: 'id' } : null;
   }
+  if (input.type === 'case' || normalized?.type === 'case') return null;
   const urls = new Set((input.sources ?? []).map((s) => s.url).filter(Boolean));
   if ((input.type === 'source' || normalized?.type === 'source') && urls.size > 0) {
     const byUrl = notes.find(
@@ -257,7 +258,10 @@ function findExisting(
   const titleKey = normalizeKey(input.title ?? '');
   if (titleKey) {
     const byAlias = notes.find((n) => {
-      if (input.type && n.type !== input.type) return false;
+      if (input.type && n.type !== input.type) {
+        const bothKnowledge = isKnowledgeNodeType(input.type) && isKnowledgeNodeType(n.type);
+        if (!bothKnowledge) return false;
+      }
       return (
         normalizeKey(n.title) === titleKey || n.aliases.some((a) => normalizeKey(a) === titleKey)
       );
@@ -432,7 +436,9 @@ export function upsertResearchNode(
   const existing = findExisting(root, effective, normalized);
   if (existing) {
     if (input.status === undefined) normalized.status = existing.note.status;
-    if (input.type === undefined) normalized.type = existing.note.type;
+    if (input.type === undefined || isKnowledgeNodeType(existing.note.type)) {
+      normalized.type = existing.note.type;
+    }
     if (input.title === undefined) normalized.title = existing.note.title;
     if (input.confidence === undefined) normalized.confidence = existing.note.confidence;
     const merged = mergeNote(existing.note, normalized);
@@ -608,6 +614,51 @@ function bulletValue(body: string, label: RegExp): string {
   return '';
 }
 
+function extractLabelledBlock(body: string, label: RegExp): string {
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const bullet = /^[-*]\s+(.*)$/.exec(line.trim());
+    if (!bullet || /^\s+/.test(line)) continue;
+    const content = bullet[1]!;
+    const m = label.exec(content);
+    if (!m) continue;
+    const inline = content
+      .slice(m.index + m[0].length)
+      .replace(/^[\s:—–.-]*\**[\s:—–.-]*/, '')
+      .trim();
+    const chunk: string[] = inline ? [inline] : [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j]!;
+      if (/^\s*[-*]\s+/.test(next) && !/^\s+/.test(next)) break;
+      if (/^#{1,4}\s+/.test(next.trim())) break;
+      chunk.push(next);
+    }
+    const value = chunk.join('\n').trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+function extractHeadingBlock(body: string, heading: RegExp): string {
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(#{3,4})\s+(.+)$/.exec(lines[i]!.trim());
+    if (!m || !heading.test(m[2]!)) continue;
+    const level = m[1]!.length;
+    const chunk: string[] = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j]!.trim();
+      const hm = /^(#{1,4})\s+/.exec(next);
+      if (hm && hm[1]!.length <= level) break;
+      chunk.push(lines[j]!);
+    }
+    const value = chunk.join('\n').trim();
+    if (value) return value;
+  }
+  return '';
+}
+
 function extractUrls(text: string): string[] {
   const matches = text.match(/https?:\/\/[^\s)\]"'>,]+/g) ?? [];
   return sortedUnique(matches.map((u) => u.replace(/[.,;]+$/, '')));
@@ -620,14 +671,28 @@ function baseIdsFromResearch(markdown: string): string[] {
 }
 
 function topicSections(body: string): Record<string, string> {
+  const whatLabel = /что\s+нашли(?:\s*\([^)]*\))?/i;
   const what =
-    bulletValue(body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
-    bulletValue(body, /нашли(?:\s*\([^)]*\))?/i) ||
+    extractLabelledBlock(body, whatLabel) ||
+    extractHeadingBlock(body, whatLabel) ||
+    bulletValue(body, whatLabel) ||
     body.trim();
-  const why = bulletValue(body, /зачем(?:\s*\([^)]*\))?/i);
-  const applicability = bulletValue(body, /применимость(?:\s+к\s+MR)?/i);
-  const risks = bulletValue(body, /альтернативы(?:\s+и\s+риски)?/i);
-  const open = bulletValue(body, /открытые\s+вопросы/i);
+  const why =
+    extractLabelledBlock(body, /зачем(?:\s*\([^)]*\))?/i) ||
+    extractHeadingBlock(body, /зачем/i) ||
+    bulletValue(body, /зачем(?:\s*\([^)]*\))?/i);
+  const applicability =
+    extractLabelledBlock(body, /применимость(?:\s+к\s+MR)?/i) ||
+    extractHeadingBlock(body, /применимость/i) ||
+    bulletValue(body, /применимость(?:\s+к\s+MR)?/i);
+  const risks =
+    extractLabelledBlock(body, /альтернативы(?:\s+и\s+риски)?/i) ||
+    extractHeadingBlock(body, /альтернативы/i) ||
+    bulletValue(body, /альтернативы(?:\s+и\s+риски)?/i);
+  const open =
+    extractLabelledBlock(body, /открытые\s+вопросы/i) ||
+    extractHeadingBlock(body, /открытые\s+вопросы/i) ||
+    bulletValue(body, /открытые\s+вопросы/i);
   return {
     Суть: what || 'n/a — результаты не содержат описания.',
     'Границы применимости': applicability || 'n/a — применимость не указана.',
@@ -636,6 +701,39 @@ function topicSections(body: string): Record<string, string> {
     'Риски и компромиссы': risks || 'n/a — риски не указаны.',
     'Открытые вопросы': open || 'n/a — открытых вопросов нет.',
   };
+}
+
+function sanitizeKnowledgeText(text: string): string {
+  return text
+    .replace(/\[([^\]]*)\]\(\/[^)]*\)/g, '$1')
+    .replace(/\/Users\/[^\s)`"']+/g, '[local-path]')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function guessKnowledgeType(title: string, body: string): ReviewResearchNodeType {
+  const text = `${title}\n${body.slice(0, 5000)}`.toLowerCase();
+  if (/(pitfall|ловушк|подводн|баг|дефект|утечк|гонк|ошибк|сбой|риск|конфликт)/i.test(text)) {
+    return 'pitfall';
+  }
+  if (/(паттерн|pattern|singleflight|очеред|пул|кэш|coalesc|стратег|фасад)/i.test(text)) {
+    return 'pattern';
+  }
+  if (/(практик|рекомендац|стандарт|подход|guideline|best practice)/i.test(text)) {
+    return 'practice';
+  }
+  if (/(решение|decision|выбор архитектур|trade-?off)/i.test(text)) {
+    return 'decision';
+  }
+  return 'concept';
+}
+
+function depersonalizeTitle(title: string): string {
+  return title
+    .replace(/^Research\s+[^—–-]+[—–-]\s*/i, '')
+    .replace(/^Прецедент:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**
@@ -670,7 +768,6 @@ export function ingestResearchFile(
   const ref = opts.ref ?? '';
   const report = opts.reportDir ? resolve(opts.reportDir) : resolve(absResearch, '..');
   const existingNotes = allNotes(root);
-  const existingIds = new Set(existingNotes.map((n) => n.id));
   const sourceOrigins = new Map<string, ReviewResearchOrigin>();
   for (const note of existingNotes) {
     if (note.type !== 'source') continue;
@@ -678,7 +775,9 @@ export function ingestResearchFile(
       if (source.url) sourceOrigins.set(source.url, note.origin);
     }
   }
-  const baseIds = baseIdsFromResearch(markdown).filter((id) => existingIds.has(id));
+  const baseIds = baseIdsFromResearch(markdown).filter((id) =>
+    existingNotes.some((n) => n.id === id && isKnowledgeNodeType(n.type))
+  );
   const created: Array<{ id: string; action: string; title: string; path: string }> = [];
   const allIds: string[] = [];
   const paths: string[] = [];
@@ -691,11 +790,14 @@ export function ingestResearchFile(
     const genericTopic =
       !topicTitle || /^T-\d+$/i.test(topicTitle) || /^что\s+нашли$/i.test(topicTitle);
     const title = genericTopic && blockTitle ? blockTitle : topicTitle || blockTitle || block.id;
-    const resultTitle = `Research ${ref || basename(report)} — ${title}`;
+    const knowledgeTitle = depersonalizeTitle(title);
     const urls = extractUrls(block.body);
     const existingCase = existingNotes.find(
       (n) => n.type === 'case' && n.origin.mr === (ref || undefined) && n.origin.topic === block.id
     );
+    const existingKnowledgeLinkIds = (existingCase?.relations ?? [])
+      .map((relation) => relation.to)
+      .filter((id) => existingNotes.some((n) => n.id === id && isKnowledgeNodeType(n.type)));
     const now = new Date().toISOString();
     const caseOrigin: ReviewResearchOrigin = {
       mr: ref || undefined,
@@ -736,7 +838,7 @@ export function ingestResearchFile(
           Суть: `Внешний источник: ${url}.`,
           'Источники и происхождение': `- ${url}`,
           'Практика / решение':
-            'n/a — выводы и результаты хранятся в связанном case-узле (см. ## Связи).',
+            'n/a — выводы и результаты хранятся в связанном knowledge-узле (см. ## Связи).',
         },
       });
       sourceOrigins.set(url, sourceOrigin);
@@ -748,32 +850,70 @@ export function ingestResearchFile(
       if (sourceResult.nodes?.[0]) created.push(sourceResult.nodes[0]);
       sourceResults.push(sourceResult);
     }
-    const caseRelationIds = baseIds.filter(
-      (id) => id !== existingCase?.id && !createdSourceIds.has(id)
-    );
+    const findingSummary =
+      extractLabelledBlock(block.body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
+      extractHeadingBlock(block.body, /что\s+нашли/i) ||
+      bulletValue(block.body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
+      block.body.trim();
+    const summaryText = sanitizeKnowledgeText(findingSummary).slice(0, 260);
+    let knowledgeIds = existingKnowledgeLinkIds;
+    if (knowledgeIds.length === 0) {
+      const knowledgeType = guessKnowledgeType(knowledgeTitle, block.body);
+      const sanitizedSections: Record<string, string> = {};
+      for (const [name, value] of Object.entries(topicSections(block.body))) {
+        sanitizedSections[name] = sanitizeKnowledgeText(value);
+      }
+      const knowledgeResult = upsertResearchNode(root, {
+        type: knowledgeType,
+        title: knowledgeTitle,
+        tags: sortedUnique(['research', ...researchTokensOf(knowledgeTitle).slice(0, 4)]),
+        confidence: urls.length >= 2 ? 'high' : 'medium',
+        sources: urls.map((url) => ({ url })),
+        origin: { worker: 'research-ingest' },
+        summary: summaryText,
+        sections: {
+          ...sanitizedSections,
+          'Источники и происхождение':
+            urls.length > 0
+              ? urls.map((u) => `- ${u}`).join('\n')
+              : 'n/a — внешние источники не указаны.',
+        },
+        relations: [...createdSourceIds].sort().map((id) => ({ rel: 'supported_by', to: id })),
+      });
+      const knowledgeId = knowledgeResult.ids[0]!;
+      knowledgeIds = [knowledgeId];
+      created.push({ ...knowledgeResult.nodes![0]! });
+      allIds.push(knowledgeId);
+      paths.push(...knowledgeResult.paths);
+    }
+    for (const id of knowledgeIds) {
+      if (!allIds.includes(id)) allIds.push(id);
+      const linkedNote = existingNotes.find((note) => note.id === id);
+      if (linkedNote && !paths.includes(linkedNote.path)) paths.push(linkedNote.path);
+    }
+    const caseKnowledgeIds = sortedUnique([
+      ...knowledgeIds,
+      ...baseIds.filter((id) => id !== existingCase?.id && !createdSourceIds.has(id)),
+    ]);
     const caseInput: ReviewResearchNodeInput = {
       type: 'case',
-      title: resultTitle,
-      tags: sortedUnique(['research', ...researchTokensOf(title).slice(0, 4)]),
-      aliases: [
-        `${ref ? `${ref} ` : ''}${block.id} ${title}`,
-        ...(ref ? [`${ref} ${block.id}`] : []),
-      ],
+      title: `Прецедент: ${knowledgeTitle}`,
+      tags: sortedUnique(['precedent', ...researchTokensOf(knowledgeTitle).slice(0, 4)]),
+      aliases: [block.id, ...(ref ? [ref, `${ref} ${block.id}`] : []), knowledgeTitle],
       confidence: 'medium',
       sources: urls.map((url) => ({ url })),
       origin: caseOrigin,
-      summary:
-        bulletValue(block.body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
-        bulletValue(block.body, /нашли(?:\s*\([^)]*\))?/i) ||
-        block.body.slice(0, 260),
+      summary: summaryText,
       sections: {
-        ...topicSections(block.body),
+        Суть: summaryText || `Прецедент исследования по теме «${knowledgeTitle}».`,
+        'Практика / решение':
+          'n/a — знание вынесено в depersonalized knowledge-узлы (см. ## Связи); полный отчёт — origin.report.',
         'Источники и происхождение':
           urls.length > 0
             ? `${urls.map((u) => `- ${u}`).join('\n')}\n\nПроисхождение: ${ref || report} · ${block.id}`
             : `n/a — внешние источники не указаны.\n\nПроисхождение: ${ref || report} · ${block.id}`,
       },
-      relations: caseRelationIds.map((id) => ({ rel: 'informed_by', to: id })),
+      relations: caseKnowledgeIds.map((id) => ({ rel: 'informed_by', to: id })),
     };
     const caseResult = existingCase
       ? upsertResearchNode(root, { ...caseInput, id: existingCase.id })

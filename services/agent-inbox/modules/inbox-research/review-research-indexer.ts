@@ -24,6 +24,7 @@ import {
 } from './review-research-text.ts';
 import type {
   ReviewResearchBrief,
+  ReviewResearchCluster,
   ReviewResearchEdge,
   ReviewResearchIndex,
   ReviewResearchLinksIndex,
@@ -36,7 +37,28 @@ import type {
   ReviewResearchTermPosting,
   ReviewResearchTermsIndex,
 } from './types/review-research-index.type.ts';
-import type { ReviewResearchNote } from './types/review-research-node.type.ts';
+import type {
+  ReviewResearchNodeType,
+  ReviewResearchNote,
+} from './types/review-research-node.type.ts';
+
+/** @purpose Node types that represent depersonalized reusable knowledge (not precedents/sources). */
+export const KNOWLEDGE_NODE_TYPES: ReadonlySet<ReviewResearchNodeType> = new Set([
+  'concept',
+  'pattern',
+  'pitfall',
+  'practice',
+  'decision',
+]);
+
+/**
+ * @purpose Check whether a node type belongs to the depersonalized knowledge layer.
+ * @param type Node type.
+ * @returns True for concept/pattern/pitfall/practice/decision.
+ */
+export function isKnowledgeNodeType(type: string): boolean {
+  return KNOWLEDGE_NODE_TYPES.has(type as ReviewResearchNodeType);
+}
 
 const INDEX_SCHEMA_VERSION = 1;
 const FIELD_WEIGHTS: Record<keyof ReviewResearchTermPosting['f'], number> = {
@@ -145,6 +167,7 @@ export function buildResearchIndex(
   };
   const sortedByTag = sortStringMap(byTag);
   const sortedByType = sortStringMap(byType);
+  const clusters = buildDynamicClusters(root, sortedNotes, notesById);
 
   const edgesCount = Object.values(links.forward).reduce((sum, list) => sum + list.length, 0);
   const stats: ReviewResearchStats = {
@@ -178,6 +201,7 @@ export function buildResearchIndex(
     links,
     byTag: sortedByTag,
     byType: sortedByType,
+    clusters,
     stats,
   };
   writeResearchIndex(root, index);
@@ -258,6 +282,208 @@ function sortEdgeMap(
   return out;
 }
 
+const CLUSTER_STOP_WORDS = new Set([
+  'research',
+  'mr',
+  'зависит',
+  'зачем',
+  'нашли',
+  'находка',
+  'делает',
+  'после',
+  'через',
+  'только',
+  'также',
+  'можно',
+  'нужно',
+  'есть',
+  'было',
+  'были',
+  'будет',
+  'или',
+  'как',
+  'что',
+  'это',
+  'при',
+  'без',
+  'для',
+  'над',
+  'под',
+  'при',
+  'про',
+  'vs',
+  'ts',
+  'https',
+  'http',
+  'github',
+  'com',
+  'org',
+  'www',
+  'html',
+  'dev',
+  'src',
+  'supported',
+  'supportedby',
+  'na',
+  'users',
+  'lebedev',
+  'gennady',
+  'report',
+  'worktree',
+]);
+
+function clusterTokensOf(text: string): string[] {
+  return tokenizeResearchText(text).filter(
+    (token) => !CLUSTER_STOP_WORDS.has(token) && !/^\d+$/.test(token) && token.length >= 2
+  );
+}
+
+function buildDynamicClusters(
+  root: string,
+  notes: ReviewResearchNote[],
+  notesById: Record<string, ReviewResearchNote>
+): ReviewResearchCluster[] {
+  const knowledge = notes.filter((n) => isKnowledgeNodeType(n.type));
+  if (knowledge.length === 0) return [];
+  const synonyms = readTaxonomySynonyms(root);
+  const docCounts = knowledge.map((note) => {
+    const counts = new Map<string, number>();
+    const add = (text: string, weight: number): void => {
+      for (const token of clusterTokensOf(text)) {
+        counts.set(token, (counts.get(token) ?? 0) + weight);
+        for (const synonym of synonyms.get(token) ?? []) {
+          for (const synToken of clusterTokensOf(synonym)) {
+            counts.set(synToken, (counts.get(synToken) ?? 0) + weight * 0.5);
+          }
+        }
+      }
+    };
+    add(note.title, 5);
+    add(note.aliases.join(' '), 3);
+    add(note.tags.join(' '), 3);
+    add(note.summary, 2);
+    const cleanBody = note.body
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/https?:\/\/\S+/g, ' ')
+      .replace(/\/Users\/\S+/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+    add(cleanBody.slice(0, 12000), 1);
+    return { id: note.id, note, counts };
+  });
+  const df = new Map<string, number>();
+  for (const doc of docCounts) {
+    for (const token of doc.counts.keys()) df.set(token, (df.get(token) ?? 0) + 1);
+  }
+  const idf = (token: string): number => Math.log(1 + knowledge.length / (df.get(token) ?? 1)) + 1;
+  const topLimit = 40;
+  const docs = docCounts.map((doc) => {
+    const top = [...doc.counts.entries()]
+      .map(([token, count]) => ({ token, score: count * idf(token) }))
+      .sort((a, b) => b.score - a.score || a.token.localeCompare(b.token))
+      .slice(0, topLimit);
+    const tokens = new Set(top.map((entry) => entry.token));
+    const weight = top.reduce((sum, entry) => sum + idf(entry.token), 0) || 1;
+    return { id: doc.id, note: doc.note, tokens, weight };
+  });
+  const parent = new Map<string, string>(docs.map((d) => [d.id, d.id]));
+  const find = (id: string): string => {
+    let current = id;
+    while (parent.get(current) !== current) current = parent.get(current)!;
+    return current;
+  };
+  const union = (a: string, b: string): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    if (ra < rb) parent.set(rb, ra);
+    else parent.set(ra, rb);
+  };
+  for (let i = 0; i < docs.length; i++) {
+    for (let j = i + 1; j < docs.length; j++) {
+      const a = docs[i]!;
+      const b = docs[j]!;
+      const shared = [...a.tokens].filter(
+        (token) => b.tokens.has(token) && (df.get(token) ?? 0) >= 2
+      );
+      if (shared.length === 0) continue;
+      const sharedWeight = shared.reduce((sum, token) => sum + idf(token), 0);
+      const overlap = sharedWeight / Math.min(a.weight, b.weight);
+      if (shared.length >= 2 && overlap >= 0.06) union(a.id, b.id);
+    }
+  }
+  const groups = new Map<string, typeof docs>();
+  for (const doc of docs) {
+    const rootId = find(doc.id);
+    if (!groups.has(rootId)) groups.set(rootId, []);
+    groups.get(rootId)!.push(doc);
+  }
+  const urlToSource = new Map<string, string>();
+  const sourceNotes = notes.filter((n) => n.type === 'source');
+  for (const source of sourceNotes) {
+    for (const s of source.sources) if (s.url) urlToSource.set(s.url, source.id);
+    for (const alias of source.aliases) urlToSource.set(alias, source.id);
+  }
+  const clusters: ReviewResearchCluster[] = [];
+  for (const group of groups.values()) {
+    const memberIds = group.map((d) => d.id).sort();
+    const memberSet = new Set(memberIds);
+    const termCounts = new Map<string, number>();
+    const allTerms = new Set<string>();
+    for (const doc of group) {
+      for (const token of doc.tokens) {
+        if ((df.get(token) ?? 0) >= 2) {
+          termCounts.set(token, (termCounts.get(token) ?? 0) + 1);
+        }
+        allTerms.add(token);
+      }
+    }
+    const terms = [...termCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length || a[0].localeCompare(b[0]))
+      .map(([term]) => term)
+      .slice(0, 5);
+    if (terms.length === 0) {
+      for (const token of [...allTerms].sort((a, b) => b.length - a.length || a.localeCompare(b))) {
+        terms.push(token);
+        if (terms.length >= 3) break;
+      }
+    }
+    const precedentNotes = notes.filter(
+      (n) => n.type === 'case' && n.relations.some((r) => memberSet.has(r.to))
+    );
+    const precedentIds = precedentNotes.map((n) => n.id).sort();
+    const sourceIds = new Set<string>();
+    for (const doc of group) {
+      for (const relation of doc.note.relations) {
+        if (notesById[relation.to]?.type === 'source') sourceIds.add(relation.to);
+      }
+      for (const source of doc.note.sources) {
+        if (source.url && urlToSource.has(source.url)) sourceIds.add(urlToSource.get(source.url)!);
+      }
+    }
+    for (const precedent of precedentNotes) {
+      for (const relation of precedent.relations) {
+        if (notesById[relation.to]?.type === 'source') sourceIds.add(relation.to);
+      }
+    }
+    const label = terms.slice(0, 3).join(' · ') || group[0]!.note.title.slice(0, 60);
+    const hash = createHash('sha1').update(memberIds.join('|')).digest('hex').slice(0, 8);
+    clusters.push({
+      id: `CL-${hash}`,
+      label,
+      terms,
+      knowledgeIds: memberIds,
+      precedentIds,
+      sourceIds: [...sourceIds].sort(),
+    });
+  }
+  return clusters.sort(
+    (a, b) =>
+      b.knowledgeIds.length - a.knowledgeIds.length ||
+      a.label.localeCompare(b.label) ||
+      a.id.localeCompare(b.id)
+  );
+}
+
 function writeResearchIndex(root: string, index: ReviewResearchIndex): void {
   const idxDir = join(root, '.index');
   const writeJson = (name: string, value: unknown): void => {
@@ -273,6 +499,7 @@ function writeResearchIndex(root: string, index: ReviewResearchIndex): void {
   writeJson('links.json', index.links);
   writeJson('by-tag.json', index.byTag);
   writeJson('by-type.json', index.byType);
+  writeJson('clusters.json', index.clusters);
   writeJson('stats.json', index.stats);
   writeResearchText(root, 'index.md', renderIndexMoc(root, index));
 }
@@ -291,6 +518,16 @@ function renderIndexMoc(root: string, index: ReviewResearchIndex): string {
     `Vault: \`${root}\``,
     `Generated: ${index.manifest.generatedAt}`,
     `Nodes: ${index.stats.nodes} · Terms: ${index.stats.terms} · Edges: ${index.stats.edges} · Sources: ${index.stats.files}`,
+    '',
+    '## Dynamic clusters',
+    ...(index.clusters.length > 0
+      ? index.clusters
+          .slice(0, 20)
+          .map(
+            (c) =>
+              `- ${c.id} — ${c.label} (${c.knowledgeIds.length} knowledge, ${c.precedentIds.length} precedents)`
+          )
+      : ['- n/a — кластеров пока нет.']),
     '',
     '## Maps',
     ...(maps.length > 0
@@ -344,6 +581,12 @@ export function loadResearchIndex(root: string): ReviewResearchIndex | null {
       string,
       string[]
     >;
+    let clusters: ReviewResearchCluster[] = [];
+    if (existsSync(join(idx, 'clusters.json'))) {
+      clusters = JSON.parse(
+        readFileSync(join(idx, 'clusters.json'), 'utf8')
+      ) as ReviewResearchCluster[];
+    }
     const stats = JSON.parse(readFileSync(join(idx, 'stats.json'), 'utf8')) as ReviewResearchStats;
     const notes: Record<string, ReviewResearchNote> = {};
     const notesPath = join(idx, 'notes.jsonl');
@@ -354,7 +597,7 @@ export function loadResearchIndex(root: string): ReviewResearchIndex | null {
         if (note.id) notes[note.id] = note;
       }
     }
-    return { manifest, notes, terms, links, byTag, byType, stats };
+    return { manifest, notes, terms, links, byTag, byType, clusters, stats };
   } catch {
     return null;
   }
@@ -432,18 +675,30 @@ function matchesFilters(
   return true;
 }
 
+function matchesScope(
+  note: ReviewResearchNote,
+  scope: ReviewResearchSearchOptions['scope']
+): boolean {
+  if (!scope || scope === 'all') return true;
+  if (scope === 'knowledge') return isKnowledgeNodeType(note.type);
+  if (scope === 'precedents') return note.type === 'case';
+  return note.type === 'source';
+}
+
 function matchNote(
   index: ReviewResearchIndex,
   note: ReviewResearchNote,
   variantMap: Record<string, string[]>,
   parsed: ReturnType<typeof parseResearchQuery>,
   queryTermOrigin: Map<string, string>,
-  requireAllTerms = true
+  requireAllTerms = true,
+  scope: ReviewResearchSearchOptions['scope'] = 'knowledge'
 ): {
   score: number;
   matchedTerms: string[];
   matchedFields: string[];
 } | null {
+  if (!matchesScope(note, scope)) return null;
   const matchedTerms = new Set<string>();
   const matchedFields = new Set<string>();
   let score = 0;
@@ -549,12 +804,13 @@ function runSearch(
   variantMap: Record<string, string[]>,
   origins: Map<string, string>,
   parsed: ReturnType<typeof parseResearchQuery>,
-  requireAllTerms = true
+  requireAllTerms = true,
+  scope: ReviewResearchSearchOptions['scope'] = 'knowledge'
 ): Array<ReviewResearchSearchHit & { neighbors?: ReviewResearchNeighbor[] }> {
   const hits: Array<ReviewResearchSearchHit & { neighbors?: ReviewResearchNeighbor[] }> = [];
   for (const id of Object.keys(index.notes).sort()) {
     const note = index.notes[id]!;
-    const match = matchNote(index, note, variantMap, parsed, origins, requireAllTerms);
+    const match = matchNote(index, note, variantMap, parsed, origins, requireAllTerms, scope);
     if (!match) continue;
     hits.push({
       id: note.id,
@@ -609,6 +865,9 @@ export function searchResearchIndex(
   if (opts.relation) {
     parsed.filters.relations.push(normalizeResearchKey(opts.relation));
   }
+  const requestedScope = opts.scope ?? 'knowledge';
+  const effectiveScope: ReviewResearchSearchOptions['scope'] =
+    requestedScope === 'knowledge' && parsed.filters.types.length > 0 ? 'all' : requestedScope;
   const expanded = expandedTermsFor(root, parsed.terms);
   const origins = new Map<string, string>();
   for (const term of parsed.terms) origins.set(term, term);
@@ -617,13 +876,13 @@ export function searchResearchIndex(
 
   const isFilterOnly = parsed.terms.length === 0 && parsed.phraseTokens.length === 0;
   let hits = isFilterOnly
-    ? runSearch(index, expanded, origins, parsed, false)
-    : runSearch(index, expanded, origins, parsed, true);
+    ? runSearch(index, expanded, origins, parsed, false, effectiveScope)
+    : runSearch(index, expanded, origins, parsed, true, effectiveScope);
   let fuzzy = false;
   let mode: ReviewResearchSearchResult['mode'] = isFilterOnly ? 'filter' : 'all';
   let usedExpanded = expanded;
   if (hits.length === 0 && parsed.terms.length > 1 && parsed.phraseTokens.length === 0) {
-    const partialHits = runSearch(index, expanded, origins, parsed, false);
+    const partialHits = runSearch(index, expanded, origins, parsed, false, effectiveScope);
     if (partialHits.length > 0) {
       hits = partialHits;
       mode = 'any';
@@ -631,7 +890,14 @@ export function searchResearchIndex(
   }
   if (hits.length === 0 && parsed.terms.length > 0) {
     const fuzzyData = fuzzyExpansion(index, parsed);
-    const fuzzyHits = runSearch(index, fuzzyData.map, fuzzyData.origins, parsed, true);
+    const fuzzyHits = runSearch(
+      index,
+      fuzzyData.map,
+      fuzzyData.origins,
+      parsed,
+      true,
+      effectiveScope
+    );
     if (fuzzyHits.length > 0) {
       hits = fuzzyHits;
       fuzzy = true;
@@ -657,6 +923,7 @@ export function searchResearchIndex(
     expandedTerms: usedExpanded,
     phrase: parsed.phrase,
     mode,
+    scope: effectiveScope,
     total,
     hits: limited,
     missingTerms,
@@ -757,6 +1024,7 @@ export function briefResearch(
   const budget = Math.max(250, opts.budget ?? 1500);
   const search = searchResearchIndex(index, root, query, {
     ...opts,
+    scope: opts.scope ?? 'knowledge',
     limit: Math.max(opts.limit ?? 12, 12),
     neighbors: false,
   });
@@ -793,6 +1061,30 @@ export function briefResearch(
     }
   }
   const neighbors = [...neighborsMap.values()].slice(0, 12);
+  const touchedClusters = index.clusters.filter((cluster) =>
+    cluster.knowledgeIds.some((id) => summaryIds.has(id))
+  );
+  const clusters = touchedClusters.slice(0, 5);
+  const precedentMap = new Map<string, ReviewResearchNeighbor['id']>();
+  for (const entry of summary) {
+    for (const edge of index.links.backlinks[entry.id] ?? []) {
+      const from = index.notes[edge.from];
+      if (from?.type === 'case') precedentMap.set(from.id, from.id);
+    }
+  }
+  const precedents = [...precedentMap.keys()]
+    .sort()
+    .map((id) => {
+      const note = index.notes[id]!;
+      return {
+        id,
+        title: note.title,
+        ref: note.origin.mr,
+        topic: note.origin.topic,
+        path: note.path,
+      };
+    })
+    .slice(0, 12);
   const staleIds = summary
     .filter((x) => x.status === 'needs-review' || x.confidence === 'low')
     .map((x) => x.id);
@@ -801,7 +1093,7 @@ export function briefResearch(
     suggested.push(`Честный ресерч по непокрытым терминам: ${search.missingTerms.join(', ')}`);
   }
   if (matched === 0) {
-    suggested.push(`В базе нет релевантных узлов — нужен честный ресерч по запросу: ${query}`);
+    suggested.push(`В базе нет релевантных знаний — нужен честный ресерч по запросу: ${query}`);
   } else {
     suggested.push(
       `Углубить существующие узлы: ${summary
@@ -814,7 +1106,11 @@ export function briefResearch(
 
   const prefix = 'npx tsx ~/Developer/gennady/cli/gennady.ts research';
   const howToGet: ReviewResearchBrief['howToGet'] = [
-    { what: 'поиск по базе', cmd: `${prefix} search "${query.replace(/"/g, '\\"')}" --json` },
+    {
+      what: 'поиск по знаниям',
+      cmd: `${prefix} search "${query.replace(/"/g, '\\"')}" --json`,
+    },
+    { what: 'динамические кластеры', cmd: `${prefix} clusters --json` },
   ];
   for (const item of summary.slice(0, 3)) {
     howToGet.push({
@@ -827,19 +1123,39 @@ export function briefResearch(
       cmd: `${prefix} links ${item.id} --depth 2 --json`,
     });
   }
+  if (precedents.length > 0) {
+    howToGet.push({
+      what: `прецеденты (${precedents.length}): ${precedents
+        .slice(0, 3)
+        .map((p) => p.id)
+        .join(', ')}`,
+      cmd: `${prefix} show ${precedents[0]!.id} --json`,
+    });
+  }
   const summaryLines = [
     '## База знаний',
     `Запрос: ${query} · найдено: ${matched} · уверенность: ${confidence} · узлов в базе: ${index.stats.nodes}`,
+    ...(clusters.length > 0
+      ? [`Кластеры: ${clusters.map((c) => `${c.label} [${c.id}]`).join('; ')}`]
+      : []),
     ...(summary.length > 0
       ? summary.map(
           (s) =>
             `- [${s.id}] ${s.title} — ${s.claim} (${s.confidence}, ${s.status}, источников: ${s.sources})`
         )
-      : ['- В базе нет релевантных узлов.']),
+      : ['- В базе нет релевантных знаний.']),
+    ...(precedents.length > 0
+      ? [
+          `Прецеденты: ${precedents.length} (${precedents
+            .slice(0, 4)
+            .map((p) => p.id)
+            .join(', ')})`,
+        ]
+      : []),
     ...(search.missingTerms.length > 0 ? [`Пробелы: ${search.missingTerms.join(', ')}`] : []),
     ...(suggested.length > 0 ? [`Темы: ${suggested.join(' · ')}`] : []),
     'Как получить детали:',
-    ...howToGet.slice(0, 5).map((h) => `- ${h.what}: \`${h.cmd ?? h.path}\``),
+    ...howToGet.slice(0, 8).map((h) => `- ${h.what}: \`${h.cmd ?? h.path}\``),
   ];
   let summaryText = summaryLines.join('\n');
   if (estimateTokens(summaryText) > budget) {
@@ -866,6 +1182,8 @@ export function briefResearch(
     },
     summary,
     neighbors,
+    clusters,
+    precedents,
     suggestedResearchTopics: suggested,
     howToGet,
     truncatedCount: Math.max(0, search.total - summary.length),
