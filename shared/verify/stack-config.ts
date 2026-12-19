@@ -30,6 +30,7 @@ const EXTRA_GATE_DEFAULT_TIMEOUT_MS = 10 * 60_000;
 /** Known keys of a per-plugin config section (config.spec §3.3). */
 const PLUGIN_SECTION_KEYS = ['skipGates', 'overrideGates', 'extraGates'] as const;
 const SWIFT_PLUGIN_SECTION_KEYS = [...PLUGIN_SECTION_KEYS, 'xcode'] as const;
+const ANYSTACK_PLUGIN_SECTION_KEYS = [...PLUGIN_SECTION_KEYS, 'scope'] as const;
 const SWIFT_XCODE_KEYS = ['workspace', 'project', 'scheme', 'destination', 'testPlan'] as const;
 
 /** Known keys of a GateSpec (config.spec §3.4). */
@@ -352,10 +353,27 @@ export function validateStackConfig(
     const gateIds = builtinGateIds[key] ?? [];
     const section = value as StackPluginConfig;
 
-    const allowedSectionKeys = key === 'swift' ? SWIFT_PLUGIN_SECTION_KEYS : PLUGIN_SECTION_KEYS;
+    const allowedSectionKeys =
+      key === 'swift'
+        ? SWIFT_PLUGIN_SECTION_KEYS
+        : key === 'anystack'
+          ? ANYSTACK_PLUGIN_SECTION_KEYS
+          : PLUGIN_SECTION_KEYS;
     for (const sectionKey of Object.keys(value)) {
       if (!(allowedSectionKeys as readonly string[]).includes(sectionKey)) {
         errors.push(unknownKeyError(`stack.${key}.${sectionKey}`, allowedSectionKeys));
+      }
+    }
+
+    if (section.scope !== undefined) {
+      if (
+        !Array.isArray(section.scope) ||
+        section.scope.some((entry) => typeof entry !== 'string' || entry.trim().length === 0)
+      ) {
+        errors.push({
+          path: `stack.${key}.scope`,
+          message: 'must be an array of non-empty repo-relative glob strings',
+        });
       }
     }
 

@@ -276,6 +276,9 @@ export type GateSpec = {
  * @consumer stack-config, plugins
  */
 export type StackPluginConfig = {
+  /** @purpose Optional target-file scope globs (anystack): the plugin participates only when
+   *   a scope file matches one of them; unset keeps the legacy always-affects behaviour. */
+  readonly scope?: readonly string[];
   /** @purpose Gate ids excluded from the plan — visibly, as skip entries. */
   readonly skipGates?: readonly string[];
   /** @purpose Overrides of built-in gates, keyed by gate id. */

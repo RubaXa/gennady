@@ -57,6 +57,10 @@ Target multistack planner считает `anystack` affected для unowned scop
 реальным owner по умолчанию. Явный `stack.use` остаётся detected intersection: если он исключил
 `anystack` и ни один selected plugin не владеет file scope, target planning fail-closed.
 
+### 4a. Scope declaration (`stack.anystack.scope`)
+
+In the target planner an explicit `stack.use: [<concrete>, anystack]` keeps anystack out of scopes it does not own: optional `stack.anystack.scope` is an array of repo-relative globs, and anystack participates in a files-scope only when at least one scope file matches one of them. An unset/empty list keeps the legacy always-affects behaviour; a global scope (`mode: all`, empty files, or a root config file in scope) always includes anystack. This lets a repository verify Swift/other unowned files through `verify.presets.anystack` without making every Rust/config-only phase pay for those gates. Malformed values are rejected at config load (`stack.anystack.scope: must be an array of non-empty repo-relative glob strings`).
+
 ## 5. Gates
 
 **Gitignored-пути — рабочая зона гейтов.** Гейты исполняются в реальном дереве (stack.spec D-STACK-017), поэтому кэши сборки, сгенерированные проекты и прочие ignored-артефакты доступны гейту как есть — без деклараций и симлинков. Guard их не откатывает: они локальны по определению. Фикстура `any-ignored-workspace` закрепляет, что гейт видит ignored-путь; `any-dirty-tree` — что незакоммиченное состояние отвергается до исполнения (`DIRTY_TREE`, exit 4).

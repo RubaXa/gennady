@@ -21,6 +21,10 @@ import {
 
 function initGitRepo(dir: string): void {
   execFileSync('git', ['init', '-q'], { cwd: dir });
+  // Xcode Git detaches `git maintenance run --auto` after commit; its background repack races
+  // with rmSync on the temp .git (ENOTEMPTY under parallel load). Keep auto-maintenance off.
+  execFileSync('git', ['config', 'maintenance.auto', 'false'], { cwd: dir });
+  execFileSync('git', ['config', 'gc.auto', '0'], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
   execFileSync('git', ['config', 'user.name', 'test'], { cwd: dir });
   execFileSync('git', ['add', '-A'], { cwd: dir });
@@ -48,7 +52,7 @@ describe('changed-files', () => {
   });
 
   after(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it('hasGitHead is true once a commit exists', () => {
@@ -100,7 +104,7 @@ describe('changed-files', () => {
       assert.throws(() => readFileSync(marker, 'utf-8'));
     } finally {
       process.chdir(previous);
-      rmSync(parent, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -125,7 +129,7 @@ describe('changed-files', () => {
         ]);
       }
     } finally {
-      rmSync(unborn, { recursive: true, force: true });
+      rmSync(unborn, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -154,8 +158,8 @@ describe('changed-files', () => {
         assert.ok(broken.stderr.length > 0);
       }
     } finally {
-      rmSync(deletion, { recursive: true, force: true });
-      rmSync(corrupt, { recursive: true, force: true });
+      rmSync(deletion, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      rmSync(corrupt, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
   it('reads literal NUL-sensitive paths and exact UTF8/binary boundaries without a live-source fallback', () => {
@@ -192,7 +196,7 @@ describe('changed-files', () => {
       for (const file of selected.slice(seeded.size)) assert.equal(values.get(file), null, file);
       assert.equal(values.get('specs/plain.spec.md'), getHeadContent(root, 'specs/plain.spec.md'));
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -241,7 +245,7 @@ describe('changed-files', () => {
     } finally {
       childProcess.spawnSync = originalSpawn;
       syncBuiltinESMExports();
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -263,7 +267,7 @@ describe('changed-files', () => {
           ]
         );
       } finally {
-        rmSync(root, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       }
     }
   });
@@ -296,7 +300,7 @@ describe('changed-files', () => {
     } finally {
       childProcess.spawnSync = originalSpawn;
       syncBuiltinESMExports();
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -324,7 +328,7 @@ describe('changed-files', () => {
     } finally {
       childProcess.spawnSync = originalSpawn;
       syncBuiltinESMExports();
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -382,7 +386,7 @@ describe('changed-files', () => {
     } finally {
       childProcess.spawnSync = originalSpawn;
       syncBuiltinESMExports();
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 });
