@@ -11,6 +11,14 @@
     The artifacts are ROUND-BASED, not one-shot: reviewer comments arrive over time, findings grow,
     the development agent answers, the head SHA moves. Every run appends a round; nothing is
     rewritten or renumbered. The whole history stays readable in the same two files.
+
+    **Discussion gate precedes handoff (`AX_DISCUSSION_FIRST`).** In author mode, after synthesis the
+    operator first discusses the compact fact summary, confirmed findings, `## Точки обсуждения`
+    (H/Q hypotheses/questions/stop points) and topics to deepen, until they explicitly choose
+    «к действиям»; decisions are recorded in README `## Решения обсуждения`. Do NOT form or hand
+    off `findings.md`/`response.md`/`descriptions.md` before that. `findings.md` receives ONLY
+    confirmed findings (`proven`) or explicitly resolved questions (status `resolved|converted`);
+    unresolved H/Q points stay in the report and are neither posted nor handed off.
   </Mission>
 
   <ArtifactLocation>
@@ -73,19 +81,22 @@
     ## 4. Мои находки (same battery as reviewer)
     | F-ID | Round | file:line | axis | severity | problem | proposed action | proof | triage | locus | test-gap | patch | source |
     | F-01 | R1 | src/y.ts:15 | NAT | blocker | … | … | proven | point-fix | — | patches/F-01.patch | mine |
-    | F-02 | R1 | src/z.ts:7 | SEC | major | … | … | plausible | arch-suspect | src/boundary/x.ts | patches/F-02.patch | T-02 |
+    | F-02 | R1 | src/z.ts:7 | SEC | major | [H-01] … | … | proven | arch-suspect | src/boundary/x.ts | patches/F-02.patch | T-02 |
 
     ## 5. Гипотезы и доказательство (per arch-interrogation STEP_4_DEFECT_PROOF / STEP_5_ROOT_CAUSE_TRIAGE; TYPO/trivial — одна строка)
-    **[F-02] — plausible · arch-suspect → `src/boundary/x.ts`**
+    **[F-02] — proven · arch-suspect (точка H-01: converted) → `src/boundary/x.ts`**
     - Путь: `entry:12` → `z.ts:7` → `boundary/x.ts:40` → симптом: второй writer перетирает состояние.
     - Условия: два запроса с разными сессиями в одном окне.
-    - Контрпроверка: guard `z.ts:9` проверяет только пустой вход; второй writer не проверен — непроверенный шаг `boundary/x.ts:40`.
+    - Контрпроверка: guard `z.ts:9` проверяет только пустой вход; второй writer подтверждён в `boundary/x.ts:40`, обходного guard нет.
     - A (точечно): добавить проверку в `z.ts:7` — закрывает симптом, но оставляет второй источник истины.
     - B (выше): граница владения не определена; точечная правка замаскирует причину.
-    - Проверить: есть ли второй writer/дубль контракта, кто владеет состоянием.
+    - Проверить: подтверждено — второй writer `boundary/x.ts:40`, владелец состояния не назначен.
     - Схема: `request → z.ts → boundary` зелёный; обрыв на `boundary → store` красный.
 
     **[F-01] — proven · point-fix** — причина локальна: один потребитель, рядом нет альтернативного пути; правка ничего не маскирует.
+
+    > Подозрения/вопросы без полного доказательства в §4 не попадают: они остаются в `## Точки обсуждения`
+    > (H/Q-ID) отчёта и переносятся в `findings.md` только после `resolved|converted` со ссылкой на ID точки.
 
     ## 6. История статусов (append-only; статус меняется только новой строкой)
     | ID | Round | status | основание |
@@ -105,7 +116,9 @@
     | F-07 | !512 | https://… | вне scope этого MR; причина не локальна |
     ```
 
-    Rules: one problem = one ID; every finding carries a `test-gap` answer from the verification track — why the
+    Rules: one problem = one ID; only confirmed findings (`proven`) or explicitly resolved questions
+    (Статус `resolved|converted` in `## Точки обсуждения`) are emitted as F-IDs — unresolved H/Q
+    hypotheses/questions stay in the report and are not handed off; every finding carries a `test-gap` answer from the verification track — why the
 current suite did not catch it (`no-test` / `wrong-assertion` / `mocked-away` / `synthetic` — тест
 проверяет придуманное состояние/нереалистичную подготовку или эмулирует проблему, ложный зелёный /
 `untestable-at-this-level`) and the one real product-scenario test that would turn red on a realistic
@@ -113,11 +126,14 @@ environment; a finding without it is incomplete and
 goes back to the verification track before handoff. IDs are permanent (a closed `F-04` is never reused or renumbered);
     `Round` = the round the row was FIRST emitted; current status is derived from §6 (latest row per
     ID wins); a finding re-raised by a reviewer after closure → NEW row in §6
-    (`reopened`, referencing the reviewer T-ID), same F-ID. `proof` is the arch-interrogation STEP_4_DEFECT_PROOF verdict
-    (`proven`/`plausible`/`refuted`; `refuted` findings are not emitted as F-IDs — they go to a
-    «Отозвано при проверке» line). `triage`/`locus` are set from arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE; they are not changed
-    retroactively — a re-classification is a new §6 row (`reclassified`, with the new token and
-    reason). Patches live in `patches/<ID>.patch` next to `findings.md`; a patch that does not apply
+    (`reopened`, referencing the reviewer T-ID), same F-ID. `proof` is the arch-interrogation STEP_4_DEFECT_PROOF verdict:
+    F-IDs carry `proven`, or `plausible` only when the row references a `resolved|converted` H/Q
+    point ID (never as blocker/claim); unresolved `plausible`/weak/`arch-suspect`/`undecided` stay in
+    the report `## Точки обсуждения`; `refuted` findings are not emitted as F-IDs — they go to a
+    «Отозвано при проверке» line. `triage`/`locus` are set
+    from arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE; `arch-suspect`/`undecided` rows require a
+    resolved/converted H/Q point ID and are not changed retroactively — a re-classification is a new
+    §6 row (`reclassified`, with the new token and reason). Patches live in `patches/<ID>.patch` next to `findings.md`; a patch that does not apply
     to the current head is marked `stale` and is not handed over. Every F-ID proof carries the real
     code example (actual symbols + `file:line`, no pseudocode) and its diagram (`FindingShape` /
     `CodeTiedVisuals`); validated report artifacts are the same as reviewer mode.
@@ -413,9 +429,11 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
        verify the issue URL exists and is still open; a missing/closed issue → `reopened`. Never trust
        the dev agent's word (`AX_GROUNDED_IN_REPO`). A fix visible in the code with NO corresponding
        `response.md` round is still recorded in §6 (`closed-by-diff`) — history must not depend on the
-       dev agent's discipline. **Proof check:** a `plausible` finding closed by a fix is accepted only
+       dev agent's discipline. **Proof check:** a resolved/converted discussion point closed by a fix is accepted only
        if the previously-unverified hop is now verified or the fix makes the path unreachable;
-       a `refuted` finding must never be in `findings.md` — if it is, drop it to «Отозвано при
+       an unresolved `plausible` never enters `findings.md` (it stays in `## Точки обсуждения`; a
+       `plausible` F-ID is allowed only via a resolved/converted H/Q-ID, never as blocker/claim); a
+       `refuted` finding must never be in `findings.md` — if it is, drop it to «Отозвано при
        проверке». **Triage check:** the dev agent disagreed with the classification → judge it on the
        code, not on rhetoric; an `arch-suspect` closed by a purely local patch with the higher-level
        cause untouched → `reopened` with reason `masked symptom` and the locus restated. A `point-fix`
@@ -467,12 +485,12 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     API/DX examples, entities, relationships/risks, verdicts, candidates, threads, checks, diagrams
     in the probed chat medium). Do NOT replace it with a short digest. The ONLY difference is the
     finalization block appended AFTER the report: the copyable review-results block below + the
-    artifact paths + the author-variant Ask. On later rounds start the report header with a
+    artifact paths + the author-variant Actions Ask (after Discussion). On later rounds start the report header with a
     delta-first line (what changed since the previous round), keeping the same structure:
 
     ```
     MR !241 — R2 (delta): +1 находка · +1 тред · закрыто 2 · пайплайн 🟢 passed
-    Разбор открытых: 2 point-fix · 1 arch-suspect (src/boundary/x.ts) · 0 undecided
+    Разбор подтверждённых: 3 point-fix · 0 arch-suspect · 0 undecided
     Связанные: !238 🟢 · !240 🔴 test:unit
 
     findings:      …/handoff/!241/findings.md      (§6 = история статусов)
@@ -516,7 +534,8 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     **Completion state (`AX_REVIEW_COMPLETION_STATE`):** derive it from latest F-statuses in
     `findings.md`/`response.md` + live threads/pipeline/conflicts — NOT from the mere existence of
     handoff files (they are history and may stay after all IDs are closed).
-    - If any F-ID is open / needs fix / needs decision → finalization Ask offers ☑ передать результаты
+    - If any F-ID is open / needs fix / needs decision → the Actions Ask (only after the mandatory
+      Discussion gate recorded «к действиям» in `## Решения обсуждения`) offers ☑ передать результаты
       ревью разработчику (`findings.md`: разобрать, исправить и запушить либо назвать причину/блокер)
       and chat carries the review-results block + `🔴 ОСТАЛОСЬ` table.
     - If all findings are closed / fixed in the remote branch and no developer action remains → DO NOT
@@ -529,14 +548,18 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
         approvals are satisfied and no blockers remain (agent never merges itself — link first);
       - `✅ ГОТОВО — Ревью завершено: все находки исправлены/обработаны, открытых задач для
         разработчика нет; MR чист и готов.` only when `AX_DONE` holds (no open actions at all).
-      Finalization Ask offers notifications to reviewers / descriptions / issues / skip only.
-    Finalization Ask offers: ☑ передать результаты ревью разработчику (только при открытых F-ID) ·
+      Actions Ask offers notifications to reviewers / descriptions / issues / skip only.
+    Actions Ask (after Discussion): ☑ передать результаты ревью разработчику (только при открытых F-ID) ·
     ☑ применить описания (apply live, no preview) · ☐ вынести отвергнутые/отложенные находки в issues
     (`glab issue create` / `gh issue create`) · ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
     If `## Удалённые и изменённые тесты` has rows (deleted/significantly changed tests, `DYN-TEST-*`),
     include an explicit approval item per row («Согласовать удаление/изменение теста <file/test>:
     <что покрывал> — восстановить / одобрить»); even justified changes require operator approval, and
     `lost-coverage` without an equivalent test blocks approve until restored.
+    Never emit an Actions Ask or apply `descriptions.md` before the mandatory Discussion gate is
+    completed in both roles (compact фактура + подтверждённые находки + `## Точки обсуждения` +
+    темы углубить → Ask темы/«к действиям» → repeat); record decisions in README
+    `## Решения обсуждения`, keep unresolved H/Q points out of `findings.md` and threads.
     After executing the checked actions, the mandatory DM gate (`AX_DM_GATE`, `inbox-flow`
     InteractiveProcedure step 10) STILL runs before close: show «📨 Сводка в личку» for reviewers
     whose threads you addressed AND (when state is `⏳ ЖДЁМ РЕВЬЮЕРА` or `🚀 ГОТОВ К МЕРЖУ`) notify

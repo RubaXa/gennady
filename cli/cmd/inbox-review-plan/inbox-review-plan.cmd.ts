@@ -641,6 +641,27 @@ const CANDIDATES_COLUMNS = [
 const CANDIDATES_HEADER = `| ${CANDIDATES_COLUMNS.join(' | ')} |`;
 const CANDIDATES_SEPARATOR = `| ${CANDIDATES_COLUMNS.map(() => '---').join(' | ')} |`;
 
+const DISCUSSION_POINTS_COLUMNS = [
+  'ID',
+  'Тип',
+  'Подозрение / вопрос',
+  'Факты (путь + символ)',
+  'Что проверить',
+  'Статус',
+];
+const DISCUSSION_POINTS_HEADER = `| ${DISCUSSION_POINTS_COLUMNS.join(' | ')} |`;
+const DISCUSSION_POINTS_SEPARATOR = `| ${DISCUSSION_POINTS_COLUMNS.map(() => '---').join(' | ')} |`;
+
+const RESEARCH_TOPICS_COLUMNS = [
+  'Тема',
+  'Из каких фактов / узлов следует',
+  'Что ищем',
+  'Зачем',
+  'Решение оператора',
+];
+const RESEARCH_TOPICS_HEADER = `| ${RESEARCH_TOPICS_COLUMNS.join(' | ')} |`;
+const RESEARCH_TOPICS_SEPARATOR = `| ${RESEARCH_TOPICS_COLUMNS.map(() => '---').join(' | ')} |`;
+
 const README_TEMPLATE = `# Отчёт ревью
 
 <!-- Инфографика вместо стены текста: реляционное — диаграммой (Mermaid/PlantUML, тип по
@@ -648,7 +669,14 @@ const README_TEMPLATE = `# Отчёт ревью
 
 ## Обзор
 
-<!-- FILL: orchestrator — размер + карта файлов (дерево) -->
+<!-- FILL: orchestrator — размер + карта файлов (дерево); карта изменения — в чате/диаграмме -->
+
+## Фактура MR
+
+<!-- FILL: orchestrator — компактно: задача/проблема, гарантии, минимальное достаточное решение,
+     ключевые узлы графа и риски; детали — в spec.task.md, основания research — в research.md.
+     Тривиально → n/a — <причина>. -->
+
 
 ## Архитектура
 
@@ -672,10 +700,23 @@ const README_TEMPLATE = `# Отчёт ревью
 
 <!-- FILL: orchestrator — обоснование роста/радиуса или n/a — <причина> -->
 
+## Точки обсуждения
+
+<!-- FILL: orchestrator — отдельный канал гипотез, вопросов и точек остановки (H-01/Q-01), НЕ находки.
+     Таблица: ID | Тип | Подозрение / вопрос | Факты (путь + символ) | Что проверить | Статус.
+     Тип ∈ hypothesis | question | stop-point; Статус ∈ open | in-discussion | resolved | converted | dropped.
+     Нет точек → n/a — <причина>. В Кандидаты/постинг/handoff попадают только подтверждённые находки
+     или явно решённые вопросы (Статус resolved|converted). -->
+
+## Решения обсуждения
+
+<!-- FILL: orchestrator — что оператор решил на обязательном этапе «Обсуждение»: какие темы углубить,
+     какие H/Q-ID закрыты/преобразованы/отброшены; для чистого MR — короткое подтверждение «к действиям». -->
+
 ## Исследование
 
-<!-- FILL: orchestrator — если ресерч выполнялся: темы и применимость к MR со ссылками на research.md и источники;
-     иначе ровно «n/a — ресерч не проводился». -->
+<!-- FILL: orchestrator — фактура MR и темы из research.md с основанием (факты/узлы) и решением
+     оператора, применимость к MR со ссылками на источники; иначе ровно «n/a — ресерч не проводился». -->
 
 ## Вердикты
 
@@ -685,7 +726,8 @@ const README_TEMPLATE = `# Отчёт ревью
 
 <!-- FILL: orchestrator — таблица ID|Файл|Строка|Проблема|Ось|Вид|Важность|Разбор|Локус|Доказательство|Пример|Схема,
      затем proof-блок, реальный пример кода и triage-блок на каждую находку, затем «Отозвано при проверке».
-     Находка без proof-блока, примера или схемы в таблицу не попадает. -->
+     Находка без proof-блока, примера или схемы в таблицу не попадает. Только proven или решённые вопросы;
+     plausible/arch-suspect/undecided допускаются со ссылкой на resolved/converted H/Q-ID из «Точки обсуждения». -->
 
 ## Треды
 
@@ -696,6 +738,38 @@ function renderHistoryTemplate(ref: string): string {
   return `# История — ${ref}
 
 <!-- append-only: оркестратор добавляет запись о каждом визите; механика не перезаписывает файл -->
+`;
+}
+
+/** @purpose Render the `research.md` scaffold: fact block, grounded topics table, operator decision, results. */
+function renderResearchTemplate(ref: string): string {
+  return `# Исследование — ${ref}
+
+<!-- Ресерч идёт ПОСЛЕ spec-графа и ДО параллельных треков; его темы и результаты направляют треки. -->
+
+## Фактура MR
+
+<!-- FILL: orchestrator — компактно: задача/проблема, гарантии, минимальное достаточное решение,
+     ключевые узлы графа и риски; факты с file:line или ID узлов. -->
+
+## Темы ресерча
+
+<!-- FILL: orchestrator — 1–4 темы, каждая с основанием; если тем нет → n/a — <причина>.
+     Решение оператора по каждой теме: selected | not-selected | skipped (skip побеждает). -->
+
+${RESEARCH_TOPICS_HEADER}
+${RESEARCH_TOPICS_SEPARATOR}
+
+## Решение оператора
+
+<!-- FILL: orchestrator — какие темы выбраны/пропущены (native Ask), темы на углубление;
+     либо n/a — <причина>. -->
+
+## Результаты
+
+<!-- FILL: research worker — по выбранным темам: что нашли — источники (ссылки, дата/год),
+     применимость к MR, альтернативы/риски, открытые вопросы; citations mandatory. Заголовок темы — ### T-01.
+     Нет выбранных тем → n/a — ресерч не проводился. -->
 `;
 }
 
@@ -763,7 +837,7 @@ function renderTaskTemplate(
   const trackInstructions =
     track === 'spec'
       ? 'Выполни этот трек первым по `specification-interrogation.directive.xml`. При отсутствии изменённых документов найди связанные спецификации и графы по целям MR и затронутым точкам входа.'
-      : 'Сначала прочитай заполненный `spec.task.md` из этого каталога. Сопоставь свой вывод с его графом и свойствами системы.';
+      : 'Сначала прочитай заполненные `spec.task.md` (в этом каталоге) и `research.md` (в корне отчёта, `<reportsDir>/research.md`) — оба обязательны. Сопоставь свой вывод с его графом и свойствами системы. Если симптом может быть следствием причины в неизменённом узле — проследи цепочку вызовов/данных/механизма до владельца (path+symbol).';
   const testInstructions =
     track === 'verification' || track === 'review'
       ? '\nПроверь тесты или отсутствие покрытия по `test-interrogation.directive.xml`.\n'
@@ -807,7 +881,7 @@ function renderTaskTemplate(
 
   const removedTestsSections =
     track === 'verification' || track === 'review'
-      ? '\n## Удалённые и изменённые тесты\n\n<!-- FILL: agent — КРАСНЫЙ ФЛАГ: удалённый тестовый файл / тест-кейс / изменённые или удалённые ассерты (см. DYN-TEST-*). По каждому: какой функционал/сценарий покрывал (из base + spec.task.md), причина автора, проверка причины, что сделать, и согласование с оператором. Даже при обоснованной причине нужно явное согласование оператора в финальном Ask. Нет удалённых/изменённых тестов → «n/a — удалённых/изменённых тестов нет». -->\n\n' +
+      ? '\n## Удалённые и изменённые тесты\n\n<!-- FILL: agent — КРАСНЫЙ ФЛАГ: удалённый тестовый файл / тест-кейс / изменённые или удалённые ассерты (см. DYN-TEST-*). По каждому: какой функционал/сценарий покрывал (из base + spec.task.md), причина автора, проверка причины, что сделать, и согласование с оператором. Даже при обоснованной причине нужно явное согласование оператора в Actions Ask после обсуждения. Нет удалённых/изменённых тестов → «n/a — удалённых/изменённых тестов нет». -->\n\n' +
         REMOVED_TESTS_HEADER +
         '\n' +
         REMOVED_TESTS_SEPARATOR +
@@ -861,9 +935,22 @@ ${focusSection}
      API/DX — примеры «было»/«стало». Нет примеров → ровно «n/a — <причина>»; иначе обязательны кодовый блок
      и ссылка file:line. -->
 
+## Точки обсуждения
+
+<!-- FILL: agent — отдельный канал гипотез, вопросов и точек остановки (H-01/Q-01), НЕ находки.
+     Таблица: ID | Тип | Подозрение / вопрос | Факты (путь + символ) | Что проверить | Статус.
+     Тип ∈ hypothesis | question | stop-point; Статус ∈ open | in-discussion | resolved | converted | dropped.
+     Сюда идут подозрения, plausible/weak/arch-suspect/undecided и вопросы, пока оператор не решил;
+     в «Факты» — реальный path+symbol, включая неизменённые узлы, и что проверить/кто владелец.
+     Только подтверждённые находки (proven) или решённые вопросы (Статус resolved|converted) → «Кандидаты»;
+     нерешённая точка не постится и не передаётся разработчику. Нет точек → n/a — <причина>. -->
+
+${DISCUSSION_POINTS_HEADER}
+${DISCUSSION_POINTS_SEPARATOR}
+
 ## Находки
 
-<!-- FILL: agent -->
+<!-- FILL: agent — только подтверждённые находки или явно решённые вопросы; сомнения — в «Точки обсуждения» -->
 
 ## Доказательства
 
@@ -880,7 +967,7 @@ ${focusSection}
      «Вид» = КАК постим (не тип проблемы!): new-line-comment / reply-to-thread / correction-reply / awaiting-my-reply / suggestion.
      «Важность» = blocker | major | minor | trivial.
      «Разбор» = arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE: point-fix / arch-suspect / undecided (обязателен в каждой строке); «Локус» обязателен для arch-suspect (где предполагается причина выше), иначе «—».
-     «Доказательство» = arch-interrogation STEP_4_DEFECT_PROOF: proven | plausible | refuted; refuted в таблице запрещён (только «Отозвано при проверке»); blocker требует proven.
+     «Доказательство» = arch-interrogation STEP_4_DEFECT_PROOF: proven | plausible | refuted; refuted в таблице запрещён (только «Отозвано при проверке»); blocker требует proven; plausible/arch-suspect/undecided допускаются только со ссылкой на resolved/converted H/Q-ID из «Точки обсуждения» (plausible — не blocker/claim).
      Обоснование двух гипотез (A — точечно / B — выше) — компактным блоком под таблицей; TYPO/trivial — одной строкой. -->
 
 ${CANDIDATES_HEADER}
@@ -1160,6 +1247,10 @@ export async function scaffoldReviewReports(
   const readmePath = join(dir, 'README.md');
   if (isNewHead || !existsSync(readmePath)) writeFileSync(readmePath, README_TEMPLATE);
 
+  const researchPath = join(dir, 'research.md');
+  if (isNewHead || !existsSync(researchPath))
+    writeFileSync(researchPath, renderResearchTemplate(ref));
+
   const historyPath = join(dir, 'HISTORY.md');
   if (!existsSync(historyPath)) writeFileSync(historyPath, renderHistoryTemplate(ref));
 
@@ -1403,6 +1494,16 @@ const VALID_TEST_CHANGE_VERDICTS = new Set([
 ]);
 const VALID_TEST_CHANGE_APPROVALS = new Set(['approved', 'rejected', 'pending']);
 
+const VALID_DISCUSSION_POINT_TYPES = new Set(['hypothesis', 'question', 'stop-point']);
+const VALID_DISCUSSION_POINT_STATUSES = new Set([
+  'open',
+  'in-discussion',
+  'resolved',
+  'converted',
+  'dropped',
+]);
+const VALID_RESEARCH_DECISIONS = new Set(['selected', 'not-selected', 'skipped']);
+
 const VALID_ENTRY_CLASSES = new Set(['user', 'app', 'backend', 'timer', 'system', 'synthetic']);
 
 const VALID_REACHABILITY_VERDICTS = new Set(['reachable', 'synthetic']);
@@ -1423,7 +1524,260 @@ function validateSectionFilled(
   }
 }
 
-function validateCandidatesTable(taskPath: string, body: string, errors: ValidateError[]): void {
+function tableRows(section: string): string[] {
+  return section
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|'));
+}
+
+function splitTableCells(row: string): string[] {
+  return row
+    .split('|')
+    .slice(1, -1)
+    .map((c) => c.trim());
+}
+
+function isEmptyTableCell(c: string | undefined): boolean {
+  return c === undefined || c === '' || c === '—' || c === '-' || c === '–';
+}
+
+function candidateRowsFromSection(section: string): string[] {
+  return tableRows(section).filter((r) => !/^\|\s*-/.test(r) && !/\bID\s*\|\s*Файл/.test(r));
+}
+
+function candidateRowHasProof(row: string): boolean {
+  return /\b(?:proven|plausible)\b/.test(row);
+}
+
+function candidateRowNeedsResolvedPoint(row: string): boolean {
+  return /\b(?:plausible|arch-suspect|undecided)\b/.test(row);
+}
+
+function candidateRowLinkedToResolvedPoint(
+  row: string,
+  points: Array<{ id: string; status: string }>
+): boolean {
+  return points.some(
+    (p) =>
+      (p.status === 'resolved' || p.status === 'converted') &&
+      new RegExp(`(^|[^\\w-])${p.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`).test(row)
+  );
+}
+
+function parseDiscussionPoints(body: string): Array<{ id: string; status: string }> {
+  const section = extractSection(body, 'Точки обсуждения') ?? '';
+  if (!section || /^n\/a\b/i.test(section) || /^<!--\s*FILL:/.test(section)) return [];
+  const rows = tableRows(section);
+  const points: Array<{ id: string; status: string }> = [];
+  for (const row of rows.slice(2)) {
+    const cells = splitTableCells(row);
+    if (cells.every(isEmptyTableCell)) continue;
+    const id = (cells[0] ?? '').replace(/`/g, '').trim();
+    const status = (cells[5] ?? '').replace(/`/g, '').trim();
+    if (id) points.push({ id, status });
+  }
+  return points;
+}
+
+/**
+ * @purpose Gate the separate discussion-points channel — hypotheses/questions/stop-points stay distinct from confirmed findings.
+ * @invariant Either `n/a — <reason>` or a table with exact columns and ≥1 row; tokens and file:line anchors validated.
+ */
+function validateDiscussionPointsSection(
+  taskPath: string,
+  body: string,
+  errors: ValidateError[]
+): void {
+  const section = extractSection(body, 'Точки обсуждения');
+  if (!section || /^<!--\s*FILL:/.test(section)) {
+    errors.push({ file: taskPath, error: '## Точки обсуждения is empty' });
+    return;
+  }
+  if (/^n\/a\b/i.test(section)) {
+    if (!/^n\/a\s*[—-]\s*\S/i.test(section)) {
+      errors.push({ file: taskPath, error: `## Точки обсуждения has 'n/a' without a reason` });
+    }
+    return;
+  }
+  const rows = tableRows(section);
+  if (rows.length === 0) {
+    errors.push({ file: taskPath, error: 'Точки обсуждения: table header missing' });
+    return;
+  }
+  if (splitTableCells(rows[0]!).join('|') !== DISCUSSION_POINTS_COLUMNS.join('|')) {
+    errors.push({
+      file: taskPath,
+      error: `Точки обсуждения header mismatch: expected [${DISCUSSION_POINTS_COLUMNS.join(', ')}]`,
+    });
+    return;
+  }
+  let dataRows = 0;
+  const seen = new Set<string>();
+  for (const row of rows.slice(2)) {
+    const cells = splitTableCells(row);
+    if (cells.every(isEmptyTableCell)) continue;
+    dataRows++;
+    const [rawId, rawType, suspicion, facts, check, rawStatus] = cells;
+    const id = (rawId ?? '').replace(/`/g, '').trim();
+    const type = (rawType ?? '').replace(/`/g, '').trim();
+    const status = (rawStatus ?? '').replace(/`/g, '').trim();
+    if (!/^[HQ]-\d+$/.test(id)) {
+      errors.push({
+        file: taskPath,
+        error: `Точки обсуждения: invalid ID ${id || 'missing'} (expected H-NN or Q-NN)`,
+      });
+    } else if (seen.has(id)) {
+      errors.push({ file: taskPath, error: `Точки обсуждения: duplicate ID ${id}` });
+    } else {
+      seen.add(id);
+    }
+    if (/^H-\d+$/.test(id) && type !== 'hypothesis') {
+      errors.push({
+        file: taskPath,
+        error: `Точки обсуждения: H-NN requires Тип=hypothesis, got ${type || 'missing'}`,
+      });
+    }
+    if (/^Q-\d+$/.test(id) && type !== 'question' && type !== 'stop-point') {
+      errors.push({
+        file: taskPath,
+        error: `Точки обсуждения: Q-NN requires Тип=question|stop-point, got ${type || 'missing'}`,
+      });
+    }
+    if (!VALID_DISCUSSION_POINT_TYPES.has(type)) {
+      errors.push({
+        file: taskPath,
+        error: `Точки обсуждения: invalid Тип ${type || 'missing'} (hypothesis|question|stop-point)`,
+      });
+    }
+    if (isEmptyTableCell(suspicion)) {
+      errors.push({
+        file: taskPath,
+        error: 'Точки обсуждения: «Подозрение / вопрос» is required',
+      });
+    }
+    const factsText = (facts ?? '').replace(/`/g, '');
+    const withoutAnchors = factsText.replace(
+      /(?<![\w:/.-])(?:\.{1,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.[A-Za-z][A-Za-z0-9]*:\d+/g,
+      ' '
+    );
+    const hasSymbol = /[A-Za-z_$][A-Za-z0-9_$]*(?:[.-][A-Za-z0-9_$]+)*/.test(withoutAnchors);
+    if (isEmptyTableCell(facts) || !hasRealCodeAnchor(factsText) || !hasSymbol) {
+      errors.push({
+        file: taskPath,
+        error:
+          'Точки обсуждения: «Факты (путь + символ)» must carry a real file.ext:line anchor and a code symbol',
+      });
+    }
+    if (isEmptyTableCell(check)) {
+      errors.push({ file: taskPath, error: 'Точки обсуждения: «Что проверить» is required' });
+    }
+    if (!VALID_DISCUSSION_POINT_STATUSES.has(status)) {
+      errors.push({
+        file: taskPath,
+        error: `Точки обсуждения: invalid Статус ${status || 'missing'} (open|in-discussion|resolved|converted|dropped)`,
+      });
+    }
+  }
+  if (dataRows === 0) {
+    errors.push({
+      file: taskPath,
+      error: 'Точки обсуждения: table has no rows — fill a row or write `n/a — <причина>`',
+    });
+  }
+}
+
+/**
+ * @purpose Gate `research.md` — fact block, grounded topics table with the operator decision, and results.
+ * @invariant Required at `filled`; selected topics require non-n/a results.
+ */
+function validateResearchReport(filePath: string, errors: ValidateError[]): void {
+  if (!existsSync(filePath)) {
+    errors.push({ file: filePath, error: 'research.md missing (research gate not recorded)' });
+    return;
+  }
+  const content = readFileSync(filePath, 'utf8');
+  validateSectionFilled(filePath, content, 'Фактура MR', errors);
+  validateSectionFilled(filePath, content, 'Решение оператора', errors);
+  validateSectionFilled(filePath, content, 'Результаты', errors);
+
+  const topics = extractSection(content, 'Темы ресерча');
+  if (!topics || /^<!--\s*FILL:/.test(topics)) {
+    errors.push({ file: filePath, error: '## Темы ресерча is empty' });
+  } else if (/^n\/a\b/i.test(topics)) {
+    if (!/^n\/a\s*[—-]\s*\S/i.test(topics)) {
+      errors.push({ file: filePath, error: `## Темы ресерча has 'n/a' without a reason` });
+    }
+  } else {
+    const rows = tableRows(topics);
+    if (rows.length === 0) {
+      errors.push({ file: filePath, error: 'Темы ресерча: table header missing' });
+    } else if (splitTableCells(rows[0]!).join('|') !== RESEARCH_TOPICS_COLUMNS.join('|')) {
+      errors.push({
+        file: filePath,
+        error: `Темы ресерча header mismatch: expected [${RESEARCH_TOPICS_COLUMNS.join(', ')}]`,
+      });
+    } else {
+      let dataRows = 0;
+      let selected = 0;
+      for (const row of rows.slice(2)) {
+        const cells = splitTableCells(row);
+        if (cells.every(isEmptyTableCell)) continue;
+        dataRows++;
+        const [topic, basis, lookFor, why, decision] = cells;
+        if (isEmptyTableCell(topic)) {
+          errors.push({ file: filePath, error: 'Темы ресерча: «Тема» is required' });
+        }
+        if (isEmptyTableCell(basis)) {
+          errors.push({
+            file: filePath,
+            error: 'Темы ресерча: «Из каких фактов / узлов следует» is required',
+          });
+        }
+        if (isEmptyTableCell(lookFor)) {
+          errors.push({ file: filePath, error: 'Темы ресерча: «Что ищем» is required' });
+        }
+        if (isEmptyTableCell(why)) {
+          errors.push({ file: filePath, error: 'Темы ресерча: «Зачем» is required' });
+        }
+        const cleanDecision = (decision ?? '').replace(/`/g, '').trim();
+        if (!VALID_RESEARCH_DECISIONS.has(cleanDecision)) {
+          errors.push({
+            file: filePath,
+            error: `Темы ресерча: invalid Решение оператора ${cleanDecision || 'missing'} (selected|not-selected|skipped)`,
+          });
+        }
+        if (cleanDecision === 'selected') selected++;
+      }
+      if (dataRows === 0) {
+        errors.push({
+          file: filePath,
+          error: 'Темы ресерча: table has no rows — fill a row or write `n/a — <причина>`',
+        });
+      }
+      const results = extractSection(content, 'Результаты') ?? '';
+      if (selected > 0 && /^n\/a\b/i.test(results)) {
+        errors.push({
+          file: filePath,
+          error: '## Результаты cannot be n/a when at least one topic is selected',
+        });
+      }
+    }
+  }
+  if (findUnclosedMermaidBlock(content))
+    errors.push({ file: filePath, error: 'unclosed mermaid block' });
+  if (hasUnclosedPlantUmlBlock(content)) {
+    errors.push({ file: filePath, error: 'unclosed plantuml block' });
+  }
+  pushStopWordErrors(filePath, content, errors);
+}
+
+function validateCandidatesTable(
+  taskPath: string,
+  body: string,
+  errors: ValidateError[],
+  discussionPoints: Array<{ id: string; status: string }> = []
+): void {
   const section = extractSection(body, 'Кандидаты') ?? '';
   const rows = section
     .split('\n')
@@ -1505,6 +1859,16 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
         error: 'blocker requires Доказательство=proven',
       });
     }
+    if (
+      candidateRowNeedsResolvedPoint(row) &&
+      !candidateRowLinkedToResolvedPoint(row, discussionPoints)
+    ) {
+      errors.push({
+        file: taskPath,
+        error:
+          'candidate with plausible/arch-suspect/undecided must reference a resolved or converted ID from ## Точки обсуждения (e.g. [H-01])',
+      });
+    }
     const cleanExample = (example ?? '').replace(/`/g, '').trim();
     if (cleanExample === '' || isEmptyCell(cleanExample)) {
       errors.push({
@@ -1543,6 +1907,34 @@ function validateCandidatesTable(taskPath: string, body: string, errors: Validat
       error:
         'candidate references a diagram, but the task contains no closed Mermaid/PlantUML block',
     });
+  }
+}
+
+/**
+ * @purpose Gate README candidate rows: proof token present and uncertain rows linked to resolved/converted H/Q points.
+ * @invariant Only table data rows are checked; prose/n/a candidate summaries remain valid.
+ */
+function validateReadmeCandidates(
+  readmePath: string,
+  readme: string,
+  errors: ValidateError[]
+): void {
+  const rows = candidateRowsFromSection(extractSection(readme, 'Кандидаты') ?? '');
+  const points = parseDiscussionPoints(readme);
+  for (const row of rows) {
+    if (!candidateRowHasProof(row)) {
+      errors.push({
+        file: readmePath,
+        error: 'README ## Кандидаты: every candidate row needs proof (proven|plausible)',
+      });
+    }
+    if (candidateRowNeedsResolvedPoint(row) && !candidateRowLinkedToResolvedPoint(row, points)) {
+      errors.push({
+        file: readmePath,
+        error:
+          'README ## Кандидаты: plausible/arch-suspect/undecided row must reference a resolved or converted ID from ## Точки обсуждения',
+      });
+    }
   }
 }
 
@@ -1913,7 +2305,8 @@ function validateTaskFile(
     validateSectionFilled(taskPath, body, 'Находки', errors);
     validateSectionFilled(taskPath, body, 'Доказательства', errors);
     validateSectionFilled(taskPath, body, 'Вердикт', errors);
-    validateCandidatesTable(taskPath, body, errors);
+    validateDiscussionPointsSection(taskPath, body, errors);
+    validateCandidatesTable(taskPath, body, errors, parseDiscussionPoints(body));
     const examples = extractSection(body, 'Примеры') ?? '';
     validateSectionFilled(taskPath, body, 'Примеры', errors);
     if (examples && !/^n\/a\b/i.test(examples)) {
@@ -2083,10 +2476,14 @@ export function validateReviewReports(
       if (!arch || /^<!--\s*FILL:/.test(arch)) {
         errors.push({ file: readmePath, error: '## Архитектура is empty (synthesis incomplete)' });
       }
+      validateSectionFilled(readmePath, readme, 'Фактура MR', errors);
       validateSectionFilled(readmePath, readme, 'Поведение', errors);
       validateSectionFilled(readmePath, readme, 'Сценарии', errors);
       validateSectionFilled(readmePath, readme, 'Рост радиуса', errors);
+      validateDiscussionPointsSection(readmePath, readme, errors);
       validateSectionFilled(readmePath, readme, 'Исследование', errors);
+      validateReadmeCandidates(readmePath, readme, errors);
+      validateResearchReport(join(dir, 'research.md'), errors);
       pushStopWordErrors(readmePath, readme, errors);
     }
   }
@@ -2207,6 +2604,8 @@ export function assessReviewQuality(dir: string): QualityResult {
   const bodies = taskFiles.map((p) => readFileSync(p, 'utf8'));
   const readmePath = join(dir, 'README.md');
   const readme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : '';
+  const researchPath = join(dir, 'research.md');
+  const researchText = existsSync(researchPath) ? readFileSync(researchPath, 'utf8') : '';
 
   const filled = bodies.length > 0 && bodies.every((b) => /status:\s*filled/.test(b));
   checks.push({
@@ -2231,8 +2630,38 @@ export function assessReviewQuality(dir: string): QualityResult {
     const s = section(name);
     return s.length > 0 && !s.startsWith('<!-- FILL');
   };
+  const pointsFilled = (text: string) => {
+    const s = (extractSection(text, 'Точки обсуждения') ?? '').trim();
+    return s.length > 0 && !s.startsWith('<!-- FILL');
+  };
+  checks.push({
+    id: 'discussion-gate',
+    ok:
+      bodies.length > 0 &&
+      bodies.every(pointsFilled) &&
+      filledSection('Фактура MR') &&
+      filledSection('Точки обсуждения') &&
+      filledSection('Решения обсуждения'),
+    weight: 3,
+    hint: 'обсуждение: заполни «Фактура MR», «Точки обсуждения» в task/README и «Решения обсуждения» (или n/a — причина)',
+  });
+
+  const researchFilled = (name: string) => {
+    const s = (extractSection(researchText, name) ?? '').trim();
+    return s.length > 0 && !s.startsWith('<!-- FILL');
+  };
+  checks.push({
+    id: 'research-gate',
+    ok:
+      researchText.length > 0 &&
+      ['Фактура MR', 'Темы ресерча', 'Решение оператора', 'Результаты'].every(researchFilled) &&
+      filledSection('Исследование'),
+    weight: 3,
+    hint: 'research.md: заполни «Фактура MR», «Темы ресерча» с основанием и решением, «Решение оператора», «Результаты» (или n/a — причина)',
+  });
+
   const ladder =
-    filledSection('Карта изменения') &&
+    (filledSection('Обзор') || filledSection('Карта изменения')) &&
     filledSection('Архитектура') &&
     filledSection('Поведение') &&
     filledSection('Сценарии');
@@ -2240,7 +2669,7 @@ export function assessReviewQuality(dir: string): QualityResult {
     id: 'ladder',
     ok: ladder,
     weight: 3,
-    hint: 'README: нужна карта изменения + C4 + поведение + сценарии',
+    hint: 'README: нужна карта изменения/Обзор + C4 + поведение + сценарии',
   });
 
   const checksLine = readme.split('\n').find((l) => l.includes('**Проверки:**')) ?? '';
@@ -2265,16 +2694,18 @@ export function assessReviewQuality(dir: string): QualityResult {
   });
 
   const cand = extractSection(readme, 'Кандидаты') ?? '';
-  const rows = cand
-    .split('\n')
-    .filter((l) => /^\|/.test(l.trim()))
-    .filter((l) => !/^\|\s*-/.test(l.trim()) && !/ID\s*\|\s*Файл/.test(l));
-  const proofOk = rows.every((r) => /proven|plausible/.test(r));
+  const rows = candidateRowsFromSection(cand);
+  const readmePoints = parseDiscussionPoints(readme);
+  const proofOk = rows.every(
+    (r) =>
+      candidateRowHasProof(r) &&
+      (!candidateRowNeedsResolvedPoint(r) || candidateRowLinkedToResolvedPoint(r, readmePoints))
+  );
   checks.push({
     id: 'candidates-proof',
     ok: proofOk,
     weight: 3,
-    hint: 'у каждого кандидата нужен proof (proven|plausible)',
+    hint: 'у каждого кандидата нужен proof (proven|plausible); plausible/arch-suspect/undecided — со ссылкой на resolved/converted H/Q-ID',
   });
 
   let threadsOk = true;

@@ -65,6 +65,10 @@ status: ${status}
 
 n/a — поведенческих изменений нет.
 
+## Точки обсуждения
+
+n/a — точек обсуждения нет.
+
 ## Находки
 
 ${findings}
@@ -102,6 +106,10 @@ createdAt: 2026-01-01T00:00:00.000Z
 function readmeWithMermaid(mermaidBody = 'flowchart TD\n  A[Middleware] --> B[Store]'): string {
   return `# Review Report
 
+## Фактура MR
+
+Небольшой MR без архитектурных изменений.
+
 ## Обзор
 
 Небольшой MR.
@@ -127,6 +135,14 @@ n/a — тривиально
 ## Рост радиуса
 
 n/a — прироста нет.
+
+## Точки обсуждения
+
+n/a — точек обсуждения нет.
+
+## Решения обсуждения
+
+Оператор подтвердил: к действиям без углубления.
 
 ## Исследование
 
@@ -155,7 +171,13 @@ function setupReportDir(
   mkdirSync(join(dir, 'tasks'), { recursive: true });
   writeFileSync(join(dir, 'PLAN.md'), planContent());
   writeFileSync(join(dir, 'tasks', 'architecture.task.md'), taskContent(taskOverrides));
-  if (withReadme) writeFileSync(join(dir, 'README.md'), readme);
+  if (withReadme) {
+    writeFileSync(join(dir, 'README.md'), readme);
+    writeFileSync(
+      join(dir, 'research.md'),
+      '# Исследование\n\n## Фактура MR\n\nФакты.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n'
+    );
+  }
   return dir;
 }
 
@@ -534,7 +556,14 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
           /## Примеры\n\n<!-- FILL: agent[\s\S]*?-->/,
           '## Примеры\n\nn/a — поведенческих изменений нет.'
         )
-        .replace(/## Находки\n\n<!-- FILL: agent -->/, '## Находки\n\nПротиворечий не найдено.')
+        .replace(
+          /## Точки обсуждения\n\n<!-- FILL: agent[\s\S]*?-->\n\n\|[^\n]*\n\|[^\n]*/,
+          '## Точки обсуждения\n\nn/a — точек обсуждения нет.'
+        )
+        .replace(
+          /## Находки\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Находки\n\nПротиворечий не найдено.'
+        )
         .replace(
           /## Доказательства\n\n<!-- FILL: agent[\s\S]*?-->/,
           '## Доказательства\n\nНет находок — доказывать нечего.'
@@ -557,8 +586,8 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
       const filled = scaffolded
         .replace('status: scaffolded', 'status: filled')
         .replace(
-          '<!-- FILL: agent -->\n\n## Доказательства\n\n<!-- FILL: agent — один блок на каждую находку (arch-interrogation STEP_4_DEFECT_PROOF): Путь file:line → … → симптом;\n     Условия (триггер); Контрпроверка (что искали и почему не спасает); Вердикт proven|plausible|refuted;\n     Схема для алгоритмических/архитектурных находок (зелёный OK / жёлтый suspect / красный break).\n     refuted сюда не попадает как кандидат: он уходит в «Отозвано при проверке». Без блока находка не\n     становится кандидатом. -->',
-          'В файле `src.ts` обнаружена находка по символу realFn.\n\n## Доказательства\n\n[C1] — proven: `src.ts:2` → симптом; контрпроверка: guard не найден.\n\n```mermaid\nflowchart LR\n  A --> B\n```'
+          /## Находки\n\n<!-- FILL: agent[^\n]*-->\n\n## Доказательства\n\n<!-- FILL: agent[\s\S]*?-->/,
+          '## Находки\n\nВ файле `src.ts` обнаружена находка по символу realFn.\n\n## Доказательства\n\n[C1] — proven: `src.ts:2` → симптом; контрпроверка: guard не найден.\n\n```mermaid\nflowchart LR\n  A --> B\n```'
         )
         .replace(
           `${CANDIDATES_HEADER}\n${CANDIDATES_SEPARATOR}\n`,
@@ -567,6 +596,10 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
         .replace(
           /## Примеры\n\n<!-- FILL: agent[\s\S]*?-->/,
           '## Примеры\n\nn/a — поведенческих изменений нет.'
+        )
+        .replace(
+          /## Точки обсуждения\n\n<!-- FILL: agent[\s\S]*?-->\n\n\|[^\n]*\n\|[^\n]*/,
+          '## Точки обсуждения\n\nn/a — точек обсуждения нет.'
         )
         .replace(/## Вердикт\n\n<!-- FILL: agent -->\n$/, '## Вердикт\n\nОдобрено.\n')
         .replace(/## Дубли\n\n<!-- FILL: agent[^\n]*-->/, '## Дубли\n\nДублей не найдено.')
@@ -597,6 +630,10 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
         .replace(/→ 🔲/g, '→ ✅');
       writeFileSync(taskPath, filled);
       writeFileSync(join(reportDir, 'README.md'), readmeWithMermaid());
+      writeFileSync(
+        join(reportDir, 'research.md'),
+        '# Исследование\n\n## Фактура MR\n\nФакты src.ts:2.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n'
+      );
 
       const okResult = await validator.validate(reportDir, 'filled', {
         sessionKind: 'track',

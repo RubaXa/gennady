@@ -36,6 +36,11 @@
        the graph, the prose specification, the ordinary code entry points, and the available test or
        runtime evidence. Keep evidence gaps separate from proven defects; decide which side is stale
        (see `<Authority>`) before calling a contradiction a code blocker.
+    5. If a changed transition or symptom may be caused by an unchanged neighboring node/mechanism,
+       trace the call/data/mechanism chain to the owner node (`path:line` + symbol + owner). Put
+       unproven hypotheses, weak claims and questions in `## Точки обсуждения` (H/Q-ID, facts
+       path+symbol, what to check) — never in findings by default. A suspected cause above the
+       change is a discussion point; style/NIT remarks on untouched code remain forbidden.
   </Evidence>
 
   <Authority>
@@ -76,6 +81,10 @@
       declares, with their source paths, plus the reusable catalogs (packages, layers, framework
       primitives, design system — in this repo's own terms) a change in this area must reuse rather
       than reinvent.
+    - `## Точки обсуждения` — separate channel for hypotheses/questions/stop points (`H-NN`/`Q-NN`,
+      type `hypothesis|question|stop-point`, facts `path:line`+symbol including unchanged owner nodes,
+      what to check, status `open|in-discussion|resolved|converted|dropped`), or `n/a — <причина>`.
+      Suspected upstream causes, weak claims and open questions belong here, not in findings.
     - `## Находки` / `## Доказательства` / `## Вердикт` — proven contradictions, gaps, and a
       concrete repair where useful (each finding needs its proof block per the file schema). Apply
       `<Authority>`: a code↔spec divergence where the spec/graph was untouched is a `SPEC` drift

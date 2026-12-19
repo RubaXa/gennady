@@ -14,11 +14,15 @@ function fixture(status = 'filled') {
   writeFileSync(join(dir, 'PLAN.md'), '---\nheadSha: abc\n---\n');
   writeFileSync(
     join(dir, 'tasks', 'architecture.task.md'),
-    `---\nstatus: ${status}\n---\n\n## Контекст\nx\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Дубли\nn/a\n\n## Обоснование объёма\nn/a\n`
+    `---\nstatus: ${status}\n---\n\n## Контекст\nx\n\n## Точки обсуждения\nn/a — точек обсуждения нет.\n\n## Находки\nx\n\n## Доказательства\nx\n\n## Кандидаты\nx\n\n## Вердикт\nx\n\n## Дубли\nn/a\n\n## Обоснование объёма\nn/a\n`
   );
   writeFileSync(
     join(dir, 'README.md'),
-    '## Карта изменения\nx\n\n## Архитектура\n```mermaid\nflowchart LR\nA-->B\n```\n\n## Поведение\nx\n\n## Сценарии\nx\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\n## Вердикт\nok\n\n**Проверки:** 🚦 🔀 🔁 🧪\n**DONE:** ✅ ГОТОВО · треды 1/1\n'
+    '## Фактура MR\nфакты\n\n## Обзор\nx\n\n## Архитектура\n```mermaid\nflowchart LR\nA-->B\n```\n\n## Поведение\nx\n\n## Сценарии\nx\n\n## Точки обсуждения\nn/a — точек обсуждения нет.\n\n## Решения обсуждения\nОператор подтвердил: к действиям.\n\n## Исследование\nn/a — ресерч не проводился.\n\n## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\n## Вердикт\nok\n\n**Проверки:** 🚦 🔀 🔁 🧪\n**DONE:** ✅ ГОТОВО · треды 1/1\n'
+  );
+  writeFileSync(
+    join(dir, 'research.md'),
+    '## Фактура MR\nфакты\n\n## Темы ресерча\nn/a — тем нет.\n\n## Решение оператора\nn/a — ресерч не требовался.\n\n## Результаты\nn/a — ресерч не проводился.\n'
   );
   return dir;
 }
@@ -27,6 +31,42 @@ test('quality — filled complete report scores high', () => {
   const r = assessReviewQuality(fixture('filled'));
   assert.ok(r.score >= 80, JSON.stringify(r));
   assert.ok(!r.missing.some((m) => m.startsWith('tasks-filled')));
+  assert.ok(!r.missing.some((m) => m.startsWith('ladder')));
+  assert.ok(!r.missing.some((m) => m.startsWith('discussion-gate')));
+  assert.ok(!r.missing.some((m) => m.startsWith('research-gate')));
+});
+
+test('quality — missing discussion points and research artifact are flagged', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'tasks', 'architecture.task.md'),
+    '---\nstatus: filled\n---\n\n## Контекст\nx\n'
+  );
+  writeFileSync(join(dir, 'README.md'), '## Обзор\nx\n');
+  writeFileSync(join(dir, 'research.md'), '## Фактура MR\nx\n');
+  const r = assessReviewQuality(dir);
+  assert.ok(
+    r.missing.some((m) => m.startsWith('discussion-gate')),
+    JSON.stringify(r.missing)
+  );
+  assert.ok(
+    r.missing.some((m) => m.startsWith('research-gate')),
+    JSON.stringify(r.missing)
+  );
+});
+
+test('quality — plausible/arch-suspect README candidate requires resolved/converted H/Q reference', () => {
+  const dir = fixture('filled');
+  const readme = readFileSync(join(dir, 'README.md'), 'utf8').replace(
+    '## Кандидаты\n',
+    '## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| C1 | a.ts | 1 | x | NAT | new-line-comment | major | arch-suspect | src/a.ts | proven |\n'
+  );
+  writeFileSync(join(dir, 'README.md'), readme);
+  const r = assessReviewQuality(dir);
+  assert.ok(
+    r.missing.some((m) => m.startsWith('candidates-proof')),
+    JSON.stringify(r.missing)
+  );
 });
 
 test('quality — ambiguous or misplaced DONE state is flagged', () => {

@@ -46,11 +46,15 @@
          (`C` finding; architectural → thesis) and name ONE seam that owns the decision (policy, capability,
          registry, config) instead of distributing it.
       2. **Единый источник правила** — does the new rule maintain its own enumeration, field list
-         or classification of facts when an existing mechanism already computes those facts? Adding
-         a new case must edit one place, not several parallel lists; if the parallel copy already
+         or classification of facts when an existing mechanism already computes those facts? Check
+         unchanged/neighboring nodes for an existing mechanism or parallel list (`AX_CAUSE_TRACE_UNCHANGED`);
+         adding a new case must edit one place, not several parallel lists; if the parallel copy already
          diverged from the source of truth, it is also a duplication/defect finding.
       3. **Один владелец решения** — consumers should ask an owner for the decision (allow / deny /
          hide / limit / transform or equivalent), not re-check instance-specific flags themselves.
+      4. **Повтор на уровне логики/узлов** — is this a parallel mechanism/rule duplicated in logic
+         or in a neighboring unchanged node, not just copied lines? Name the analog by `path:line` +
+         symbol; duplicates at node/mechanism level follow `AX_GROUNDED_IN_REPO` (axis `B`).
       **Positive stop criterion.** If the requirement explicitly covers a single object, the special
       case is local to one call site with no shared mechanism, or no existing second instance/
       confirmed requirement makes the knowledge shared — record `ok` or `n/a — <reason>` and do NOT
@@ -60,17 +64,46 @@
 
     <Axiom id="AX_ROOT_CAUSE_TRIAGE">
       A finding is a symptom, not proof of a local cause. Never present it as an obvious local patch:
-      before it can become a fix, classify whether the cause is local or one level up. The
-      classification procedure and its tokens live in `STEP_5_ROOT_CAUSE_TRIAGE`; this axiom only
-      fixes the stance for every step that consumes a finding.
+      before it can become a fix, classify whether the cause is local or one level up. The cause may
+      live in an unchanged node/mechanism — trace it per `AX_CAUSE_TRACE_UNCHANGED`. A suspected
+      higher-level cause is a Discussion Point (`AX_DISCUSSION_POINTS`) until verified or resolved by
+      the operator, not a final finding. The classification procedure and its tokens live in
+      `STEP_5_ROOT_CAUSE_TRIAGE`; this axiom only fixes the stance for every step that consumes a finding.
+    </Axiom>
+
+    <Axiom id="AX_CAUSE_TRACE_UNCHANGED">
+      A symptom in changed lines is not proof of a local cause. When a changed symptom may be a
+      consequence of an unchanged node/mechanism, trace the call/data/mechanism chain into
+      neighboring and unchanged modules (repo search/read) to the owner node; record `path:line` +
+      symbol and the owner node. This is mandatory for behavior-changing findings and for
+      architecture/reuse/scalability judgements; style/NIT remarks on untouched code remain
+      forbidden. If the trace is unproven or the cause is suspected above the change, it is a
+      Discussion Point (H/Q) per `AX_DISCUSSION_POINTS`, never a finding by itself. Positive stop:
+      local cause proven in the changed node and no upstream owner changes the conclusion → record
+      `point-fix`, no deeper trace needed.
+    </Axiom>
+
+    <Axiom id="AX_DISCUSSION_POINTS">
+      Hypotheses, open questions, weak/unproven suspicions (`plausible`, `weak`, `arch-suspect`,
+      `undecided`) and stop points live in a separate artifact channel `## Точки обсуждения` — never
+      in findings or Candidates by default. Table columns: `ID | Тип | Подозрение / вопрос | Факты
+      (путь + символ) | Что проверить | Статус`. IDs: `H-NN` (hypothesis) / `Q-NN` (question or stop
+      point); `Тип` ∈ `hypothesis | question | stop-point`; `Статус` ∈ `open | in-discussion |
+      resolved | converted | dropped`. Facts carry a real repo `file:line` anchor plus symbol
+      (including unchanged nodes) and the owner/check to perform. Only confirmed findings (`proven`)
+      or explicitly resolved questions (Статус `resolved|converted`, candidate references the ID) go
+      to Candidates, posting, or handoff. Unresolved points are not posted and not handed off. The
+      section is mandatory in every task file and README (`n/a — <reason>` when none).
     </Axiom>
 
     <Axiom id="AX_FINDING_REQUIRES_PROOF">
       No finding becomes a candidate on the strength of a hunch. Every candidate passes the
       adversarial proof step (`STEP_4_DEFECT_PROOF`): a concrete path from entry to the observable
-      failure, or an explicit `plausible` with the missing hop named, or `refuted` and dropped. The
-      step is mandatory for every role and every MR; depth scales with severity, the step does not
-      disappear. A finding without a proof block never reaches §9 or posting.
+      failure, or an explicit `plausible` with the missing hop named, or `refuted` and dropped. A
+      `plausible` outcome is a Discussion Point (`## Точки обсуждения`, H/Q-ID), NOT a candidate
+      until the missing hop is verified or the operator resolves it (status `resolved|converted`,
+      candidate references the ID). The step is mandatory for every role and every MR; depth scales
+      with severity, the step does not disappear. A finding without a proof block never reaches §9 or posting.
     </Axiom>
 
     <Axiom id="AX_REVERSIBILITY_MODULATES_SCRUTINY">
@@ -172,7 +205,7 @@
     </Axiom>
 
     <Axiom id="AX_CHECKLIST_HYGIENE">
-      The battery is applied per entity but the operator never sees 30 raw checks. DO-CONFIRM, not READ-DO: report each axis as a confirmation outcome (`confirmed` / `flagged`), surfacing only killer items — things tools cannot see (hidden coupling, a simpler overlooked design, a duplicated concept, a leaked responsibility, a dual-write). Drop anything a linter/compiler already catches. Scope the pass to the change set; do not interrogate untouched code.
+      The battery is applied per entity but the operator never sees 30 raw checks. DO-CONFIRM, not READ-DO: report each axis as a confirmation outcome (`confirmed` / `flagged`), surfacing only killer items — things tools cannot see (hidden coupling, a simpler overlooked design, a duplicated concept, a leaked responsibility, a dual-write). Drop anything a linter/compiler already catches. Scope style/NIT remarks to the change set; never raise cosmetic remarks on untouched code. Behavioral/root-cause tracing into unchanged neighboring nodes/owners is REQUIRED when a changed symptom may be a consequence (`AX_CAUSE_TRACE_UNCHANGED`) — record path+symbol and owner node, and put unproven hypotheses in `## Точки обсуждения`.
     </Axiom>
 
     <Axiom id="AX_OPERATOR_LANGUAGE">
@@ -196,7 +229,7 @@
     </Axiom>
 
     <Axiom id="AX_STABLE_FINDING_IDS">
-      Every finding gets a **stable, unique, sequential ID** that persists across the whole report — a logical anchor other sections link to, not a positional index. Namespaces: `E` = entity verdict, `R` = relational finding (cycle, fan-in/out, truth-vs-cache), `Q` = open question. Output format `[E1]` / `[R2]` / `[Q3]` — square-bracketed, clickable where the medium supports it. Referenced by `AX_SAY_IT_ONCE` and OutputFormat §5–§9.
+      Every finding gets a **stable, unique, sequential ID** that persists across the whole report — a logical anchor other sections link to, not a positional index. Namespaces: `E` = entity verdict, `R` = relational finding (cycle, fan-in/out, truth-vs-cache), `Q` = open question; separate discussion-point IDs are `H-NN` (hypothesis) / `Q-NN` (question or stop point) in `## Точки обсуждения` (`AX_DISCUSSION_POINTS`). Output format `[E1]` / `[R2]` / `[Q3]` / `[H-01]` / `[Q-01]` — square-bracketed, clickable where the medium supports it. Referenced by `AX_SAY_IT_ONCE` and OutputFormat §5–§9.
     </Axiom>
 
     <Axiom id="AX_SAY_IT_ONCE">
@@ -370,6 +403,11 @@
     would — go back to the design level.
     **Root-cause climb.** Raise each local remark one level up — "symptom of which decision?". If two or
     more findings share a root, publish one architecture thesis referencing both.
+    **Root cause may live in an unchanged node.** Before attributing a changed symptom to the diff,
+    trace the call/data/mechanism chain into neighboring/unchanged modules to the owner node
+    (`AX_CAUSE_TRACE_UNCHANGED`): record `path:line` + symbol and owner. If the trace is incomplete or
+    the cause is only suspected, record it in `## Точки обсуждения` (H/Q, facts + what to check), not
+    as a final finding. Style/NIT remarks on untouched code remain forbidden.
     **Growth signal** (by the nature of the change, not the title prefix): if a corrective/iterative
     change added mechanisms or guards, show «Рост радиуса» in the report (code/tests, what appeared,
     what is compensation) — even when there is one thesis.
@@ -447,7 +485,9 @@
         Run for EVERY finding raised by `STEP_3_INTERROGATE` / code-interrogation BEFORE it may
         enter «Кандидаты»:
         1. **Build the path.** Name the entry point (user input, event, call site) and every hop to
-           the observable failure: `file:line → file:line → … → symptom`. Every hop must cite real
+           the observable failure: `file:line → file:line → … → symptom`. The path may and should include
+           unchanged neighboring nodes/owner when the changed symptom is their consequence
+           (`AX_CAUSE_TRACE_UNCHANGED`); mark which hops are unchanged. Every hop must cite real
            code (open the file, quote the condition). A hop you did not verify is not a hop.
         2. **Name the trigger.** The concrete input/state that reaches the failure (value, ordering,
            missing config, concurrent writer). "Could happen" is not a trigger.
@@ -455,9 +495,14 @@
            validation, test, type constraint, config default, or a second call path that makes the
            failure unreachable. Record what you checked and why it does not save the code.
         4. **Verdict the proof** — exactly one token (machine vocabulary, English):
-           - `proven` — every hop verified in code and the trigger is concrete; may block.
+           - `proven` — every hop verified in code and the trigger is concrete; may block. If the
+             cause is suspected above the change, triage it per STEP_5 and record the suspected locus
+             in `## Точки обсуждения` until resolved.
            - `plausible` — the path is coherent but ≥1 hop cannot be verified in the worktree; name
-             the missing hop. Never a blocker; posts as a question, not a claim.
+             the missing hop. NEVER a blocker and NEVER a candidate/post directly: record it in
+             `## Точки обсуждения` (H/Q, facts path+symbol, what to check). It becomes a candidate only
+             after the missing hop is verified or the operator resolves it (Статус `resolved|converted`,
+             candidate row references the point ID); it then posts as a question, not a claim.
            - `refuted` — counter-evidence found; the finding is dropped from «Кандидаты» and listed
              under «Отозвано при проверке» with the reason.
         5. **Draw the deviation** for every algorithmic/architectural finding: where the normal path
@@ -486,11 +531,19 @@
         Tokens (machine vocabulary, English): `point-fix` · `arch-suspect` · `undecided`
         (insufficient evidence — say what is missing). `arch-suspect` REQUIRES a locus and an
         explicit "как проверить" line; `point-fix` requires the reason the cause is local.
+        **Trace before classifying.** When the symptom may be caused by an unchanged node, first
+        trace the call/data/mechanism chain to the owner (`AX_CAUSE_TRACE_UNCHANGED`) and record
+        `path:line` + symbol + owner in the proof/triage notes. `arch-suspect` and `undecided` are
+        Discussion Points (`## Точки обсуждения`, H/Q, facts path+symbol, what to check) — not
+        candidates/posted/handed off until resolved by verification or operator discussion (then
+        Статус `resolved|converted` and the candidate row references the point ID). A local fix that
+        masks an unverified upstream cause is never a `point-fix`.
         **Depth scales with severity, the classify step does not disappear:** for `TYPO` and trivial
         mechanical findings the argument is ONE line («точечно: изолированная опечатка, причина
         локальна») — no full essay, but the token is still emitted.
         This step governs `OutputFormat` §9 and `AuthorMode`; in AuthorMode the triage goes into
-        the handoff so the development agent sees the hypothesis, not only the symptom.
+        the handoff only after Discussion resolves the point, so the development agent sees the
+        confirmed hypothesis, not only the symptom.
       </Action>
     </Step>
 
@@ -508,8 +561,8 @@
     <Step id="STEP_7_RELATIONSHIP_PASS">
       <Goal>Judge the decomposition as a whole.</Goal>
       <Action>
-        1. Build the element graph: dependency direction, cycles, redundant paths, leaked boundaries, fan-in/out hubs, source-of-truth vs cache edges.
-        2. Flag relational problems; these are visualized in the output (`AX_VISUALIZE_WHEN_RELATIONAL`), not prose.
+        1. Build the element graph: dependency direction, cycles, redundant paths, leaked boundaries, fan-in/out hubs, source-of-truth vs cache edges. Include unchanged neighbor/owner nodes implicated by a root-cause trace (`AX_CAUSE_TRACE_UNCHANGED`) and mark them as unchanged; the graph is the evidence for where the cause lives.
+        2. Flag relational problems; these are visualized in the output (`AX_VISUALIZE_WHEN_RELATIONAL`), not prose. Suspected relations (not proven) go to `## Точки обсуждения` (H/Q), not candidates.
       </Action>
     </Step>
 
@@ -531,7 +584,7 @@
         6. Visualize every relational finding from STEP_7 per `AX_VISUALIZE_WHEN_RELATIONAL`; assign R-IDs per `AX_STABLE_FINDING_IDS`. Single-judgement findings stay prose.
         7. Reconcile candidates against `prior_threads` / `my_drafts` per `AX_PRIOR_DISCUSSION_AWARENESS`: drop duplicates, convert already-raised into reply-to-thread candidate, mark correction-replies, list awaiting-my-reply threads.
         8. Produce verdict summary per `AX_SAY_IT_ONCE`: reference E-IDs and R-IDs, never retell. Table format per `AX_SCANNABLE_OUTPUT`.
-         9. Produce comment candidate table per &lt;OutputFormat&gt; §9. Note: posting format governed by `posting-rules.directive.xml` — this directive only produces the candidate list, never posts.
+         9. Produce comment candidate table per &lt;OutputFormat&gt; §9. Note: posting format governed by `posting-rules.directive.xml` — this directive only produces the candidate list, never posts. Only proven findings or resolved discussion questions enter §9; unresolved H/Q points stay in §9a with facts and what to check.
        </Action>
        <SelfCheck>
          **После сборки отчёта, перед отправкой оператору — пройди этот список. Если любой пункт ✗ — вернись и добавь пропущенное. Не выдавай неполный отчёт.**
@@ -540,11 +593,12 @@
          2. **Транспорт объявлен (action 0):** первая строка содержит «чат, <medium>» / «чат, ASCII (визуального инструмента и Mermaid-рендера нет)» / «Постинг: GitLab, Mermaid/PlantUML». Если визуальный инструмент или Mermaid-рендер доступен — реляционные диаграммы отрисованы им, а не ASCII. ✗/✓
          2а. **Чат — операторский, не технический дамп (`AX_CHAT_OPERATOR_VIEW` + `writing-style ReadabilityContract`):** в чате нет сырых `file:line`, приватных методов, pipe-цепочек (`цепочка: … | триггер: … | …`), внутренних токенов (`proven`, `no-test`, `AX_*`, `D-*`, `major`) и длинных proof/test-gap/команд; API/DX — один компактный блок на модуль с «было/стало»; каждая находка — проблема одной строкой + минимальный воспроизводящий вызов + схема + «ожидаемо». Видимая часть читается человеком за 15 секунд; детали — в README/артефакте/GitLab. Проверка: `gennady readability --surface chat` (тот же чекер, что у `vcs-reply`) или ручная сверка критериев. ✗/✓
          3. **Шапка** — первая строка: `ref` как markdown-ссылка `[ref](webUrl)` (кликабельная, НЕ голый URL и НЕ голый текст), затем `title`. ✗/✓
-         4. **Обзор — карта изменения ПЕРВОЙ** (`AX_CHANGE_MAP`): граф сущностей с цветом по типу изменения + файлы подписью + серые соседи + строка «что произошло». Есть хотя бы ОДНА диаграмма (даже на однострочный MR — минимальная карта). Ниже — строка размера + таблица категорий + вторичная карта файлов. Отчёт без диаграммы = ✗, возврат. ✗/✓
+         4. **Обзор — карта изменения ПЕРВОЙ** (`AX_CHANGE_MAP`): граф сущностей с цветом по типу изменения + файлы подписью + серые соседи + строка «что произошло». Есть хотя бы ОДНА диаграмма (даже на однострочный MR — минимальная карта). Ниже — строка размера + таблица категорий + вторичная карта файлов + компактная `Фактура MR` (проблема/гарантии/минимальное решение/ключевые узлы/риски). Отчёт без диаграммы = ✗, возврат. ✗/✓
          5. **Лесенка понимания (`AX_COMPREHENSION_LADDER`)** отрисована медиумом (action 0): §3 **C4/helicopter — ВСЕГДА** (даже на дельте, отдельно от карты изменения); §4 **Поведение** — sequence (новый флоу) ИЛИ было→стало (рефактор); §4b **Сценарии** — use-case «зачем», grounded (не заявлено → «предполагаемый»). Нетривиальный MR без C4 / без поведения / без сценариев = ✗. Тривиальный (опечатка/конфиг) — карта + строка «зачем», остальное можно `n/a — <причина>`. ✗/✓
          6. **Разбор сущностей** — карточки с [E-IDs], ролью, вердиктом (✅/⚠️/❌), обоснованием. ✗/✓
-         7. **Таблица кандидатов** — колонки ID/Файл/Строка/Проблема/Ось/Вид/Важность/Разбор/Локус/Доказательство; `refuted` в таблице нет. ✗/✓
-         8. **Доказательство у каждой находки** (`STEP_4_DEFECT_PROOF`): путь с `file:line` на каждом шаге, конкретный триггер и контрпроверка. `blocker` только с `proven`; `plausible` называет непроверенный шаг. Без proof-блока находка в §9 не попадает. ✗/✓
+         7. **Таблица кандидатов** — колонки ID/Файл/Строка/Проблема/Ось/Вид/Важность/Разбор/Локус/Доказательство; `refuted` в таблице нет; только `proven` или решённые вопросы со ссылкой на H/Q-ID; `plausible`/`weak`/`arch-suspect`/`undecided` в кандидатах только после `resolved|converted`. ✗/✓
+         7а. **Точки обсуждения и решения** — `## Точки обсуждения` (H/Q-ID, факты path+symbol, что проверить, статус) заполнена или `n/a — <причина>` в task/README; нерешённые точки не попали в кандидаты/постинг/handoff; секция `## Решения обсуждения` создана в README (её фиксацию выбора оператора, включая «к действиям», проверяет обязательный этап «Обсуждение» после синтеза и `--quality`, а не этот SelfCheck синтеза); при подозрении на причину выше — трассировка в неизменённые узлы с path+symbol и владельцем. ✗/✓
+         8. **Доказательство у каждой находки** (`STEP_4_DEFECT_PROOF`): путь с `file:line` на каждом шаге (может включать неизменённые узлы), конкретный триггер и контрпроверка. `blocker` только с `proven`; `plausible` называет непроверенный шаг и живёт в `## Точки обсуждения` до разрешения; без proof-блока находка в §9 не попадает. ✗/✓
          8а. **Примеры кода и схемы (`CodeTiedVisuals`):** при изменении/добавлении API или DX есть реальные примеры вызова «было/стало» с `file:line` и диаграмма `api-dx-diff`; у связанной с API/поведением/состоянием/контрактом находки есть реальный пример вызова и своя диаграмма. Все Mermaid/PlantUML-блоки прошли валидацию (`inbox-review-plan --validate`). Нет примеров или схемы без `n/a — <причина>` → ✗. ✗/✓
          9. **Отозванные** — `refuted` перечислены отдельным компактным списком «Отозвано при проверке» с причиной, а не молча удалены. ✗/✓
          10. **Статус-бар** — последняя строка сообщения: первым элементом кликабельная `[ref](webUrl)`, далее роль, найдено/закрыто/открыто, пайплайн/конфликты/DM, один канонический финальный статус (`AX_MESSAGE_STATUS_BAR`). Не просто повтор ссылки. ✗/✓
@@ -565,6 +619,7 @@
        - **the change map** (the headline visual, mandatory every size): component/entity graph — changed nodes coloured by change type (🆕/✏️/🗑️/↪︎) and annotated with their file(s), greyed context-neighbors for blast-radius, one caption line «что произошло: …» (the intent). Even a one-line change → a minimal map (touched node + neighbors + «косметика»). Medium per `AX_VISUAL_TRANSPORT`, type per `visual-vocabulary`. Rung 1 of `AX_COMPREHENSION_LADDER`.
        - **one compact size line** (proxy, not the star) — `**Размер:** {малый/средний/крупный} · N файлов · +X/−Y · M новых` + a by-category table (Код · Тесты · Доки/спеки · Конфиг · Ассеты) so asset/generated `+X` is not misread as logic;
        - **secondary file map**: touched files grouped by folder with change-type icons — for "which files / how deep / which tracks". Below the change map, not above it; may be collapsed for large MRs.
+       - **Фактура MR (compact):** problem/task, guarantees, minimal sufficient solution, key scenario-graph nodes, risks — shown before any research/discussion topics; full details live in `spec.task.md`, research grounds in `research.md`.
        Then 1–2 sentences + verdict tally per `AX_STABLE_FINDING_IDS` (N ✅ / N ⚠️ / N ❌). No findings yet — the shape, not the details.
     ---
     3. **Архитектура [helicopter / C4] — mandatory, ALWAYS (even on a delta).** Rung 2 of `AX_COMPREHENSION_LADDER`: a C4-style container diagram per `AX_VISUALIZE_WHEN_RELATIONAL` (boundary zone / layers, containers coloured by verdict ✅⚠️❌, external systems as black boxes, legend). Distinct from §2: the change map is the delta, this is the system it lands in. Do NOT omit by claiming the change map covers it. Only a trivial change (typo/config) skips it.
@@ -605,7 +660,9 @@
     9. **Находки [findings].** The full evidence table (`ID | Файл | Строка | Проблема | Ось | Вид |
        Важность | Разбор | Локус | Доказательство | Пример | Схема`), proof blocks, test-gap answers,
        counter-checks and commands belong to the README artifact and GitLab comments (validated by
-       `--validate`/`--quality`); they are NOT repeated in chat. In CHAT show compact operator cards
+       `--validate`/`--quality`); they are NOT repeated in chat. Only confirmed findings (`proven`) or
+       explicitly resolved questions (Статус `resolved|converted`, row references the H/Q ID) are
+       candidates here; `plausible`/weak/`arch-suspect`/`undecided` stay in §9a until resolved. In CHAT show compact operator cards
        for each candidate (TYPO/trivial — one line):
        - **ID + 🟡/🔴 важность + заголовок** — одна фраза простыми словами: что не так для
          продукта/пользователя.
@@ -618,6 +675,19 @@
        В чате нет сырых `file:line`, длинных proof-блоков, triage-пересказа, test-gap простыней и
        команд запуска — вместо них ссылка на раздел артефакта (и на комментарий GitLab после
        постинга). Полный proof-блок остаётся в README/GitLab и проверяется валидатором.
+    ---
+    9a. **Точки обсуждения [discussion points] — separate channel, never findings.** Compact table
+       `ID | Тип | Подозрение / вопрос | Факты (путь + символ) | Что проверить | Статус` in README/task
+       and summarized in chat before the Discussion Ask. IDs `H-NN`/`Q-NN`; `Тип` ∈ `hypothesis |
+       question | stop-point`; status `open | in-discussion | resolved | converted | dropped`; facts
+       name `file:line` + symbol (including unchanged nodes traced per `AX_CAUSE_TRACE_UNCHANGED`) and
+       what to check/owner. `n/a — <reason>` when none. Unresolved points are not posted/handed off.
+    ---
+    9b. **Решения обсуждения [discussion decisions].** Record what the operator decided in the
+       mandatory Discussion gate: which topics to deepen, which H/Q IDs are resolved/converted/dropped,
+       the explicit «к действиям» confirmation (even for a clean approve). This is the gate before the
+       separate Actions Ask; `--quality` requires this section filled after the Discussion gate
+       (`n/a — <reason>` allowed); `--validate` does not require it at synthesis.
     ---
     10. **Статус-бар [status bar] — mandatory, LAST line.** Standardized footer per `AX_MESSAGE_STATUS_BAR`: clickable `[ref](webUrl)` FIRST, then role, found/closed/open counts, pipeline/conflicts/DM, and the ONE canonical final-state token from `AX_REVIEW_COMPLETION_STATE` (`✅ ГОТОВО` / `⏳ ЖДЁМ РЕВЬЮЕРА` / `⏳ ЖДЁМ АВТОРА` / `⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ` / `🚀 ГОТОВ К МЕРЖУ` / `🔴 ОСТАЛОСЬ`). Never a bare repeated link or prose footer.
   </OutputFormat>
@@ -639,26 +709,32 @@
     - **needs an answer** — the reviewer is wrong, or it is a question / needs discussion → reply with text;
     - **agree** — the reviewer is right and the fix is clear → a 👍 reaction (`vcs-react`), no text.
 
-    Every point ALSO carries `STEP_4_DEFECT_PROOF` (`proven` / `plausible` / `refuted`, with the
-    path, trigger, counter-check and diagram when algorithmic/architectural) and
+    Every point is triaged through `STEP_4_DEFECT_PROOF` (`proven` / `plausible` / `refuted`,
+    with path, trigger, counter-check and diagram when algorithmic/architectural) and
     `STEP_5_ROOT_CAUSE_TRIAGE` (`point-fix` / `arch-suspect` / `undecided`, with the two hypotheses
-    and a locus for `arch-suspect`). The handoff tells the development agent the proof and the
-    hypothesis, never just the symptom — the agent must know whether it is fixing here or hunting a
-    cause one level up.
+    and a locus for `arch-suspect`). Only confirmed findings (`proven`) or explicitly resolved
+    questions (point status `resolved|converted`) go into `findings.md`/handoff;
+    `plausible`/weak/`arch-suspect`/`undecided` stay in `## Точки обсуждения` (H/Q-ID) until
+    resolved by the mandatory Discussion gate. The handoff tells the development agent the
+    confirmed proof and resolved cause hypothesis, never just the symptom — whether it is fixing
+    here or at the resolved owner locus one level up.
 
     Output — `INCLUDE_ONCE("author-handoff.directive.xml")`, Russian per `AX_OPERATOR_LANGUAGE`:
     1. The README/HISTORY artifacts and the canonical chat report are IDENTICAL to reviewer mode
-       (`OutputFormat` + `golden-chat-output.example.md`; diagrams/examples/API-DX included). Do not
-       replace the report with a short digest. The ONLY difference is finalization: author hands the
-       review results to the development agent and applies validated descriptions; reviewer posts
-       findings to GitLab and reports a stale description in the author DM.
-    2. Write `<reportsDir>/handoff/&lt;ref&gt;/{findings,response,descriptions}.md`; findings ↔ response
+       (`OutputFormat` + `golden-chat-output.example.md`; diagrams/examples/API-DX/points/decisions
+       included). Do not replace the report with a short digest. The ONLY difference is finalization:
+       after the mandatory Discussion gate (`AX_DISCUSSION_FIRST`, both roles), author hands only
+       confirmed findings/resolved questions to the development agent and applies validated
+       descriptions; reviewer posts confirmed findings to GitLab and reports a stale description in
+       the author DM. Unresolved H/Q points stay in `## Точки обсуждения`, not in handoff.
+    2. Write `<reportsDir>/handoff/&lt;ref&gt;/{findings,response,descriptions}.md` only after the
+       Discussion gate records «к действиям» in `## Решения обсуждения`; findings ↔ response
        cross-linked both ways. Round-based: an existing round is RESUMED, a new one is APPENDED —
        findings grow, statuses change only via the status-history table, the dev agent appends its
        answer as a new round. IDs are permanent, history is never rewritten.
     3. Descriptions are durable product/engineering documents validated by
        `inbox-review-plan --validate-description` before applying (`author-handoff IX_DescriptionRewrite`).
-    4. Ask options: ☑ передать результаты ревью агенту разработки (только если в `findings.md` есть
+    4. Ask options (Actions Ask, only after Discussion): ☑ передать результаты ревью агенту разработки (только если в `findings.md` есть
        открытые F-ID/действия; если всё закрыто — не предлагать handoff и не печатать
        review-results block) · ☑ применить описания MR (сразу, без preview; только после
        `--validate-description`; `--dry-run` только по явной просьбе) · ☐ опубликовать

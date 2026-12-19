@@ -74,6 +74,8 @@ function taskContent(
     verdict?: string;
     candidatesRow?: string;
     mermaidBlock?: string;
+    examples?: string;
+    discussionPoints?: string;
   } = {}
 ): string {
   const {
@@ -86,6 +88,7 @@ function taskContent(
     candidatesRow = '| C1 | foo.ts | 10 | пример проблемы | NAT | suggestion | minor | point-fix | — | proven | foo.ts:10 | defect-path |',
     mermaidBlock = '\n```mermaid\nflowchart LR\n  A --> B\n```',
     examples = 'n/a — поведенческих изменений нет.',
+    discussionPoints = 'n/a — точек обсуждения нет.',
   } = opts;
 
   return `---
@@ -124,6 +127,10 @@ n/a — архитектурных проблем нет.
 ## Примеры
 
 ${examples}
+
+## Точки обсуждения
+
+${discussionPoints}
 
 ## Находки
 
@@ -167,6 +174,10 @@ createdAt: 2026-01-01T00:00:00.000Z
 // filled-stage README gate). Tests that probe the gate override this via `readme`.
 const VALID_README = `# Review Report
 
+## Фактура MR
+
+Задача: небольшой MR без архитектурных изменений.
+
 ## Обзор
 
 Небольшой MR.
@@ -194,6 +205,14 @@ n/a — тривиально
 
 n/a — прироста нет.
 
+## Точки обсуждения
+
+n/a — точек обсуждения нет.
+
+## Решения обсуждения
+
+Оператор подтвердил: к действиям без углубления.
+
 ## Исследование
 
 n/a — ресерч не проводился.
@@ -211,6 +230,25 @@ n/a — ресерч не проводился.
 нет
 `;
 
+const VALID_RESEARCH = `# Исследование — group/project!1
+
+## Фактура MR
+
+Задача: небольшой MR без архитектурных изменений.
+
+## Темы ресерча
+
+n/a — тем для ресерча нет.
+
+## Решение оператора
+
+n/a — ресерч не требовался.
+
+## Результаты
+
+n/a — ресерч не проводился.
+`;
+
 function setupReportDir(
   taskOverrides: Parameters<typeof taskContent>[0] = {},
   planHeadSha = 'abc1234',
@@ -223,6 +261,7 @@ function setupReportDir(
   writeFileSync(taskPath, taskContent(taskOverrides));
   const readmePath = join(dir, 'README.md');
   if (readme !== null) writeFileSync(readmePath, readme);
+  writeFileSync(join(dir, 'research.md'), VALID_RESEARCH);
   return { dir, taskPath, readmePath };
 }
 
@@ -668,6 +707,45 @@ describe('inbox-review-plan --scaffold', () => {
 
       const unchangedContent = readFileSync(taskPath, 'utf8');
       assert.strictEqual(unchangedContent, filledContent);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('scaffold writes research.md and task ## Точки обсуждения template', () => {
+    const repo = makeGitRepo('research-template');
+    const stateDir = mkdtempSync(join(tmpdir(), 'inbox-scaffold-'));
+    try {
+      writeFileSync(join(repo, 'foo.ts'), 'export const b = 1;\n');
+      commitAll(repo, 'base');
+      writeFileSync(join(repo, 'foo.ts'), 'export const b = 2;\n');
+      commitAll(repo, 'change');
+
+      const r = runPlan([
+        '--scaffold',
+        '--path',
+        repo,
+        '--base',
+        'HEAD~1',
+        '--ref',
+        'group/project!13',
+        '--state-dir',
+        stateDir,
+      ]);
+      assert.strictEqual(r.status, 0, r.stderr);
+      const result = JSON.parse(r.stdout.trim());
+      const mrDir = dirname(result.plan);
+      const research = readFileSync(join(mrDir, 'research.md'), 'utf8');
+      assert.match(research, /## Фактура MR/);
+      assert.match(research, /## Темы ресерча/);
+      assert.match(research, /## Решение оператора/);
+      const task = readFileSync(result.tasks[0], 'utf8');
+      assert.match(task, /## Точки обсуждения/);
+      assert.match(
+        task,
+        /\| ID \| Тип \| Подозрение \/ вопрос \| Факты \(путь \+ символ\) \| Что проверить \| Статус \|/
+      );
     } finally {
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
@@ -1327,6 +1405,10 @@ n/a — архитектурных проблем нет.
 
 n/a — примеров нет.
 
+## Точки обсуждения
+
+n/a — точек обсуждения нет.
+
 ## Находки
 
 Найдено 0 проблем.
@@ -1352,6 +1434,7 @@ function setupConformanceDir(conformance: string): string {
   writeFileSync(join(dir, 'PLAN.md'), planContent());
   writeFileSync(join(dir, 'tasks', 'architecture.task.md'), conformanceTask(conformance));
   writeFileSync(join(dir, 'README.md'), VALID_README);
+  writeFileSync(join(dir, 'research.md'), VALID_RESEARCH);
   return dir;
 }
 
@@ -1468,6 +1551,10 @@ ${removedTests}
 
 n/a — примеров нет.
 
+## Точки обсуждения
+
+n/a — точек обсуждения нет.
+
 ## Находки
 
 Найдено 0 проблем.
@@ -1500,6 +1587,7 @@ function setupTestsReportDir(
     testsTaskContent(reachability, 'verification', gap, removedTests)
   );
   writeFileSync(join(dir, 'README.md'), VALID_README);
+  writeFileSync(join(dir, 'research.md'), VALID_RESEARCH);
   return dir;
 }
 
@@ -1725,6 +1813,208 @@ n/a — публичный API не менялся.
       assert.notStrictEqual(r.status, 0);
       const result = JSON.parse(r.stdout.trim());
       assert.ok(result.errors.some((e: { error: string }) => /API\/DX/.test(e.error)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('inbox-review-plan --validate research and discussion gates', () => {
+  const POINTS_HEADER =
+    '| ID | Тип | Подозрение / вопрос | Факты (путь + символ) | Что проверить | Статус |';
+  const POINTS_SEP = '| --- | --- | --- | --- | --- | --- |';
+  const TOPICS_HEADER =
+    '| Тема | Из каких фактов / узлов следует | Что ищем | Зачем | Решение оператора |';
+  const TOPICS_SEP = '| --- | --- | --- | --- | --- |';
+
+  it('empty task Точки обсуждения → validation error', () => {
+    const { dir } = setupReportDir({ discussionPoints: '' });
+    try {
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) => /## Точки обсуждения is empty/.test(e.error))
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('header-only points table → explicit no-rows error; filled row → valid', () => {
+    const empty = setupReportDir({ discussionPoints: `${POINTS_HEADER}\n${POINTS_SEP}` });
+    try {
+      const r = runValidate(empty.dir);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) => /table has no rows/.test(e.error)),
+        JSON.stringify(result)
+      );
+    } finally {
+      rmSync(empty.dir, { recursive: true, force: true });
+    }
+    const good = setupReportDir({
+      discussionPoints: `${POINTS_HEADER}\n${POINTS_SEP}\n| H-01 | hypothesis | причина может быть выше | foo.ts:10 foo | проверить владельца | open |`,
+    });
+    try {
+      const r = runValidate(good.dir);
+      assert.strictEqual(r.status, 0, r.stdout);
+    } finally {
+      rmSync(good.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('invalid point type/status/facts anchor → errors', () => {
+    const { dir } = setupReportDir({
+      discussionPoints: `${POINTS_HEADER}\n${POINTS_SEP}\n| X-1 | guess | подозрение | без якоря | проверить | maybe |`,
+    });
+    try {
+      const r = runValidate(dir);
+      const result = JSON.parse(r.stdout.trim());
+      for (const re of [
+        /invalid ID/,
+        /invalid Тип/,
+        /real file\.ext:line anchor/,
+        /invalid Статус/,
+      ]) {
+        assert.ok(
+          result.errors.some((e: { error: string }) => re.test(e.error)),
+          `${re} in ${JSON.stringify(result.errors)}`
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('point ID prefix must match type; facts require a code symbol beside the anchor', () => {
+    const { dir } = setupReportDir({
+      discussionPoints: `${POINTS_HEADER}\n${POINTS_SEP}\n| H-01 | question | подозрение | foo.ts:10 | проверить | open |\n| Q-01 | hypothesis | вопрос | foo.ts:10 foo | проверить | open |`,
+    });
+    try {
+      const r = runValidate(dir);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) => /H-NN requires Тип=hypothesis/.test(e.error)),
+        JSON.stringify(result)
+      );
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /Q-NN requires Тип=question\|stop-point/.test(e.error)
+        ),
+        JSON.stringify(result)
+      );
+      assert.ok(
+        result.errors.some((e: { error: string }) => /anchor and a code symbol/.test(e.error)),
+        JSON.stringify(result)
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('plausible candidate requires resolved/converted discussion-point reference', () => {
+    const unresolved = setupReportDir({
+      discussionPoints: `${POINTS_HEADER}\n${POINTS_SEP}\n| H-01 | hypothesis | причина выше | foo.ts:10 foo | проверить | open |`,
+      candidatesRow:
+        '| C1 | foo.ts | 10 | проблема | NAT | suggestion | major | point-fix | — | plausible | foo.ts:10 | defect-path |',
+    });
+    try {
+      const r = runValidate(unresolved.dir);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /resolved or converted ID from ## Точки обсуждения/.test(e.error)
+        ),
+        JSON.stringify(result)
+      );
+    } finally {
+      rmSync(unresolved.dir, { recursive: true, force: true });
+    }
+    const resolved = setupReportDir({
+      discussionPoints: `${POINTS_HEADER}\n${POINTS_SEP}\n| H-01 | hypothesis | причина выше | foo.ts:10 foo | проверить | resolved |`,
+      candidatesRow:
+        '| C1 | foo.ts | 10 | [H-01] проблема | NAT | suggestion | major | point-fix | — | plausible | foo.ts:10 | defect-path |',
+    });
+    try {
+      const r = runValidate(resolved.dir);
+      assert.strictEqual(r.status, 0, r.stdout);
+    } finally {
+      rmSync(resolved.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('README + research.md hard gates: missing sections/artifact and selected topic with n/a results fail', () => {
+    const { dir, readmePath } = setupReportDir();
+    try {
+      const readme = readFileSync(readmePath, 'utf8')
+        .replace(/## Фактура MR[\s\S]*?## Обзор/, '## Обзор')
+        .replace(/## Точки обсуждения[\s\S]*?## Решения обсуждения/, '## Решения обсуждения')
+        .replace(/## Решения обсуждения[\s\S]*?## Исследование/, '## Исследование');
+      writeFileSync(readmePath, readme);
+      rmSync(join(dir, 'research.md'));
+      const r = runValidate(dir);
+      const result = JSON.parse(r.stdout.trim());
+      for (const re of [
+        /## Фактура MR is empty/,
+        /## Точки обсуждения is empty/,
+        /research\.md missing/,
+      ]) {
+        assert.ok(
+          result.errors.some((e: { error: string }) => re.test(e.error)),
+          `${re} in ${JSON.stringify(result.errors)}`
+        );
+      }
+
+      writeFileSync(join(dir, 'README.md'), VALID_README);
+      writeFileSync(
+        join(dir, 'research.md'),
+        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\nn/a — не проводился.\n`
+      );
+      const r2 = runValidate(dir);
+      const result2 = JSON.parse(r2.stdout.trim());
+      assert.ok(
+        result2.errors.some((e: { error: string }) =>
+          /## Результаты cannot be n\/a when at least one topic is selected/.test(e.error)
+        ),
+        JSON.stringify(result2)
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('README candidates row with plausible/arch-suspect requires resolved/converted H/Q reference', () => {
+    const readme = VALID_README.replace(
+      '## Кандидаты\n\nнет',
+      `## Кандидаты\n\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| C1 | foo.ts | 10 | проблема | NAT | new-line-comment | major | point-fix | — | plausible |`
+    );
+    const { dir } = setupReportDir({}, 'abc1234', readme);
+    try {
+      const r = runValidate(dir);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) =>
+          /README ## Кандидаты: plausible\/arch-suspect\/undecided row must reference a resolved or converted ID/.test(
+            e.error
+          )
+        ),
+        JSON.stringify(result)
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('research.md with grounded topic + selected result → passes', () => {
+    const { dir } = setupReportDir();
+    try {
+      writeFileSync(
+        join(dir, 'research.md'),
+        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\n### T-01\n\n- Что нашли: практика X — https://example.com (2026).\n`
+      );
+      const r = runValidate(dir);
+      assert.strictEqual(r.status, 0, r.stdout);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

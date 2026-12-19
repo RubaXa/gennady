@@ -62,7 +62,7 @@
          scenario and assertions, not weaker). A moved/renamed equivalent is `equivalent` only after
          proving coverage parity.
       4. **Operator approval is mandatory even for a justified change.** Put every deleted/significantly
-         modified test into the finalization Ask / decision block with `file/test`, covered
+         modified test into the Actions Ask after Discussion / decision block with `file/test`, covered
          functionality, reason, and restore/approve choice; record the operator decision. Never
          auto-approve. Operator rejects → restore/keep coverage. Do not approve while a test change is
          `red-flag-pending` or `lost-coverage` without an equivalent test.
@@ -147,7 +147,7 @@
        a red flag (`TEST`, at least `major`) — never silently accept green CI. Trace what the
        original test covered from the base revision and spec graph; no explanation + lost coverage →
        restore or add an equivalent test; even justified → operator approval is MANDATORY in the
-       finalization Ask; rejected → restore coverage. Do not approve while a relevant test change is
+       Actions Ask after Discussion; rejected → restore coverage. Do not approve while a relevant test change is
        `pending` / `lost-coverage` without an equivalent replacement.
   </Checks>
 

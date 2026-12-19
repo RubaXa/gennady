@@ -29,9 +29,13 @@
     <Axiom id="AX_NEW_FINDINGS_TRIAGE">
       Any NEW issue found in the delta passes `arch-interrogation STEP_4_DEFECT_PROOF` first (path + trigger +
       counter-check, `proven`/`plausible`/`refuted`) and then `arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE` from
-      `arch-interrogation` (`point-fix` / `arch-suspect` + locus). A fix that closes a remark by
-      patching the symptom while the higher-level cause remains is reported as `arch-suspect`, not as
-      resolved. An issue without a proof path is not a finding — it is an open question at most.
+      `arch-interrogation` (`point-fix` / `arch-suspect` + locus). Only `proven` findings become report
+      candidates/actions; `plausible`/weak/`arch-suspect`/`undecided` go to the report
+      `## Точки обсуждения` (H/Q-ID, facts path+symbol, what to check) and are not posted/replied
+      until resolved or converted in the mandatory Discussion gate (`AX_DISCUSSION_FIRST`). A fix
+      that closes a remark by patching the symptom while the higher-level cause remains is reported
+      as a discussion point/`arch-suspect` until resolved, not as closed. An issue without a proof
+      path is not a finding — it is a discussion point (H/Q) at most.
     </Axiom>
 
     <Axiom id="AX_CHANGESET_AS_TRUTH">
@@ -43,21 +47,23 @@
     </Axiom>
 
     <Axiom id="AX_PURE_FORMATTING_SKIP">
-      If all changes in `newCommits` are formatting-only (zero semantic delta — only whitespace, indentation, line breaks, linter auto-fix), skip analysis and report "только форматирование" → suggest approve.
+      If all changes in `newCommits` are formatting-only (zero semantic delta — only whitespace, indentation, line breaks, linter auto-fix), skip deep analysis and report "только форматирование"; still complete the mandatory short Discussion gate (`AX_DISCUSSION_FIRST`: record fact/«к действиям» in `## Решения обсуждения`) and then the Actions Ask → DM gate before any approve. Never approve directly from this axiom.
     </Axiom>
 
     <Axiom id="AX_APPROVAL_RESTORE">
       When `myApprovalReset == true` (I had approved this MR and a later push dropped my approval) AND
       the delta since my approval introduces NO new functionality — it is only a merge of the target
       branch into the MR, formatting/whitespace, comments, or another non-behavioral change — then
-      pass the DM gate first (`AX_DM_GATE`: show the summary proposal + Ask or print the explicit
-      skip line), then RESTORE my approval automatically: `vcs-approve --url &lt;webUrl&gt;`, WITHOUT the
-      finalization Ask. I already agreed to this exact state; the reset was mechanical, so restoring
-      it is not a new decision. Still report, briefly, what changed and that the approval was
-      restored. This is the ONE operator-authorized exception to the mandatory finalization Ask (it
-      does NOT bypass the DM gate). If the delta introduces ANY new functionality or behavioral code
-      change, or the triviality is uncertain — do NOT auto-approve: run the normal update analysis
-      and go through the Ask.
+      complete the mandatory short Discussion gate (`AX_DISCUSSION_FIRST`: record fact/points and
+      confirm «к действиям» in `## Решения обсуждения`; a short confirm suffices since the delta has
+      no new behavior), pass the DM gate (`AX_DM_GATE`: show the summary proposal + Ask or print the
+      explicit skip line), then RESTORE my approval automatically: `vcs-approve --url &lt;webUrl&gt;`,
+      WITHOUT the Actions Ask. I already agreed to this exact state; the reset was mechanical, so
+      restoring it is not a new decision. Still record the fact/discussion result and report, briefly,
+      what changed and that the approval was restored. This is the ONE operator-authorized exception
+      to the mandatory Actions Ask (it does NOT bypass the Discussion gate or the DM gate). If the
+      delta introduces ANY new functionality or behavioral code change, or the triviality is
+      uncertain — do NOT auto-approve: run the normal update analysis and go through the Ask.
     </Axiom>
 
     <Axiom id="AX_OPERATOR_LANGUAGE">
@@ -83,7 +89,7 @@
       `myDiscussions` has no threads/drafts BUT I am in `approvedBy` (my prior review was an approve without remarks) → skip thread cross-reference, proceed with new-commits-only analysis: scan changed files for new issues (critical probes only: SEC, NAT, BIZ, TYPO). No threads AND not in `approvedBy` → `H_NO_MY_REVIEW` (see AX_NO_MY_REVIEW_FALLBACK), never proceed.
     </Rule>
     <Rule id="ALL_RESOLVED_NO_NEW_ISSUES">
-      All my prior threads are resolved AND no new issues found in `newCommits` → suggest approve.
+      All my prior threads are resolved AND no new proven issues found in `newCommits` AND no open H/Q discussion points await operator discussion → mandatory Discussion gate (`AX_DISCUSSION_FIRST`) → Actions Ask → DM gate (`AX_DM_GATE`); approve only by operator consent.
     </Rule>
   </DecisionRules>
 
@@ -106,8 +112,8 @@
            - `kind == "fast_forward"` → proceed.
         2. Build a map from `changeset.files`: file path → { status, plus, minus }.
         3. Classify the change nature:
-           - ALL files have zero semantic delta (formatting-only) → `AX_PURE_FORMATTING_SKIP` → report "только форматирование" + suggest approve, stop.
-           - `myApprovalReset == true` AND the delta introduces NO new functionality (merge of target branch / formatting / comments / non-behavioral only) → `AX_APPROVAL_RESTORE`: pass the DM gate (`AX_DM_GATE`: show the proposal/skip line; no finalization Ask), restore approval automatically (`vcs-approve --url &lt;webUrl&gt;`), report the restore in one line, STOP.
+           - `myApprovalReset == true` AND the delta introduces NO new functionality (merge of target branch / formatting / comments / non-behavioral only) → `AX_APPROVAL_RESTORE` takes priority: complete short Discussion gate (record fact/points + «к действиям»), pass the DM gate (`AX_DM_GATE`: show the proposal/skip line; no Actions Ask), restore approval automatically (`vcs-approve --url &lt;webUrl&gt;`), report the restore in one line, STOP.
+           - ALL files have zero semantic delta (formatting-only, not approval-reset) → `AX_PURE_FORMATTING_SKIP` → report "только форматирование" + complete the mandatory short Discussion gate (`## Решения обсуждения`), then Actions Ask/DM before approve; stop direct approve.
            - Otherwise → proceed to STEP_2.
         4. Collect changed files grouped by category (code, tests, docs, config, assets).
       </Action>
@@ -134,10 +140,10 @@
     <Step id="STEP_3_DECIDE">
       <Goal>Make the final decision and report to operator.</Goal>
       <Action>
-        1. Scan new commits for NEW issues on changed files. Apply critical probes from `code-interrogation` lite: SEC (security-sensitive path/auth), NAT (native/stdlib analog misuse), BIZ (business-logic drift), TYPO (obvious typo/error). Do NOT run the full battery — only quick, high-signal checks. Every new issue must carry a proof path (`file:line → … → symptom`) and a proof verdict (`proven` / `plausible`); without a path it is an open question, not a finding.
+        1. Scan new commits for NEW issues on changed files. Apply critical probes from `code-interrogation` lite: SEC (security-sensitive path/auth), NAT (native/stdlib analog misuse), BIZ (business-logic drift), TYPO (obvious typo/error). Do NOT run the full battery — only quick, high-signal checks. Every new issue carries a proof path (`file:line → … → symptom`) and proof verdict: `proven` findings go to the report and (after the mandatory Discussion gate and operator consent) the reply list; `plausible`/weak/`arch-suspect`/`undecided` go to `## Точки обсуждения` (H/Q-ID, facts path+symbol, what to check) and are not replied/posted until resolved/converted; without a path it is a discussion point, not a finding.
         2. Assemble the result:
-            - ALL my prior threads marked for resolve AND no new issues found → suggest approve: `vcs-approve --url &lt;webUrl&gt;`.
-           - Some threads need reply OR new issues found → prepare reply list. Unresolved threads stay open.
+            - ALL my prior threads marked for resolve AND no new `proven` issues found AND no open discussion points awaiting operator discussion → Discussion gate → Actions Ask → DM gate (`AX_DM_GATE`) → suggest/execute approve per operator consent (`vcs-approve --url &lt;webUrl&gt;`).
+           - Some threads need reply OR new proven issues found OR discussion points await the operator → prepare the Discussion block (compact фактура + findings + `## Точки обсуждения` + topics); only after the operator chooses «к действиям» prepare the reply list. Unresolved threads and unresolved H/Q points stay open (not posted).
         3. Report to operator (in chat, Russian), following the canonical skeleton + icons
            (`AX_CHAT_ICON_STANDARD`, `golden-chat-output.example.md` «Стандартные иконки»).
            Визуальный медиум — адаптивный по `AX_VISUAL_TRANSPORT` (доступный desktop visual tool или
@@ -156,8 +162,8 @@
              | Thread | Файл | Моё замечание | Вердикт |
              |--------|------|---------------|---------|
              | (discussionId/link) | file.ts:42 | краткая суть | ✅ resolved (fix found) / ✅ resolved (код удалён) / ❌ reply (fix не найден) |
-           - **New issues:** if any — list with file, line, problem, proof path, proof verdict, kind.
-           - **Decision:** approve / reply-needed / error.
+           - **New issues:** if any — only `proven` findings with file, line, problem, proof path, proof verdict, kind; unproven points belong in `## Точки обсуждения` and are reported as awaiting discussion.
+           - **Decision:** approve / reply-needed / error; no posting before the Discussion gate and operator consent.
         4. Do NOT post anything — the skill's Ask-gate controls posting. This directive only produces the report and recommendations.
       </Action>
     </Step>

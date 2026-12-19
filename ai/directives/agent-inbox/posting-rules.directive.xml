@@ -182,7 +182,7 @@
 
   <IssueDefer>
     For each finding or cluster the operator may choose `issue` instead of `thread` — offered in the
-    finalization Ask, never decided silently:
+    Actions Ask after the Discussion gate, never decided silently:
     - **GitLab:** `glab issue create -R <group/project> --title "<short finding>"
       --description "<finding + proof block + diagrams + patch link>"`.
     - **GitHub:** `gh issue create -R <owner/repo> --title … --body …`.
@@ -329,12 +329,16 @@
   </CandidateTagging>
 
   <Axiom id="AX_POSTING_ROOT_CAUSE_TAG">
-    The root-cause triage (`AX_ROOT_CAUSE_TRIAGE`, arch-interrogation §9) is NOT restated in full in a
-    posted comment. Only `arch-suspect` gets ONE closing line after the finding:
-    «Похоже, корень выше этого места: `<locus>`. Проверить: <одна проверка>.» — so the author knows a
-    local patch may mask the cause. `point-fix` posts WITHOUT any triage line (silence means local);
-    `undecided` posts with «Не уверен, локально ли: <чего не хватает>.» TYPO/suggestion never carries
-    a tag. The full two-hypothesis argument stays in README/findings.md, not in the thread.
+    Only confirmed findings (`proven`) or resolved/converted discussion points (Статус
+    `resolved|converted`, candidate row references the H/Q ID) may be posted; an unresolved
+    `plausible`/weak/`arch-suspect`/`undecided` point stays in `## Точки обсуждения` and is never
+    posted. For a postable candidate, the root-cause triage (`AX_ROOT_CAUSE_TRIAGE`,
+    arch-interrogation §9) is NOT restated in full in a posted comment. Only `arch-suspect` gets ONE
+    closing line after the finding: «Похоже, корень выше этого места: `<locus>`. Проверить: <одна
+    проверка>.» — so the author knows a local patch may mask the cause. `point-fix` posts WITHOUT any
+    triage line (silence means local); `undecided` (only when resolved/converted by the operator)
+    posts with «Не уверен, локально ли: <чего не хватает>.» TYPO/suggestion never carries a tag.
+    The full two-hypothesis argument stays in README/findings.md, not in the thread.
   </Axiom>
 
   <VcsReplySyntax>

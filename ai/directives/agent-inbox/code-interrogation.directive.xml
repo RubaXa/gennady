@@ -13,21 +13,29 @@
     Skip everything the project's compiler / type-checker / linter / formatter already enforces (determine the tools from the repository configs). Raise only
     logical and architectural judgements tools cannot make: WHY a literal is (or is not) a constant,
     WHY a dependency is global, whether the code is testable, whether it serves the business goal.
-    Scope strictly to the diff. One `flag` = one real problem, attached to a finding ID (E/R/Q) in
-    the parent directive — never a parallel report. If a probe is inconclusive, say so; do not invent.
+    Style/NIT remarks are scoped strictly to the diff; never raise cosmetic remarks on untouched
+    code. Behavioral/root-cause tracing is different: when a changed symptom may be a consequence of
+    an unchanged node/mechanism, follow the call/data/mechanism chain into neighboring/unchanged
+    nodes to the owner (`AX_CAUSE_TRACE_UNCHANGED`), record `path:line` + symbol + owner. One `flag` =
+    one real problem, attached to a finding ID (E/R/Q or H/Q point) in the parent directive — never a
+    parallel report. If a probe is inconclusive, say so; do not invent.
     When `security-interrogation.directive.xml` participates in the same review, security findings
     are raised THERE — the `SEC` probe below defers to that battery (no double-flagging).
     Every flag is a candidate for `arch-interrogation STEP_4_DEFECT_PROOF` (path + trigger + counter-check) and then
     `arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE` (local vs one level up): a local code smell may be a symptom of a
-    boundary or contract one level up; never present it as an obvious local patch.
+    boundary or contract one level up; never present it as an obvious local patch. Confirmed/proven
+    findings become candidates; `plausible`/unproven/weak flags go to `## Точки обсуждения` (H/Q-ID,
+    facts path+symbol, what to check) until resolved by proof or operator discussion.
   </ScopeGuard>
 
   <ProofRequired>
     A `flagged` probe is not ready for the candidate table until it carries a one-line proof skeleton:
     `Путь: file:line → … → симптом` · `Доказательство: proven|plausible` · `Контрпроверка: <what was
-    searched and why it does not save the code>`. No skeleton → do NOT report the flag. A probe that
-    cannot build the full path and finds no counter-evidence is `plausible` with the missing hop named
-    — never a silent claim and never a blocker. A probe whose counter-check succeeds is `refuted` and
+    searched and why it does not save the code>`. The path may include unchanged neighboring nodes
+    implicated by the symptom (mark them; `AX_CAUSE_TRACE_UNCHANGED`). No skeleton → do NOT report the
+    flag. A probe that cannot build the full path and finds no counter-evidence is `plausible` with the
+    missing hop named — never a silent claim, never a blocker, and never a candidate/post directly:
+    record it in `## Точки обсуждения` (H/Q). A probe whose counter-check succeeds is `refuted` and
     is dropped (or becomes a `correction-reply` when it refutes someone else's thread).
   </ProofRequired>
 
@@ -47,8 +55,8 @@
     | `SEC`    | Недоверенный вход (юзер/сеть/файл) валидируется? секрет в коде/логе? инъекция (SQL/shell/path)? | Есть вектор; строгость оценивать через бизнес-цель — что и зачем защищаем |
     | `BIZ`    | Понятна ли из MR бизнес-цель и служит ли ей код? | Цель НЕ ясна из описания → не угадывать: кандидат «попросить автора дописать цель». Код расходится с заявленной целью |
     | `TYPO`   | Есть ли в изменённых строках опечатки? Проверить текст сообщений, комментариев, строковых литералов. | Найдена вероятная опечатка → suggestion-кандидат: line-comment с suggestion-блоком целевой VCS (синтаксис — posting-rules §suggestion), новый текст строки внутри |
-    | `DUP`    | Прогони `gennady dup-check`; нет ли нового копипаста в изменённых строках и дублей с существующим кодом? | Новый дубль в добавленных строках → находка `major` (крупный/смысловой — `blocker`); дубль, существовавший до MR, → техдолг, не блокер |
-    | `SLOC`   | Если SLOC прирос — зачем? Назови **ID узла** `spec.task.md ## Граф сценариев` (достижим от точки входа, обязателен, не `[[synthetic]]`). Нельзя ли рефакторингом без прироста? | Рост SLOC/новое ветвление без названного ID узла или без обоснования → находка `major` |
+    | `DUP`    | Прогони `gennady dup-check`; нет ли нового копипаста в изменённых строках и дублей механизма/логики с существующим кодом (включая неизменённые соседние узлы)? | Новый дубль в добавленных строках или параллельный механизм/правило вместо существующего → находка `major` (крупный/смысловой — `blocker`); укажи аналог `path:line` + символ; дубль, существовавший до MR, → техдолг, не блокер |
+    | `SLOC`   | Если SLOC прирос — зачем? Назови **ID узла** `spec.task.md ## Граф сценариев` (достижим от точки входа, обязателен, не `[[synthetic]]`). Нельзя ли рефакторингом/переиспользованием существующего механизма (в т.ч. в неизменённом узле) без прироста? | Рост SLOC/новое ветвление без названного ID узла или без обоснования → находка `major`; если причина в неизменённом механизме — трассируй владельца (`AX_CAUSE_TRACE_UNCHANGED`) и зафиксируй |
     | `ORPHAN` | У нового или изменённого экспорта, параметра или флага есть продуктовый потребитель? Кто зовёт это, кроме тестов? | Единственный потребитель — тест-файл, либо seam/флаг добавлен только чтобы подменить поведение в тесте → находка `major`: код обслуживает синтетический тест. Доказательство — перечень потребителей `path:line` |
     | `SPEC`   | Изменён ли спек/JSDoc/контракт в этом MR? Если код изменён, а спек/контракт — нет, вероятно устарел документ, а не код. | Код расходится с не затронутым спеком/контрактом → `SPEC` drift (обновить документ), не дефект кода; дефект кода — только если спека менялась здесь или MR требует прежнее поведение |
   </Probes>
@@ -110,10 +118,12 @@
   </WebSearchGuard>
 
   <Output>
-    Каждый flag — кандидат в таблицу §9 основной директивы, код пробы в колонке «Ось»
+    Каждый flag — кандидат в таблицу §9 основной директивы только если он `proven` или решённый
+    вопрос (`resolved|converted`, со ссылкой на H/Q-ID); иначе он идёт в `## Точки обсуждения`
+    (H/Q, факты path+symbol, что проверить). Код пробы — в колонке «Ось»
     (`NAT`/`IDIOM`/`LIT`/`DEP`/`GLOBAL`/`TEST`/`SEC`/`BIZ`/`LOG`/`TYPO`/`DUP`/`SLOC`/`SPEC`). `BIZ`-неясность даёт ОДИН кандидат
     уровня MR («попросить автора описать бизнес-цель»), а не шум на каждую сущность. `TYPO` и любая
-    другая точная механическая правка с известным итогом → кандидат `kind: suggestion` (line-comment с fenced-блоком ```suggestion:-0+0, новый текст внутри — формат posting-rules §suggestion), не проза. Отдельного отчёта нет — пробы кормят карточки сущностей и таблицу
+    другая точная механическая правка с известным итогом → кандидат `kind: suggestion` (line-comment с fenced-блоком ```suggestion:-0+0, новый текст внутри — формат posting-rules §suggestion), не проза. Отдельного отчёта нет — пробы кормят карточки сущностей, `## Точки обсуждения` и таблицу
     кандидатов arch-interrogation. Каждый flag несёт proof-скелет из `<ProofRequired>`; без него он
     не становится кандидатом. `DUP`/`SLOC` дополнительно заполняют `## Дубли` и `## Обоснование объёма`
     (см. `<DuplicationAndVolume>`) — эти секции обязательны, пустые держат approve закрытым.
