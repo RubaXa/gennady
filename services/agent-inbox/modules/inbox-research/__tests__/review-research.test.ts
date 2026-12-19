@@ -462,6 +462,92 @@ ${baseLine}
     });
   });
 
+  it('ingests legacy top-level topic sections and keeps source nodes unique per URL', () => {
+    withRoot((root) => {
+      const reportDir = mkdtempSync(join(tmpdir(), 'review-research-legacy-'));
+      try {
+        const researchPath = join(reportDir, 'research.md');
+        writeFileSync(
+          researchPath,
+          `## T-01. Надёжность кэша
+
+- Что нашли: Инкрементальный кэш ломается на смене props Child.
+- Применимость к MR: Проверить инвалидацию.
+### Источники (2)
+1. https://github.com/org/repo-one
+2. https://github.com/org/repo-two
+
+## T-02 — Второй вопрос
+
+- Что нашли: Ответ второй — https://example.org/other.
+- Открытые вопросы: нет.
+`
+        );
+        const result = ingestResearchFile(root, researchPath, {
+          ref: 'group/project!5',
+          reportDir,
+        });
+        assert.equal(result.action, 'ingested');
+        assert.equal(result.sources, 3);
+        assert.equal(result.ids.length, 5);
+        assert.equal(validateResearchVault(root).ok, true);
+        const case1 = showResearchNote(root, 'CASE-0001').note!;
+        assert.equal(case1.title, 'Research group/project!5 — Надёжность кэша');
+        assert.ok(case1.summary.includes('Инкрементальный кэш'));
+        assert.ok(case1.summary !== '####');
+        const sourceTitles = result.ids
+          .filter((id) => id.startsWith('SRC-'))
+          .map((id) => showResearchNote(root, id).note!.title);
+        assert.equal(new Set(sourceTitles).size, 3);
+        assert.equal(case1.relations.filter((r) => r.rel === 'cites').length, 2);
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('handles heading-style findings without treating headings as summary values', () => {
+    withRoot((root) => {
+      const reportDir = mkdtempSync(join(tmpdir(), 'review-research-heading-'));
+      try {
+        const researchPath = join(reportDir, 'research.md');
+        writeFileSync(
+          researchPath,
+          `# Исследование — group/project!6
+
+## Результаты
+
+### T-01. Надёжность кэша
+
+#### Что нашли
+
+Текст находки без маркированного списка и http-ссылок.
+
+#### Альтернативы и риски
+
+Текст рисков.
+
+#### Открытые вопросы
+
+Текст вопросов.
+`
+        );
+        const result = ingestResearchFile(root, researchPath, {
+          ref: 'group/project!6',
+          reportDir,
+        });
+        assert.equal(result.action, 'ingested');
+        assert.equal(validateResearchVault(root).ok, true);
+        const note = showResearchNote(root, 'CASE-0001').note!;
+        assert.equal(note.title, 'Research group/project!6 — Надёжность кэша');
+        assert.ok(note.summary.includes('Текст находки'));
+        assert.ok(!note.body.includes('\n####\n'));
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
+    });
+  });
+
   it('imports existing markdown research artifacts as case nodes', () => {
     withRoot((root) => {
       const dir = mkdtempSync(join(tmpdir(), 'review-research-import-'));

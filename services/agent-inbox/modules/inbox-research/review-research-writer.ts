@@ -247,6 +247,13 @@ function findExisting(
     const hit = notes.find((n) => n.id === input.id);
     return hit ? { note: hit, by: 'id' } : null;
   }
+  const urls = new Set((input.sources ?? []).map((s) => s.url).filter(Boolean));
+  if ((input.type === 'source' || normalized?.type === 'source') && urls.size > 0) {
+    const byUrl = notes.find(
+      (n) => n.type === 'source' && n.sources.some((s) => s.url && urls.has(s.url))
+    );
+    return byUrl ? { note: byUrl, by: 'source-url' } : null;
+  }
   const titleKey = normalizeKey(input.title ?? '');
   if (titleKey) {
     const byAlias = notes.find((n) => {
@@ -256,13 +263,6 @@ function findExisting(
       );
     });
     if (byAlias) return { note: byAlias, by: 'title/alias' };
-  }
-  const urls = new Set((input.sources ?? []).map((s) => s.url).filter(Boolean));
-  if (urls.size > 0 && normalized?.type === 'source') {
-    const byUrl = notes.find(
-      (n) => n.type === 'source' && n.sources.some((s) => s.url && urls.has(s.url))
-    );
-    if (byUrl) return { note: byUrl, by: 'source-url' };
   }
   return null;
 }
@@ -538,7 +538,7 @@ function parseResearchTopics(markdown: string): Map<string, TopicRow> {
       .map((c) => c.trim());
     if (cells.length < 2) continue;
     const topic = cells[0]!.replace(/`/g, '').trim();
-    const m = /^(T-\d+)\b[\s—:-]*(.*)$/i.exec(topic);
+    const m = /^(T-\d+)\b[\s—–:.-]*(.*)$/i.exec(topic);
     if (!m) continue;
     const id = m[1]!.toUpperCase();
     out.set(id, {
@@ -552,8 +552,19 @@ function parseResearchTopics(markdown: string): Map<string, TopicRow> {
 
 function parseResultBlocks(markdown: string): Array<{ id: string; title: string; body: string }> {
   const section = researchSection(markdown, 'Результаты');
-  if (!section || /^n\/a\b/i.test(section) || /^<!--\s*FILL:/.test(section)) return [];
-  const lines = section.split('\n');
+  if (section && !/^n\/a\b/i.test(section) && !/^<!--\s*FILL:/.test(section)) {
+    const blocks = parseBlocks(section, /^###\s+(T-\d+)\b[\s—–:.-]*(.*)$/i, false);
+    if (blocks.length > 0) return blocks;
+  }
+  return parseBlocks(markdown, /^##\s+(T-\d+)\b[\s—–:.-]*(.*)$/i, true);
+}
+
+function parseBlocks(
+  text: string,
+  headingRe: RegExp,
+  stopAtOtherH2: boolean
+): Array<{ id: string; title: string; body: string }> {
+  const lines = text.split('\n');
   const blocks: Array<{ id: string; title: string; body: string }> = [];
   let current: { id: string; title: string; lines: string[] } | null = null;
   const flush = (): void => {
@@ -566,10 +577,13 @@ function parseResultBlocks(markdown: string): Array<{ id: string; title: string;
     current = null;
   };
   for (const line of lines) {
-    const m = /^###\s+(T-\d+)\b[\s—:-]*(.*)$/i.exec(line.trim());
+    const trimmed = line.trim();
+    const m = headingRe.exec(trimmed);
     if (m) {
       flush();
       current = { id: m[1]!.toUpperCase(), title: (m[2] ?? '').trim(), lines: [] };
+    } else if (stopAtOtherH2 && /^##\s+/.test(trimmed)) {
+      flush();
     } else if (current) {
       current.lines.push(line);
     }
@@ -580,14 +594,16 @@ function parseResultBlocks(markdown: string): Array<{ id: string; title: string;
 
 function bulletValue(body: string, label: RegExp): string {
   for (const line of body.split('\n')) {
-    const m = label.exec(line.trim());
-    if (m)
-      return line
-        .trim()
-        .replace(/^[-*]\s*/, '')
-        .replace(label, '')
-        .replace(/^:\s*/, '')
+    const bullet = /^[-*]\s+(.*)$/.exec(line.trim());
+    if (!bullet) continue;
+    const content = bullet[1]!;
+    const m = label.exec(content);
+    if (m) {
+      return content
+        .slice(m.index + m[0].length)
+        .replace(/^[\s:—–-]+/, '')
         .trim();
+    }
   }
   return '';
 }
@@ -660,7 +676,11 @@ export function ingestResearchFile(
 
   for (const block of blocks) {
     const topic = topics.get(block.id);
-    const title = topic?.title || block.title || block.id;
+    const topicTitle = topic?.title?.trim() ?? '';
+    const blockTitle = block.title?.trim() ?? '';
+    const genericTopic =
+      !topicTitle || /^T-\d+$/i.test(topicTitle) || /^что\s+нашли$/i.test(topicTitle);
+    const title = genericTopic && blockTitle ? blockTitle : topicTitle || blockTitle || block.id;
     const resultTitle = `Research ${ref || basename(report)} — ${title}`;
     const urls = extractUrls(block.body);
     const existingCase = existingNotes.find(
@@ -683,7 +703,7 @@ export function ingestResearchFile(
           return 'source';
         }
       })();
-      const sourceTitle = `${host} — ${title}`;
+      const sourceTitle = `${host} — ${url}`;
       const existingSource = existingNotes.find(
         (n) =>
           n.type === 'source' &&
