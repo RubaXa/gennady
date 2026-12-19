@@ -598,12 +598,12 @@ function bulletValue(body: string, label: RegExp): string {
     if (!bullet) continue;
     const content = bullet[1]!;
     const m = label.exec(content);
-    if (m) {
-      return content
-        .slice(m.index + m[0].length)
-        .replace(/^[\s:—–-]+/, '')
-        .trim();
-    }
+    if (!m) continue;
+    const value = content
+      .slice(m.index + m[0].length)
+      .replace(/^[\s:—–.-]*\**[\s:—–.-]*/, '')
+      .trim();
+    if (value) return value;
   }
   return '';
 }
@@ -620,10 +620,13 @@ function baseIdsFromResearch(markdown: string): string[] {
 }
 
 function topicSections(body: string): Record<string, string> {
-  const what = bulletValue(body, /что\s+нашли/i) || body.trim();
-  const why = bulletValue(body, /зачем/i);
-  const applicability = bulletValue(body, /применимость/i);
-  const risks = bulletValue(body, /альтернативы\s+и\s+риски/i);
+  const what =
+    bulletValue(body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
+    bulletValue(body, /нашли(?:\s*\([^)]*\))?/i) ||
+    body.trim();
+  const why = bulletValue(body, /зачем(?:\s*\([^)]*\))?/i);
+  const applicability = bulletValue(body, /применимость(?:\s+к\s+MR)?/i);
+  const risks = bulletValue(body, /альтернативы(?:\s+и\s+риски)?/i);
   const open = bulletValue(body, /открытые\s+вопросы/i);
   return {
     Суть: what || 'n/a — результаты не содержат описания.',
@@ -668,6 +671,13 @@ export function ingestResearchFile(
   const report = opts.reportDir ? resolve(opts.reportDir) : resolve(absResearch, '..');
   const existingNotes = allNotes(root);
   const existingIds = new Set(existingNotes.map((n) => n.id));
+  const sourceOrigins = new Map<string, ReviewResearchOrigin>();
+  for (const note of existingNotes) {
+    if (note.type !== 'source') continue;
+    for (const source of note.sources) {
+      if (source.url) sourceOrigins.set(source.url, note.origin);
+    }
+  }
   const baseIds = baseIdsFromResearch(markdown).filter((id) => existingIds.has(id));
   const created: Array<{ id: string; action: string; title: string; path: string }> = [];
   const allIds: string[] = [];
@@ -711,6 +721,7 @@ export function ingestResearchFile(
             n.sources.some((s) => s.url === url) ||
             n.aliases.some((a) => normalizeKey(a) === normalizeKey(url)))
       );
+      const sourceOrigin = sourceOrigins.get(url) ?? existingSource?.origin ?? caseOrigin;
       const sourceResult = upsertResearchNode(root, {
         ...(existingSource ? { id: existingSource.id } : {}),
         type: 'source',
@@ -719,15 +730,16 @@ export function ingestResearchFile(
         aliases: [url],
         confidence: 'medium',
         sources: [{ url, title: host }],
-        origin: { ...caseOrigin, run: existingSource?.origin.run ?? now },
-        summary: `Внешний источник по теме ${title}.`,
+        origin: sourceOrigin,
+        summary: `Внешний источник: ${url}.`,
         sections: {
-          Суть: `Источник для темы ${block.id} — ${title}.`,
-          'Источники и происхождение': `- ${url}\n\nПроисхождение: ${ref || report} · ${block.id}`,
+          Суть: `Внешний источник: ${url}.`,
+          'Источники и происхождение': `- ${url}`,
           'Практика / решение':
             'n/a — выводы и результаты хранятся в связанном case-узле (см. ## Связи).',
         },
       });
+      sourceOrigins.set(url, sourceOrigin);
       sourceCount++;
       const sourceId = sourceResult.ids[0]!;
       createdSourceIds.add(sourceId);
@@ -743,11 +755,17 @@ export function ingestResearchFile(
       type: 'case',
       title: resultTitle,
       tags: sortedUnique(['research', ...researchTokensOf(title).slice(0, 4)]),
-      aliases: [`${block.id} ${title}`, ...(ref ? [`${ref} ${block.id}`] : [])],
+      aliases: [
+        `${ref ? `${ref} ` : ''}${block.id} ${title}`,
+        ...(ref ? [`${ref} ${block.id}`] : []),
+      ],
       confidence: 'medium',
       sources: urls.map((url) => ({ url })),
       origin: caseOrigin,
-      summary: bulletValue(block.body, /что\s+нашли/i) || block.body.slice(0, 260),
+      summary:
+        bulletValue(block.body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
+        bulletValue(block.body, /нашли(?:\s*\([^)]*\))?/i) ||
+        block.body.slice(0, 260),
       sections: {
         ...topicSections(block.body),
         'Источники и происхождение':
@@ -820,6 +838,7 @@ export function importResearchPath(
   const ids: string[] = [];
   const paths: string[] = [];
   let sourceCount = 0;
+  let changed = false;
   for (const file of files.sort()) {
     const content = readFileSync(file, 'utf8').trim();
     if (!content) continue;
@@ -835,34 +854,58 @@ export function importResearchPath(
     const urls = extractUrls(content);
     const relReport = relative(process.cwd(), file).split(sep).join('/');
     const existing = allNotes(root).find((n) => n.type === 'case' && n.origin.report === relReport);
+    const tags = sortedUnique(['imported', ...researchTokensOf(title).slice(0, 4)]);
+    const sources = urls.map((url) => ({ url }));
+    const origin = { report: relReport, mr: opts.ref || undefined, topic: 'import' };
+    const sections = {
+      Суть: summary || title,
+      'Практика / решение': content,
+      'Источники и происхождение':
+        urls.length > 0
+          ? `${urls.map((u) => `- ${u}`).join('\n')}\n\nИмпортировано из: ${relReport}`
+          : `Импортировано из: ${relReport}`,
+    };
+    const body = renderResearchNodeBody(
+      {
+        title,
+        type: 'case',
+        summary: summary || title,
+        relations: [],
+        sources,
+        origin,
+        tags,
+      },
+      sections
+    );
     const result = upsertResearchNode(root, {
       ...(existing ? { id: existing.id } : {}),
       type: 'case',
       title,
-      tags: sortedUnique(['imported', ...researchTokensOf(title).slice(0, 4)]),
+      tags,
       aliases: [basename(file, '.md')],
       confidence: 'medium',
-      sources: urls.map((url) => ({ url })),
-      origin: { report: relReport, mr: opts.ref || undefined, topic: 'import' },
+      sources,
+      origin,
       summary: summary || title,
-      sections: {
-        Суть: summary || title,
-        'Практика / решение': content,
-        'Источники и происхождение':
-          urls.length > 0
-            ? `${urls.map((u) => `- ${u}`).join('\n')}\n\nИмпортировано из: ${relReport}`
-            : `Импортировано из: ${relReport}`,
-      },
+      body,
     });
     for (const node of result.nodes ?? []) {
       nodes.push(node);
+      if (node.action !== 'unchanged') changed = true;
       if (!ids.includes(node.id)) ids.push(node.id);
     }
     paths.push(...result.paths);
     sourceCount += urls.length;
   }
-  return finalizeResult(root, 'imported', sortedUnique(ids), sortedUnique(paths), {
-    nodes,
-    sources: sourceCount,
-  });
+  return finalizeResult(
+    root,
+    'imported',
+    sortedUnique(ids),
+    sortedUnique(paths),
+    {
+      nodes,
+      sources: sourceCount,
+    },
+    changed
+  );
 }

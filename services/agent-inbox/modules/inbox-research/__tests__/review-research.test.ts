@@ -471,8 +471,8 @@ ${baseLine}
           researchPath,
           `## T-01. Надёжность кэша
 
-- Что нашли: Инкрементальный кэш ломается на смене props Child.
-- Применимость к MR: Проверить инвалидацию.
+- **Что нашли:** Инкрементальный кэш ломается на смене props Child.
+- **Применимость к MR:** Проверить инвалидацию.
 ### Источники (2)
 1. https://github.com/org/repo-one
 2. https://github.com/org/repo-two
@@ -502,6 +502,47 @@ ${baseLine}
         const sourceMarkdown = showResearchNote(root, 'SRC-0001').markdown!;
         assert.ok(!sourceMarkdown.includes('Инкрементальный кэш ломается'));
         assert.equal(case1.relations.filter((r) => r.rel === 'cites').length, 2);
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('reuses a shared source node across reports without rewriting provenance or bloating content', () => {
+    withRoot((root) => {
+      const reportDir = mkdtempSync(join(tmpdir(), 'review-research-reuse-'));
+      try {
+        const writeReport = (name: string, ref: string, url: string): string => {
+          const file = join(reportDir, name);
+          writeFileSync(
+            file,
+            `## T-01 — Общая тема
+
+- Что нашли: Вывод — ${url}.
+- Применимость к MR: Проверить.
+`
+          );
+          return file;
+        };
+        const sharedUrl = 'https://github.com/org/shared-source';
+        const first = ingestResearchFile(root, writeReport('a.md', 'group/project!10', sharedUrl), {
+          ref: 'group/project!10',
+          reportDir,
+        });
+        const sourceId = first.ids.find((id) => id.startsWith('SRC-'))!;
+        const before = showResearchNote(root, sourceId).note!;
+        const second = ingestResearchFile(
+          root,
+          writeReport('b.md', 'group/project!11', sharedUrl),
+          { ref: 'group/project!11', reportDir }
+        );
+        const sourceIds = second.ids.filter((id) => id.startsWith('SRC-'));
+        assert.deepEqual(sourceIds, [sourceId]);
+        const after = showResearchNote(root, sourceId).note!;
+        assert.deepEqual(after.origin, before.origin);
+        assert.equal(after.relations.filter((r) => r.rel === 'informs').length, 2);
+        assert.ok(!after.body.includes('Вывод —'));
+        assert.equal(validateResearchVault(root).ok, true);
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
       }
@@ -562,6 +603,10 @@ ${baseLine}
         const result = importResearchPath(root, dir, { ref: 'group/project!2' });
         assert.equal(result.action, 'imported');
         assert.equal(result.ids.length, 1);
+        assert.equal(validateResearchVault(root).ok, true);
+        const repeated = importResearchPath(root, dir, { ref: 'group/project!2' });
+        assert.equal(repeated.ids.length, 1);
+        assert.ok(repeated.nodes?.every((n) => n.action === 'unchanged'));
         assert.equal(validateResearchVault(root).ok, true);
       } finally {
         rmSync(dir, { recursive: true, force: true });
