@@ -15,6 +15,12 @@
      one decision. The owning task index records `ARTIFACT_APPROVAL_MARKER` approval #2. Any semantic
      ticket or index edit invalidates the old review and approval.
 
+  In autonomous mode a project `specs/DELEGATION.md` record may delegate an operator decision for a
+  bounded scope; `Operator decision: delegated — <DELEGATION-ID> (...)` per `ARTIFACT_APPROVAL_MARKER`
+  holds only while the record is active, in project, in scope, reviewed and unchanged since the
+  reviewed commit, and never replaces independent review, audit, receipts, BDD, coverage, pre-commit
+  or DoD. Out-of-scope, stale or revoked decisions return to the operator.
+
   Reviewers are bounded calls, not durable sessions. They never edit targets and do not exchange
   JSON state with the orchestrator. The author may reason about its own draft before dispatch, but
   self-review never substitutes for the independent review at either boundary.

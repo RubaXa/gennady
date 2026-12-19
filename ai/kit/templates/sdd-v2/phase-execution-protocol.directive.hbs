@@ -105,7 +105,12 @@
         `sdd-log complete`, verdict or receipt modes, manually edit the ticket, remove its placeholders, or mark any checkbox. The
         orchestrator validates the payload against Git plus the CLI-owned receipt and performs the
         single `sdd-log complete` transition. Do not write JSON checkpoints, worker IDs, session keys,
-        or NEXT state.
+        or NEXT state. Never edit approval markers (`Status`, `Independent review`, `Operator decision`,
+        `Recorded`) in a spec or task index: the orchestrator/operator owns them. A delegated approval
+        (`Operator decision: delegated — <DELEGATION-ID> (...)`) is valid only inside an active
+        `specs/DELEGATION.md` scope and after a current independent review; `sdd-verify` and `sdd-task`
+        refuse pending, stale or out-of-scope approvals — return the refusal to the orchestrator
+        instead of working around it.
       </Action>
     </Step>
   </ExecutionPlan>

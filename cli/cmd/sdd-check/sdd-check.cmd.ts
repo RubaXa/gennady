@@ -105,6 +105,12 @@ import {
 } from '../../../shared/sdd/module-specs.ts';
 import { resolveOwningSpec, validateTicketReviewPaths } from '../../../shared/sdd/audit-group.ts';
 import {
+  DELEGATION_FILE,
+  approvalGovernanceFindings,
+  validateApprovalMarkers,
+  validateDelegationRecord,
+} from '../../../shared/sdd/delegation.ts';
+import {
   checkGroupReceipts,
   type GroupMemberInput,
   type GroupUnderCheck,
@@ -1097,6 +1103,7 @@ function checkAuthoringTargetPaths(
     targetExpectation: 'dispatch',
     deletedPhaseIds: phaseIds,
     handoffPhaseIds: [],
+    ticket: file,
   });
   if (validation.ok) return [];
   const section =
@@ -1330,6 +1337,9 @@ export async function run(
       });
     }
     findings.push(...checkSpecAuthoringDraft(proven.identity.relative, fixed.content));
+    const specRelForApproval = proven.identity.relative.split('\\').join('/');
+    if (fixed.content.includes('Approval #'))
+      findings.push(...validateApprovalMarkers(repoRoot, specRelForApproval, fixed.content));
     fileCount = 1;
   } else if (taskPath) {
     let repoRoot: string;
@@ -1354,6 +1364,7 @@ export async function run(
       return fileError(taskPath);
     }
     const { content } = resolved;
+    findings.push(...approvalGovernanceFindings(repoRoot, resolved.path));
     // Path-arg findings keep the caller's own path verbatim; an id-arg resolves to the ticket's
     // real, repo-root-relative path — a copy-pasteable file reference either way.
     const displayPath =
@@ -1564,6 +1575,17 @@ export async function run(
         continue;
       }
       const content = observed.value;
+      {
+        const approvalRel = relative(repoRoot, file).split(sep).join('/');
+        if (approvalRel === DELEGATION_FILE) {
+          findings.push(...validateDelegationRecord(repoRoot, content));
+        } else if (
+          (file.endsWith('.spec.md') || /\.3-tasks\.md$/.test(file)) &&
+          content.includes('Approval #')
+        ) {
+          findings.push(...validateApprovalMarkers(repoRoot, approvalRel, content));
+        }
+      }
       if (content.includes('```mermaid')) mermaidTargets.push({ file, content });
       findings.push(...checkResearchRefs(file, content));
       for (const target of findResearchLinks(content)) {

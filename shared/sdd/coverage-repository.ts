@@ -27,6 +27,7 @@ import {
   visibleSddMarkdown,
 } from './ticket.ts';
 import { ticketOwningSpecPath } from './audit-group.ts';
+import { readDeletedBaseline, ticketDeletionClaims } from './deletion-claims.ts';
 import { isSddSourceFile, isSddDeclaredArtifact } from './source-extensions.ts';
 import { parseSourceOwnershipHeader } from './source-ownership-header.ts';
 import { detectFlowVersion, detectScopeFlowVersion } from './flow.ts';
@@ -197,6 +198,7 @@ function readMetadata(
 
 /** @purpose Adapt explicit in-memory declarations without filesystem reads or inferred ownership. */
 function parseMetadata(
+  root: string,
   metadata: readonly Metadata[],
   emit: CoverageIssue,
   selection: CoverageSelection
@@ -465,10 +467,20 @@ function parseMetadata(
   for (const finding of metadataFindings)
     if (selection.kind === 'project' || selectedPaths.has(finding.path))
       emit(finding.code, finding.path, finding.detail);
+  // D-2: declarations from every ticket in the read metadata set can explain a missing path in a
+  // phase/task projection; each claim still needs a tracked baseline in the adapter below.
+  const deletionPaths = new Set<string>();
+  for (const entry of metadata) {
+    if (!/\.task\.[^/]+\.md$/.test(entry.path)) continue;
+    const claims = ticketDeletionClaims(root, entry.path, entry.content);
+    if (claims === null) continue;
+    for (const claim of claims) deletionPaths.add(claim.path);
+  }
   return {
     specs,
     tasks,
     byPath,
+    deletions: [...deletionPaths].sort(),
     declaredMappings: [...declaredMappings]
       .filter((path) => selection.kind === 'project' || selectedPaths.has(path))
       .sort(),
@@ -693,6 +705,23 @@ function observePaths(
       issue('GIT_READ_FAILED', '', 'Cannot observe selected prior headers from Git');
     }
   }
+  // D-2: once a deletion is committed, HEAD no longer holds the file; history (the newest commit
+  // where it still existed) proves the prior owner so an undeclared committed deletion is still
+  // UNEXPECTED_MISSING while a declared, history-backed deletion can be explained.
+  for (let index = 0; index < observations.length; index++) {
+    const observation = observations[index]!;
+    if (observation.state !== 'missing' || observation.previousSpecIds !== undefined) continue;
+    if (isSddDeclaredArtifact(observation.path)) continue;
+    const baseline = readDeletedBaseline(root, observation.path);
+    if (baseline.status === 'ok') {
+      observations[index] = {
+        ...observation,
+        previousSpecIds: headerIds(baseline.content),
+      };
+    } else if (baseline.status === 'error') {
+      issue('GIT_READ_FAILED', observation.path, 'Cannot observe prior headers from history');
+    }
+  }
   return observations;
 }
 
@@ -733,7 +762,12 @@ export function readSddCoverage(
     return result.content;
   };
   const metadata = readMetadata(root, read, issue, selection);
-  const { specs, tasks, byPath, declaredMappings } = parseMetadata(metadata, issue, selection);
+  const { specs, tasks, byPath, declaredMappings, deletions } = parseMetadata(
+    root,
+    metadata,
+    issue,
+    selection
+  );
   const { selected, targets, phaseContexts } = projectTargets(
     root,
     tasks,
@@ -742,6 +776,16 @@ export function readSddCoverage(
     specs,
     issue
   );
+  // D-2: only paths that are actual targets of this projection and are backed by a tracked Git
+  // baseline may excuse absence; a fabricated claim or an undeclared deletion still fails closed.
+  const selectedTargetPaths = new Set(targets.map((target) => target.path));
+  const declaredDeletions = new Set<string>();
+  if (selection.kind === 'phase' || selection.kind === 'task') {
+    for (const path of deletions) {
+      if (!selectedTargetPaths.has(path)) continue;
+      if (readDeletedBaseline(root, path).status === 'ok') declaredDeletions.add(path);
+    }
+  }
   const input = {
     stage,
     selection: selected,
@@ -749,6 +793,7 @@ export function readSddCoverage(
     targets,
     observations: [] as CoverageObservation[],
     phaseContexts,
+    ...(declaredDeletions.size > 0 ? { declaredDeletions } : {}),
   };
   // The pure core owns projection selection; the first pass requests paths, not successful evidence.
   const paths = resolveSddCoverage(input).rows.map((row) => row.path);

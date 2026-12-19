@@ -43,8 +43,28 @@
   review field. A marker left in that intermediate state is not approved: scaffold and every
   other reader treat it as pending.
 
-  Mechanical checks own only marker presence, accepted field values, path existence, and membership.
-  The model owns the semantic question whether current Git changes make an apparently approved marker
-  stale. Git diff/history are evidence for that judgment, not a cryptographic gate. The agent never
-  computes or copies a content hash for approval.
+  **Delegated approvals (autonomous mode).** Under an active project `specs/DELEGATION.md` record
+  (`Delegation-ID`, `Project`, `Granted`, `Status`, `Scope`, `Boundaries`, `Evidence required`), the
+  operator decision may instead read:
+
+  ```markdown
+  - **Operator decision:** delegated — <DELEGATION-ID> (<YYYY-MM-DD>; basis: <review/checks>; artifacts: `path`, …; [commit: <sha>])
+  ```
+
+  It is distinct from `Operator decision: approved` and never rewritten as it. It holds only while the
+  record is active (not revoked/expired), its `Project` is this repository, every reviewed artifact and
+  `Reviewed set`/`Reviewed tickets` entry is inside its `Scope`, `Status: approved`, and the independent
+  review is current (`clean` / `findings resolved`). It binds the reviewed content: `artifacts` names
+  every reviewed artifact; the reviewed commit is the marker line's commit (or explicit `commit:`); only
+  marker fields may change after review. Any semantic edit to a reviewed artifact, index, `Reviewed set`
+  or `Reviewed tickets` resets the delegated decision to `pending` and requires a fresh review; pending,
+  stale, out-of-scope, revoked, expired or unknown-delegation claims are not approvals (`sdd-check`
+  reports them; `sdd-verify`/`sdd-task` refuse; out-of-scope returns to the operator). Independent
+  review, audit, receipts, BDD, coverage, pre-commit and DoD stay mandatory.
+
+  Mechanical checks own only marker presence, accepted field values, path existence, membership,
+  delegation record validity and the delegated commit binding. The model owns the semantic question
+  whether current Git changes make an apparently approved marker stale. Git diff/history are
+  evidence for that judgment, not a cryptographic gate. The agent never computes or copies a content
+  hash for approval.
 </Contract>

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { logger } from '#logger';
 import { parseArgs } from '../../../shared/common/parse-args.ts';
+import { formatDelegationState } from '../../../shared/sdd/delegation.ts';
 import { nodeReadinessAdapter, resolveReadinessAdapter } from '../../../shared/sdd/readiness.ts';
 import {
   parseScopes,
@@ -254,9 +255,15 @@ export async function run(rawArgs: string[]): Promise<StateOutcome> {
   });
   // #endregion END_LADDER
 
+  // Autonomous-mode visibility: delegation records and effective approval-marker state. Absent in
+  // legacy/unmarked projects, so the base snapshot stays byte-compatible there.
+  const delegationBlock = formatDelegationState(root);
+  const stateText = delegationBlock
+    ? `${formatSnapshot(snapshot)}\n\n${ladder}\n\n${delegationBlock}`
+    : `${formatSnapshot(snapshot)}\n\n${ladder}`;
   return {
     ok: true,
-    text: appendSddSessionBoundary(`${formatSnapshot(snapshot)}\n\n${ladder}`, root),
+    text: appendSddSessionBoundary(stateText, root),
   };
 }
 

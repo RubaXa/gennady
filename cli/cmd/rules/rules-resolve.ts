@@ -248,6 +248,7 @@ function ticketScope(root: string, ticket: string, selector: string): ResolvedRu
     targetExpectation: 'existing',
     deletedPhaseIds: phases.slice(0, candidate.index + 1).map(({ id }) => id),
     handoffPhaseIds: [],
+    ticket: path.relative(root, resolved.path).split(path.sep).join('/'),
   });
   if (!validated.ok) {
     fail('RULES_SCOPE_TICKET_INVALID', `${validated.path}: ${validated.detail}`);

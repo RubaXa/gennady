@@ -53,10 +53,24 @@ export function isSddSourceFile(path: string): boolean {
 export function isSddDeclaredArtifact(path: string): boolean {
   return (
     !isSddSourceFile(path) &&
-    (['.json', '.md', '.xml', '.yaml', '.yml', '.toml', '.html', '.css', '.scss'].includes(
-      extname(path).toLowerCase()
-    ) ||
-      ['.gitignore', '.prettierignore', '.npmignore', '.nvmrc', '.npmrc'].includes(basename(path)))
+    ([
+      '.json',
+      '.md',
+      '.xml',
+      '.yaml',
+      '.yml',
+      '.toml',
+      '.lock',
+      '.txt',
+      '.html',
+      '.css',
+      '.scss',
+      '.sh',
+      '.modulemap',
+    ].includes(extname(path).toLowerCase()) ||
+      ['.gitignore', '.prettierignore', '.npmignore', '.nvmrc', '.npmrc', '.swiftformat'].includes(
+        basename(path)
+      ))
   );
 }
 
