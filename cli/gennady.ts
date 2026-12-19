@@ -59,6 +59,10 @@ if (restArgs.some((a) => helpFlags.has(a))) {
       await import('./cmd/readability/help.ts').then((m) => m.printHelp());
       helpLoaded = true;
       break;
+    case 'research':
+      await import('./cmd/research/help.ts').then((m) => m.printResearchHelp());
+      helpLoaded = true;
+      break;
     case 'review-verify':
       await import('./cmd/review-verify/help.ts').then((m) => m.printHelp());
       helpLoaded = true;
@@ -300,6 +304,10 @@ switch (command) {
 
   case 'readability':
     await import('./cmd/readability/index.ts');
+    break;
+
+  case 'research':
+    await import('./cmd/research/index.ts');
     break;
 
   case 'review-verify':

@@ -716,7 +716,8 @@ const README_TEMPLATE = `# Отчёт ревью
 ## Исследование
 
 <!-- FILL: orchestrator — фактура MR и темы из research.md с основанием (факты/узлы) и решением
-     оператора, применимость к MR со ссылками на источники; иначе ровно «n/a — ресерч не проводился». -->
+     оператора, применимость к MR со ссылками на источники; сжатый вывод базы review-research,
+     ID использованных/добавленных узлов и команды получения деталей; иначе ровно «n/a — ресерч не проводился». -->
 
 ## Вердикты
 
@@ -751,6 +752,12 @@ function renderResearchTemplate(ref: string): string {
 
 <!-- FILL: orchestrator — компактно: задача/проблема, гарантии, минимальное достаточное решение,
      ключевые узлы графа и риски; факты с file:line или ID узлов. -->
+
+## База знаний
+
+<!-- FILL: orchestrator — результат gennady research brief "<фактура/механизмы/риски>" --json:
+     использованные узлы (ID), сжатый вывод, пробелы и как получить детали (gennady research show <ID> --json);
+     после ресерча — добавленные/обновлённые узлы и команды. Если база недоступна/пуста → n/a — <причина>. -->
 
 ## Темы ресерча
 
@@ -1698,6 +1705,7 @@ function validateResearchReport(filePath: string, errors: ValidateError[]): void
   }
   const content = readFileSync(filePath, 'utf8');
   validateSectionFilled(filePath, content, 'Фактура MR', errors);
+  validateSectionFilled(filePath, content, 'База знаний', errors);
   validateSectionFilled(filePath, content, 'Решение оператора', errors);
   validateSectionFilled(filePath, content, 'Результаты', errors);
 
@@ -2654,10 +2662,12 @@ export function assessReviewQuality(dir: string): QualityResult {
     id: 'research-gate',
     ok:
       researchText.length > 0 &&
-      ['Фактура MR', 'Темы ресерча', 'Решение оператора', 'Результаты'].every(researchFilled) &&
+      ['Фактура MR', 'База знаний', 'Темы ресерча', 'Решение оператора', 'Результаты'].every(
+        researchFilled
+      ) &&
       filledSection('Исследование'),
     weight: 3,
-    hint: 'research.md: заполни «Фактура MR», «Темы ресерча» с основанием и решением, «Решение оператора», «Результаты» (или n/a — причина)',
+    hint: 'research.md: заполни «Фактура MR», «База знаний», «Темы ресерча» с основанием и решением, «Решение оператора», «Результаты» (или n/a — причина)',
   });
 
   const ladder =

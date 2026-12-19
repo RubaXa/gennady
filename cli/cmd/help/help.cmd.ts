@@ -15,6 +15,9 @@ console.info('  vcs-reply         Post replies to GitLab MR discussions from std
 console.info(
   '  readability       Check human readability of chat/GitLab text (length, paths, jargon)'
 );
+console.info(
+  '  research          Markdown graph research base: init/reindex/search/brief/show/links/add/ingest'
+);
 console.info('  inbox             List actionable GitLab merge requests with delta tracking');
 console.info('  inbox-context     Gather full MR context (worktree, changeset, threads) as JSON');
 console.info('  vcs-worktree      Prepare a read-only git worktree for MR review');

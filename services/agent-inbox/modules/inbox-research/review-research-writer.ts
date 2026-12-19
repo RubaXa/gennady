@@ -1,0 +1,847 @@
+// @file: Mutations for review-research: add/upsert nodes, typed links, research.md ingest and import.
+// @consumers: research CLI
+// @tasks: N/A
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, join, relative, resolve, sep } from 'node:path';
+import { buildResearchIndex } from './review-research-indexer.ts';
+import {
+  extractResearchSummary,
+  initResearchVault,
+  listResearchMarkdownFiles,
+  parseResearchNodeAt,
+  renderResearchNodeBody,
+  replaceResearchSection,
+  researchIdPrefix,
+  researchNodePath,
+  researchSection,
+  researchTypeOfId,
+  serializeResearchNode,
+  sortedUnique,
+  writeResearchText,
+} from './review-research-vault.ts';
+import { normalizeResearchKey, researchTokensOf } from './review-research-text.ts';
+import type { ReviewResearchMutationResult } from './types/review-research-index.type.ts';
+import type {
+  ReviewResearchConfidence,
+  ReviewResearchNodeInput,
+  ReviewResearchNodeType,
+  ReviewResearchNote,
+  ReviewResearchOrigin,
+  ReviewResearchRelation,
+  ReviewResearchSource,
+  ReviewResearchStatus,
+} from './types/review-research-node.type.ts';
+
+const NODE_TYPES: ReviewResearchNodeType[] = [
+  'concept',
+  'pattern',
+  'pitfall',
+  'practice',
+  'source',
+  'case',
+  'decision',
+  'map',
+];
+const STATUSES: ReviewResearchStatus[] = ['active', 'needs-review', 'deprecated'];
+const CONFIDENCES: ReviewResearchConfidence[] = ['high', 'medium', 'low'];
+
+function isNodeType(value: string): value is ReviewResearchNodeType {
+  return (NODE_TYPES as string[]).includes(value);
+}
+function isStatus(value: string): value is ReviewResearchStatus {
+  return (STATUSES as string[]).includes(value);
+}
+function isConfidence(value: string): value is ReviewResearchConfidence {
+  return (CONFIDENCES as string[]).includes(value);
+}
+
+function allNotes(root: string): ReviewResearchNote[] {
+  return listResearchMarkdownFiles(root).map((rel) => parseResearchNodeAt(root, rel));
+}
+
+function nextId(root: string, type: ReviewResearchNodeType): string {
+  const prefix = researchIdPrefix(type);
+  let max = 0;
+  for (const note of allNotes(root)) {
+    if (!note.id.startsWith(`${prefix}-`)) continue;
+    const num = Number(note.id.slice(prefix.length + 1));
+    if (Number.isFinite(num) && num > max) max = num;
+  }
+  return `${prefix}-${String(max + 1).padStart(4, '0')}`;
+}
+
+function normalizeInput(input: ReviewResearchNodeInput): {
+  type: ReviewResearchNodeType;
+  status: ReviewResearchStatus;
+  title: string;
+  aliases: string[];
+  tags: string[];
+  confidence: ReviewResearchConfidence;
+  relations: ReviewResearchRelation[];
+  sources: ReviewResearchSource[];
+  origin: ReviewResearchOrigin;
+  summary: string;
+  sections: Record<string, string>;
+  body?: string;
+} {
+  const type = String(input.type ?? 'concept').trim();
+  if (!isNodeType(type)) throw new Error(`invalid node type: ${type}`);
+  const status = String(input.status ?? 'active') as ReviewResearchStatus;
+  if (!isStatus(status)) throw new Error(`invalid status: ${status}`);
+  const confidence = String(input.confidence ?? 'medium') as ReviewResearchConfidence;
+  if (!isConfidence(confidence)) throw new Error(`invalid confidence: ${confidence}`);
+  const title = String(input.title ?? '').trim();
+  if (!title) throw new Error('title is required');
+  const aliases = sortedUnique((input.aliases ?? []).map((a) => String(a).trim()).filter(Boolean));
+  const tags = sortedUnique(
+    (input.tags ?? []).map((t) => normalizeResearchKey(String(t))).filter(Boolean)
+  );
+  const relations = uniqueRelations(input.relations ?? []);
+  const sources = uniqueSources(input.sources ?? []);
+  const origin: ReviewResearchOrigin = {};
+  for (const key of ['mr', 'report', 'topic', 'run', 'worker'] as const) {
+    const value = input.origin?.[key];
+    if (value) origin[key] = String(value);
+  }
+  const sections: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input.sections ?? {})) {
+    sections[key] = String(value ?? '');
+  }
+  return {
+    type,
+    status,
+    title,
+    aliases,
+    tags,
+    confidence,
+    relations,
+    sources,
+    origin,
+    summary: String(input.summary ?? '').trim(),
+    sections,
+    body: input.body,
+  };
+}
+
+function uniqueRelations(relations: ReviewResearchRelation[]): ReviewResearchRelation[] {
+  const map = new Map<string, ReviewResearchRelation>();
+  for (const raw of relations) {
+    const rel = String(raw.rel ?? '').trim();
+    const to = String(raw.to ?? '').trim();
+    if (!rel || !to) continue;
+    map.set(`${rel}\u0000${to}`, { rel, to });
+  }
+  return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
+}
+
+function uniqueSources(sources: ReviewResearchSource[]): ReviewResearchSource[] {
+  const map = new Map<string, ReviewResearchSource>();
+  for (const raw of sources) {
+    const source: ReviewResearchSource = {};
+    if (raw.url) source.url = String(raw.url).trim();
+    if (raw.title) source.title = String(raw.title).trim();
+    if (raw.date) source.date = String(raw.date).trim();
+    if (raw.note) source.note = String(raw.note).trim();
+    if (Object.keys(source).length === 0) continue;
+    const key =
+      source.url ?? `${source.title ?? ''}\u0000${source.date ?? ''}\u0000${source.note ?? ''}`;
+    map.set(key, source);
+  }
+  return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
+}
+
+function mergeNote(
+  existing: ReviewResearchNote,
+  input: ReturnType<typeof normalizeInput>
+): ReviewResearchNote {
+  const now = new Date().toISOString();
+  const merged: ReviewResearchNote = {
+    schema: existing.schema ?? 1,
+    id: existing.id,
+    type: input.type,
+    status: input.status || existing.status,
+    title: input.title || existing.title,
+    aliases: sortedUnique([...existing.aliases, ...input.aliases]),
+    tags: sortedUnique([...existing.tags, ...input.tags]),
+    confidence: input.confidence,
+    relations: uniqueRelations([...existing.relations, ...input.relations]),
+    sources: uniqueSources([...existing.sources, ...input.sources]),
+    origin: { ...existing.origin, ...input.origin },
+    summary: input.summary || existing.summary,
+    created: existing.created ?? now,
+    updated: now,
+    path: existing.path,
+    body: existing.body,
+    contentHash: '',
+    headings: existing.headings,
+  };
+  if (input.body !== undefined) {
+    merged.body = input.body.trim();
+  } else {
+    let body = existing.body;
+    const sectionNames = [
+      'Суть',
+      'Границы применимости',
+      'Признаки',
+      'Как проверить',
+      'Практика / решение',
+      'Риски и компромиссы',
+      'Связи',
+      'Источники и происхождение',
+      'Открытые вопросы',
+    ];
+    const provided: Record<string, string> = { ...input.sections };
+    if (input.summary && !provided['Суть']) provided['Суть'] = input.summary;
+    for (const name of sectionNames) {
+      if (provided[name] !== undefined) body = replaceResearchSection(body, name, provided[name]!);
+    }
+    if (merged.title !== existing.title) {
+      body = body.replace(/^#\s+.*$/m, `# ${merged.title}`);
+    }
+    if (input.relations.length > 0 && provided['Связи'] === undefined) {
+      const relationLines =
+        merged.relations.length > 0
+          ? merged.relations.map((r) => `- \`${r.rel}\` → [[${r.to}]]`).join('\n')
+          : 'n/a — связей пока нет.';
+      body = replaceResearchSection(body, 'Связи', relationLines);
+    }
+    if (input.sources.length > 0 && provided['Источники и происхождение'] === undefined) {
+      const sourceLines = merged.sources
+        .map((s) =>
+          s.url
+            ? `- ${s.url}${s.title ? ` — ${s.title}` : ''}${s.date ? ` (${s.date})` : ''}`
+            : `- ${s.title ?? s.note ?? 'источник без URL'}`
+        )
+        .join('\n');
+      const originLine = Object.entries(merged.origin)
+        .filter(([, v]) => v)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('; ');
+      body = replaceResearchSection(
+        body,
+        'Источники и происхождение',
+        `${sourceLines || 'n/a — внешние источники не указаны.'}${originLine ? `\n\nПроисхождение: ${originLine}` : ''}`
+      );
+    }
+    merged.body = body;
+  }
+  merged.summary = extractResearchSummary(merged.body) || researchSummaryOf(merged);
+  merged.contentHash = '';
+  return merged;
+}
+
+function researchSummaryOf(note: ReviewResearchNote): string {
+  if (note.summary) return note.summary;
+  const section = researchSection(note.body, 'Суть').trim();
+  return section ? section.replace(/\s+/g, ' ').slice(0, 320) : '';
+}
+
+function findExisting(
+  root: string,
+  input: ReviewResearchNodeInput,
+  normalized?: ReturnType<typeof normalizeInput>
+): { note: ReviewResearchNote; by: string } | null {
+  const notes = allNotes(root);
+  if (input.id) {
+    const hit = notes.find((n) => n.id === input.id);
+    return hit ? { note: hit, by: 'id' } : null;
+  }
+  const titleKey = normalizeKey(input.title ?? '');
+  if (titleKey) {
+    const byAlias = notes.find((n) => {
+      if (input.type && n.type !== input.type) return false;
+      return (
+        normalizeKey(n.title) === titleKey || n.aliases.some((a) => normalizeKey(a) === titleKey)
+      );
+    });
+    if (byAlias) return { note: byAlias, by: 'title/alias' };
+  }
+  const urls = new Set((input.sources ?? []).map((s) => s.url).filter(Boolean));
+  if (urls.size > 0 && normalized?.type === 'source') {
+    const byUrl = notes.find(
+      (n) => n.type === 'source' && n.sources.some((s) => s.url && urls.has(s.url))
+    );
+    if (byUrl) return { note: byUrl, by: 'source-url' };
+  }
+  return null;
+}
+
+function normalizeKey(value: string): string {
+  return normalizeResearchKey(value);
+}
+
+function comparableNote(note: ReviewResearchNote): string {
+  return JSON.stringify({
+    schema: note.schema ?? 1,
+    id: note.id,
+    type: note.type,
+    status: note.status,
+    title: note.title,
+    aliases: note.aliases,
+    tags: note.tags,
+    confidence: note.confidence,
+    relations: note.relations,
+    sources: note.sources,
+    origin: Object.fromEntries(
+      Object.entries(note.origin)
+        .filter(([, value]) => value)
+        .sort(([a], [b]) => a.localeCompare(b))
+    ),
+    summary: note.summary,
+    created: note.created,
+    path: note.path,
+    body: note.body,
+    headings: note.headings,
+  });
+}
+
+function writeNode(root: string, note: ReviewResearchNote): string {
+  writeResearchText(root, note.path, serializeResearchNode(note));
+  return note.path;
+}
+
+function buildCreatedNote(
+  root: string,
+  input: ReviewResearchNodeInput,
+  normalized: ReturnType<typeof normalizeInput>
+): ReviewResearchNote {
+  let id = String(input.id ?? '').trim();
+  if (!id) id = nextId(root, normalized.type);
+  const idType = researchTypeOfId(id);
+  if (!idType) throw new Error(`invalid ID prefix: ${id}`);
+  if (idType !== normalized.type) {
+    throw new Error(`ID ${id} prefix does not match type ${normalized.type}`);
+  }
+  const existing = allNotes(root).find((n) => n.id === id);
+  if (existing) throw new Error(`node ${id} already exists (use upsert or pick another ID)`);
+  const now = new Date().toISOString();
+  const body =
+    input.body !== undefined
+      ? input.body.trim()
+      : renderResearchNodeBody(
+          {
+            title: normalized.title,
+            type: normalized.type,
+            summary: normalized.summary,
+            relations: normalized.relations,
+            sources: normalized.sources,
+            origin: normalized.origin,
+            tags: normalized.tags,
+          },
+          {
+            ...(normalized.summary ? { Суть: normalized.summary } : {}),
+            ...normalized.sections,
+          }
+        );
+  const path = researchNodePath(normalized.type, id, normalized.title);
+  const summary = normalized.summary || researchSection(body, 'Суть').trim().slice(0, 320);
+  return {
+    schema: 1,
+    id,
+    type: normalized.type,
+    status: normalized.status,
+    title: normalized.title,
+    aliases: normalized.aliases,
+    tags: normalized.tags,
+    confidence: normalized.confidence,
+    relations: normalized.relations,
+    sources: normalized.sources,
+    origin: normalized.origin,
+    created: now,
+    updated: now,
+    path,
+    body,
+    contentHash: '',
+    summary,
+    headings: [],
+  };
+}
+
+function finalizeResult(
+  root: string,
+  action: ReviewResearchMutationResult['action'],
+  ids: string[],
+  paths: string[],
+  extra: Partial<ReviewResearchMutationResult> = {},
+  refresh = true
+): ReviewResearchMutationResult {
+  if (refresh) buildResearchIndex(root, { incremental: true });
+  return {
+    ok: true,
+    action,
+    ids,
+    paths,
+    howToGet: ids.map(
+      (id) => `npx tsx ~/Developer/gennady/cli/gennady.ts research show ${id} --json`
+    ),
+    ...extra,
+  };
+}
+
+/**
+ * @purpose Add a new node to the markdown graph and refresh the derived index.
+ * @param root Research vault root.
+ * @param input Node fields.
+ * @returns Mutation result with stable ID/path and retrieval command.
+ */
+export function addResearchNode(
+  root: string,
+  input: ReviewResearchNodeInput
+): ReviewResearchMutationResult {
+  initResearchVault(root);
+  const normalized = normalizeInput(input);
+  const note = buildCreatedNote(root, input, normalized);
+  writeNode(root, note);
+  return finalizeResult(root, 'created', [note.id], [note.path], {
+    nodes: [{ id: note.id, action: 'created', title: note.title, path: note.path }],
+  });
+}
+
+/**
+ * @purpose Create or update a node, deduplicating by ID/title/alias/source URL.
+ * @param root Research vault root.
+ * @param input Node fields.
+ * @returns Mutation result showing created/updated action and dedup source.
+ */
+export function upsertResearchNode(
+  root: string,
+  input: ReviewResearchNodeInput
+): ReviewResearchMutationResult {
+  initResearchVault(root);
+  let effective = input;
+  if (input.id !== undefined && String(input.id).trim() !== '') {
+    const id = String(input.id).trim();
+    if (!researchTypeOfId(id)) throw new Error(`invalid ID: ${id}`);
+    const existingById = allNotes(root).find((n) => n.id === id);
+    if (existingById) {
+      if (input.type !== undefined && input.type !== existingById.type) {
+        throw new Error(`ID ${id} prefix does not match type ${input.type}`);
+      }
+      effective = {
+        ...input,
+        id,
+        title: input.title ?? existingById.title,
+        type: input.type ?? existingById.type,
+      };
+    } else {
+      effective = { ...input, id };
+    }
+  }
+  const normalized = normalizeInput(effective);
+  const existing = findExisting(root, effective, normalized);
+  if (existing) {
+    if (input.status === undefined) normalized.status = existing.note.status;
+    if (input.type === undefined) normalized.type = existing.note.type;
+    if (input.title === undefined) normalized.title = existing.note.title;
+    if (input.confidence === undefined) normalized.confidence = existing.note.confidence;
+    const merged = mergeNote(existing.note, normalized);
+    if (comparableNote(merged) === comparableNote(existing.note)) {
+      return finalizeResult(
+        root,
+        'unchanged',
+        [existing.note.id],
+        [existing.note.path],
+        {
+          deduplicatedBy: existing.by,
+          nodes: [
+            {
+              id: existing.note.id,
+              action: 'unchanged',
+              title: existing.note.title,
+              path: existing.note.path,
+            },
+          ],
+        },
+        false
+      );
+    }
+    writeNode(root, merged);
+    return finalizeResult(root, 'updated', [merged.id], [merged.path], {
+      deduplicatedBy: existing.by,
+      nodes: [{ id: merged.id, action: 'updated', title: merged.title, path: merged.path }],
+    });
+  }
+  const note = buildCreatedNote(root, effective, normalized);
+  writeNode(root, note);
+  return finalizeResult(root, 'created', [note.id], [note.path], {
+    nodes: [{ id: note.id, action: 'created', title: note.title, path: note.path }],
+  });
+}
+
+/**
+ * @purpose Add a typed relation between two existing nodes.
+ * @param root Research vault root.
+ * @param from Source node ID.
+ * @param rel Relation predicate.
+ * @param to Target node ID.
+ * @returns Mutation result.
+ */
+export function linkResearchNodes(
+  root: string,
+  from: string,
+  rel: string,
+  to: string
+): ReviewResearchMutationResult {
+  initResearchVault(root);
+  const notes = allNotes(root);
+  const source = notes.find((n) => n.id === from);
+  if (!source) throw new Error(`source node ${from} not found`);
+  if (!notes.some((n) => n.id === to)) throw new Error(`target node ${to} not found`);
+  const relation = String(rel ?? '').trim();
+  if (!relation) throw new Error('relation is required');
+  const merged = mergeNote(source, {
+    ...normalizeInput({
+      type: source.type,
+      status: source.status,
+      title: source.title,
+      confidence: source.confidence,
+      relations: [{ rel: relation, to }],
+    }),
+    aliases: [],
+    tags: [],
+    sources: [],
+    origin: {},
+    summary: '',
+  });
+  if (comparableNote(merged) === comparableNote(source)) {
+    return finalizeResult(
+      root,
+      'unchanged',
+      [from, to],
+      [source.path],
+      {
+        nodes: [{ id: from, action: 'unchanged', title: source.title, path: source.path }],
+      },
+      false
+    );
+  }
+  writeNode(root, merged);
+  return finalizeResult(root, 'linked', [from, to], [merged.path], {
+    nodes: [{ id: from, action: 'linked', title: source.title, path: merged.path }],
+  });
+}
+
+type TopicRow = { id: string; title: string; decision: string };
+
+function parseResearchTopics(markdown: string): Map<string, TopicRow> {
+  const out = new Map<string, TopicRow>();
+  const section = researchSection(markdown, 'Темы ресерча');
+  const rows = section
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|') && !/^\|\s*-/.test(l));
+  for (const row of rows.slice(1)) {
+    const cells = row
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
+    if (cells.length < 2) continue;
+    const topic = cells[0]!.replace(/`/g, '').trim();
+    const m = /^(T-\d+)\b[\s—:-]*(.*)$/i.exec(topic);
+    if (!m) continue;
+    const id = m[1]!.toUpperCase();
+    out.set(id, {
+      id,
+      title: (m[2] || topic).trim(),
+      decision: (cells[cells.length - 1] ?? '').replace(/`/g, '').trim().toLowerCase(),
+    });
+  }
+  return out;
+}
+
+function parseResultBlocks(markdown: string): Array<{ id: string; title: string; body: string }> {
+  const section = researchSection(markdown, 'Результаты');
+  if (!section || /^n\/a\b/i.test(section) || /^<!--\s*FILL:/.test(section)) return [];
+  const lines = section.split('\n');
+  const blocks: Array<{ id: string; title: string; body: string }> = [];
+  let current: { id: string; title: string; lines: string[] } | null = null;
+  const flush = (): void => {
+    if (!current) return;
+    blocks.push({
+      id: current.id,
+      title: current.title,
+      body: current.lines.join('\n').trim(),
+    });
+    current = null;
+  };
+  for (const line of lines) {
+    const m = /^###\s+(T-\d+)\b[\s—:-]*(.*)$/i.exec(line.trim());
+    if (m) {
+      flush();
+      current = { id: m[1]!.toUpperCase(), title: (m[2] ?? '').trim(), lines: [] };
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  flush();
+  return blocks.filter((b) => b.body.length > 0);
+}
+
+function bulletValue(body: string, label: RegExp): string {
+  for (const line of body.split('\n')) {
+    const m = label.exec(line.trim());
+    if (m)
+      return line
+        .trim()
+        .replace(/^[-*]\s*/, '')
+        .replace(label, '')
+        .replace(/^:\s*/, '')
+        .trim();
+  }
+  return '';
+}
+
+function extractUrls(text: string): string[] {
+  const matches = text.match(/https?:\/\/[^\s)\]"'>,]+/g) ?? [];
+  return sortedUnique(matches.map((u) => u.replace(/[.,;]+$/, '')));
+}
+
+function baseIdsFromResearch(markdown: string): string[] {
+  const section = researchSection(markdown, 'База знаний');
+  const ids = section.match(/\b[A-Z]{3,4}-\d{4}\b/g) ?? [];
+  return sortedUnique(ids);
+}
+
+function topicSections(body: string): Record<string, string> {
+  const what = bulletValue(body, /что\s+нашли/i) || body.trim();
+  const why = bulletValue(body, /зачем/i);
+  const applicability = bulletValue(body, /применимость/i);
+  const risks = bulletValue(body, /альтернативы\s+и\s+риски/i);
+  const open = bulletValue(body, /открытые\s+вопросы/i);
+  return {
+    Суть: what || 'n/a — результаты не содержат описания.',
+    'Границы применимости': applicability || 'n/a — применимость не указана.',
+    Признаки: why || 'n/a — контекст задачи не указан.',
+    'Практика / решение': risks || why || 'n/a — альтернативы не указаны.',
+    'Риски и компромиссы': risks || 'n/a — риски не указаны.',
+    'Открытые вопросы': open || 'n/a — открытых вопросов нет.',
+  };
+}
+
+/**
+ * @purpose Ingest selected topics/results from an MR `research.md` into graph nodes.
+ * @param root Research vault root.
+ * @param researchMdPath Path to research.md.
+ * @param [opts] Provenance options (ref/report path).
+ * @returns Mutation result with created/updated case/source nodes.
+ */
+export function ingestResearchFile(
+  root: string,
+  researchMdPath: string,
+  opts: { ref?: string; reportDir?: string } = {}
+): ReviewResearchMutationResult {
+  initResearchVault(root);
+  const absResearch = resolve(researchMdPath);
+  if (!existsSync(absResearch)) throw new Error(`research.md not found: ${absResearch}`);
+  const markdown = readFileSync(absResearch, 'utf8');
+  const topics = parseResearchTopics(markdown);
+  const blocks = parseResultBlocks(markdown);
+  if (blocks.length === 0) {
+    return {
+      ok: true,
+      action: 'unchanged',
+      ids: [],
+      paths: [],
+      nodes: [],
+      sources: 0,
+      howToGet: [],
+    };
+  }
+  const ref = opts.ref ?? '';
+  const report = opts.reportDir ? resolve(opts.reportDir) : resolve(absResearch, '..');
+  const existingNotes = allNotes(root);
+  const existingIds = new Set(existingNotes.map((n) => n.id));
+  const baseIds = baseIdsFromResearch(markdown).filter((id) => existingIds.has(id));
+  const created: Array<{ id: string; action: string; title: string; path: string }> = [];
+  const allIds: string[] = [];
+  const paths: string[] = [];
+  let sourceCount = 0;
+
+  for (const block of blocks) {
+    const topic = topics.get(block.id);
+    const title = topic?.title || block.title || block.id;
+    const resultTitle = `Research ${ref || basename(report)} — ${title}`;
+    const urls = extractUrls(block.body);
+    const existingCase = existingNotes.find(
+      (n) => n.type === 'case' && n.origin.mr === (ref || undefined) && n.origin.topic === block.id
+    );
+    const now = new Date().toISOString();
+    const caseOrigin: ReviewResearchOrigin = {
+      mr: ref || undefined,
+      report,
+      topic: block.id,
+      run: existingCase?.origin.run ?? now,
+    };
+    const createdSourceIds = new Set<string>();
+    const sourceResults: ReviewResearchMutationResult[] = [];
+    for (const url of urls) {
+      const host = (() => {
+        try {
+          return new URL(url).hostname;
+        } catch {
+          return 'source';
+        }
+      })();
+      const sourceTitle = `${host} — ${title}`;
+      const existingSource = existingNotes.find(
+        (n) =>
+          n.type === 'source' &&
+          (normalizeKey(n.title) === normalizeKey(sourceTitle) ||
+            n.sources.some((s) => s.url === url) ||
+            n.aliases.some((a) => normalizeKey(a) === normalizeKey(url)))
+      );
+      const sourceResult = upsertResearchNode(root, {
+        ...(existingSource ? { id: existingSource.id } : {}),
+        type: 'source',
+        title: sourceTitle,
+        tags: ['research', 'source'],
+        aliases: [url],
+        confidence: 'medium',
+        sources: [{ url, title: host }],
+        origin: { ...caseOrigin, run: existingSource?.origin.run ?? now },
+        summary: `Внешний источник по теме ${title}.`,
+        sections: {
+          Суть: `Источник для темы ${block.id} — ${title}.`,
+          'Источники и происхождение': `- ${url}\n\nПроисхождение: ${ref || report} · ${block.id}`,
+          'Практика / решение': block.body,
+        },
+      });
+      sourceCount++;
+      const sourceId = sourceResult.ids[0]!;
+      createdSourceIds.add(sourceId);
+      if (!allIds.includes(sourceId)) allIds.push(sourceId);
+      paths.push(...sourceResult.paths);
+      if (sourceResult.nodes?.[0]) created.push(sourceResult.nodes[0]);
+      sourceResults.push(sourceResult);
+    }
+    const caseRelationIds = baseIds.filter(
+      (id) => id !== existingCase?.id && !createdSourceIds.has(id)
+    );
+    const caseInput: ReviewResearchNodeInput = {
+      type: 'case',
+      title: resultTitle,
+      tags: sortedUnique(['research', ...researchTokensOf(title).slice(0, 4)]),
+      aliases: [`${block.id} ${title}`, ...(ref ? [`${ref} ${block.id}`] : [])],
+      confidence: 'medium',
+      sources: urls.map((url) => ({ url })),
+      origin: caseOrigin,
+      summary: bulletValue(block.body, /что\s+нашли/i) || block.body.slice(0, 260),
+      sections: {
+        ...topicSections(block.body),
+        'Источники и происхождение':
+          urls.length > 0
+            ? `${urls.map((u) => `- ${u}`).join('\n')}\n\nПроисхождение: ${ref || report} · ${block.id}`
+            : `n/a — внешние источники не указаны.\n\nПроисхождение: ${ref || report} · ${block.id}`,
+      },
+      relations: caseRelationIds.map((id) => ({ rel: 'informed_by', to: id })),
+    };
+    const caseResult = existingCase
+      ? upsertResearchNode(root, { ...caseInput, id: existingCase.id })
+      : upsertResearchNode(root, caseInput);
+    created.push({ ...caseResult.nodes![0]! });
+    allIds.push(caseResult.ids[0]!);
+    paths.push(...caseResult.paths);
+    for (const sourceResult of sourceResults) {
+      const sourceId = sourceResult.ids[0]!;
+      linkResearchNodes(root, sourceId, 'informs', caseResult.ids[0]!);
+      linkResearchNodes(root, caseResult.ids[0]!, 'cites', sourceId);
+    }
+  }
+  const uniqueIds = sortedUnique(allIds);
+  const uniquePaths = sortedUnique(paths);
+  const changed = created.some((n) => n.action !== 'unchanged');
+  return finalizeResult(
+    root,
+    'ingested',
+    uniqueIds,
+    uniquePaths,
+    {
+      nodes: created,
+      sources: sourceCount,
+    },
+    changed
+  );
+}
+
+/**
+ * @purpose Import existing markdown research artifacts into the base as case nodes.
+ * @param root Research vault root.
+ * @param targetPath File or directory with markdown research artifacts.
+ * @param [opts] Optional ref/provenance label.
+ * @returns Mutation result with imported nodes.
+ */
+export function importResearchPath(
+  root: string,
+  targetPath: string,
+  opts: { ref?: string } = {}
+): ReviewResearchMutationResult {
+  initResearchVault(root);
+  const abs = resolve(targetPath);
+  if (!existsSync(abs)) throw new Error(`import path not found: ${abs}`);
+  const st = statSync(abs);
+  const files: string[] = [];
+  if (st.isFile()) {
+    if (abs.endsWith('.md')) files.push(abs);
+  } else {
+    const visit = (dir: string): void => {
+      for (const name of readdirSync(dir).sort()) {
+        if (name.startsWith('.')) continue;
+        const full = join(dir, name);
+        const s = statSync(full);
+        if (s.isDirectory()) visit(full);
+        else if (s.isFile() && name.endsWith('.md')) files.push(full);
+      }
+    };
+    visit(abs);
+  }
+  const nodes: Array<{ id: string; action: string; title: string; path: string }> = [];
+  const ids: string[] = [];
+  const paths: string[] = [];
+  let sourceCount = 0;
+  for (const file of files.sort()) {
+    const content = readFileSync(file, 'utf8').trim();
+    if (!content) continue;
+    const firstHeading = /^#\s+(.+)$/m.exec(content)?.[1]?.trim();
+    const title = firstHeading || basename(file, '.md').replace(/[-_]+/g, ' ');
+    const summary = content
+      .replace(/^---[\s\S]*?---\s*/m, '')
+      .replace(/^#.*$/m, '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 320);
+    const urls = extractUrls(content);
+    const relReport = relative(process.cwd(), file).split(sep).join('/');
+    const existing = allNotes(root).find((n) => n.type === 'case' && n.origin.report === relReport);
+    const result = upsertResearchNode(root, {
+      ...(existing ? { id: existing.id } : {}),
+      type: 'case',
+      title,
+      tags: sortedUnique(['imported', ...researchTokensOf(title).slice(0, 4)]),
+      aliases: [basename(file, '.md')],
+      confidence: 'medium',
+      sources: urls.map((url) => ({ url })),
+      origin: { report: relReport, mr: opts.ref || undefined, topic: 'import' },
+      summary: summary || title,
+      sections: {
+        Суть: summary || title,
+        'Практика / решение': content,
+        'Источники и происхождение':
+          urls.length > 0
+            ? `${urls.map((u) => `- ${u}`).join('\n')}\n\nИмпортировано из: ${relReport}`
+            : `Импортировано из: ${relReport}`,
+      },
+    });
+    for (const node of result.nodes ?? []) {
+      nodes.push(node);
+      if (!ids.includes(node.id)) ids.push(node.id);
+    }
+    paths.push(...result.paths);
+    sourceCount += urls.length;
+  }
+  return finalizeResult(root, 'imported', sortedUnique(ids), sortedUnique(paths), {
+    nodes,
+    sources: sourceCount,
+  });
+}

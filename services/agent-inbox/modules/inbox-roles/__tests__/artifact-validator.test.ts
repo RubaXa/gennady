@@ -175,7 +175,7 @@ function setupReportDir(
     writeFileSync(join(dir, 'README.md'), readme);
     writeFileSync(
       join(dir, 'research.md'),
-      '# Исследование\n\n## Фактура MR\n\nФакты.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n'
+      '# Исследование\n\n## Фактура MR\n\nФакты.\n\n## База знаний\n\nn/a — база не использовалась.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n'
     );
   }
   return dir;
@@ -632,7 +632,7 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
       writeFileSync(join(reportDir, 'README.md'), readmeWithMermaid());
       writeFileSync(
         join(reportDir, 'research.md'),
-        '# Исследование\n\n## Фактура MR\n\nФакты src.ts:2.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n'
+        '# Исследование\n\n## Фактура MR\n\nФакты src.ts:2.\n\n## База знаний\n\nn/a — база не использовалась.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n'
       );
 
       const okResult = await validator.validate(reportDir, 'filled', {

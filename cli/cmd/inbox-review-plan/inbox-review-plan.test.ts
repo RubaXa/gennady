@@ -236,6 +236,10 @@ const VALID_RESEARCH = `# Исследование — group/project!1
 
 Задача: небольшой MR без архитектурных изменений.
 
+## База знаний
+
+n/a — база не использовалась.
+
 ## Темы ресерча
 
 n/a — тем для ресерча нет.
@@ -1969,7 +1973,7 @@ describe('inbox-review-plan --validate research and discussion gates', () => {
       writeFileSync(join(dir, 'README.md'), VALID_README);
       writeFileSync(
         join(dir, 'research.md'),
-        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\nn/a — не проводился.\n`
+        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## База знаний\n\nИспользован PAT-0001; детали: gennady research show PAT-0001 --json.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\nn/a — не проводился.\n`
       );
       const r2 = runValidate(dir);
       const result2 = JSON.parse(r2.stdout.trim());
@@ -2011,10 +2015,29 @@ describe('inbox-review-plan --validate research and discussion gates', () => {
     try {
       writeFileSync(
         join(dir, 'research.md'),
-        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\n### T-01\n\n- Что нашли: практика X — https://example.com (2026).\n`
+        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## База знаний\n\nИспользован PAT-0001; детали: gennady research show PAT-0001 --json.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\n### T-01\n\n- Что нашли: практика X — https://example.com (2026).\n`
       );
       const r = runValidate(dir);
       assert.strictEqual(r.status, 0, r.stdout);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('research.md without ## База знаний → validation error', () => {
+    const { dir } = setupReportDir();
+    try {
+      writeFileSync(
+        join(dir, 'research.md'),
+        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n`
+      );
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const result = JSON.parse(r.stdout.trim());
+      assert.ok(
+        result.errors.some((e: { error: string }) => /## База знаний is empty/.test(e.error)),
+        JSON.stringify(result)
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
