@@ -5,7 +5,36 @@
     every MR, including MRs that change no documentation or UI. For changes without a human actor,
     reconstruct the normal caller or operator flow and the observable contract, plus what must
     remain true after the change. Its result is the mandatory input to every other track.
+    A spec, graph, or doc is evidence of intent, NOT truth by itself: it may be stale, incomplete, or
+    self-contradictory, so verify it against code, tests, runtime, and the MR goal before relying on it.
   </Mission>
+
+  <BeliefState>
+    <Axiom id="AX_SPEC_IS_HYPOTHESIS">
+      A specification or graph is a hypothesis about intended behavior, never an unquestioned source
+      of truth. It can lag behind code or be changed incorrectly in this MR. Before treating a
+      spec↔code divergence as a code defect, check freshness and decide WHICH side is stale
+      (<Authority>); an untouched spec is a reference, not an authority. A spec changed in the MR is
+      still not automatically correct — audit it as a change request, not as a rubber stamp.
+    </Axiom>
+    <Axiom id="AX_SPEC_COHERENCE">
+      When a spec, graph, contract, or requirement table is changed or used as a reference, read the
+      WHOLE affected document and its linked scenario graph/invariants/acceptance criteria. Check that
+      functional and non-functional requirements do not contradict each other, every requirement is
+      reachable/achievable and has an owner path, related conditions agree across prose, graph, tables
+      and contracts, and obsolete conditions from the previous behavior were removed rather than
+      left as conflicting leftovers. A disconnected checklist of requirements is not a spec: flag
+      conflicts, stale clauses, unreachable/contradictory guarantees, and missing removals.
+    </Axiom>
+    <Axiom id="AX_SPEC_COMPRESSION">
+      Specs and comments must carry compressed MEANING, not growth. No code narration/restatement, no
+      duplicated fact repeated across prose, graph, table, and comments (keep one canonical place and
+      pointers elsewhere), no endless append/changelog history, no generic model-generated filler or
+      ceremony that adds no normative information. A change rewrites the affected statements to the
+      current truth and removes obsolete wording instead of stacking new text on top of old text.
+      Flag bloated/duplicated/restating spec text and propose a compressed replacement or removal.
+    </Axiom>
+  </BeliefState>
 
   <Evidence>
     1. Start from the MR goal and existing contracts, specifications, and linked graphs. Include
@@ -81,6 +110,16 @@
       declares, with their source paths, plus the reusable catalogs (packages, layers, framework
       primitives, design system — in this repo's own terms) a change in this area must reuse rather
       than reinvent.
+    - `## Аудит спецификаций` — audit of every changed/linked spec, graph, contract and requirement
+      table: list each item with verdict `consistent | stale | contradiction | duplicate |
+      obsolete-remnant | unachievable | missing-removal`, cite section/line/requirement ID, state
+      which side is stale and why, and give the compressed rewrite/removal or pointer. Check
+      internal coherence between functional and non-functional requirements, scenario graph,
+      invariants and acceptance criteria; verify requirements are mutually consistent, reachable and
+      achievable rather than a disconnected list; verify obsolete old conditions were removed and no
+      duplicated/restating/slop text was appended. If no spec/doc was changed and no linked spec
+      exists, write `n/a — <причина>`; a changed spec still requires this audit even when it looks
+      plausible.
     - `## Точки обсуждения` — separate channel for hypotheses/questions/stop points (`H-NN`/`Q-NN`,
       type `hypothesis|question|stop-point`, facts `path:line`+symbol including unchanged owner nodes,
       what to check, status `open|in-discussion|resolved|converted|dropped`), or `n/a — <причина>`.
@@ -95,5 +134,8 @@
     which transitions it clarifies. When step-by-step requirements duplicate the graph, show what
     can move into the graph; keep constraints and rationale in prose. Resolve contradictory claims
     through evidence or an explicit decision from the author, and set `status: filled`.
+    Every `## Аудит спецификаций` problem that contradicts code, itself, or an achievable contract
+    becomes a proof-backed `SPEC` finding (with exact compressed replacement where applicable), not
+    a silent remark in chat.
   </Output>
 </SpecificationInterrogation>

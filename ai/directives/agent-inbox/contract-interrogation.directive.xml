@@ -41,6 +41,20 @@
       spec pointer, one concentrated line of the non-obvious constraint → keep.
     </Axiom>
 
+    <Axiom id="AX_COMMENT_ADDS_INFO">
+      A comment or JSDoc block is justified ONLY by information that cannot be reconstructed from the
+      code itself: non-obvious WHY/trade-off, invariant, external constraint, gotcha, failure mode,
+      concurrency/ordering rationale, or a short pointer to the governing spec/decision. If a reader
+      can infer the statement from the identifier, type, signature, or control flow, it is noise —
+      delete it, not shorten it. Generic model-generated filler, ceremonial restatement of a
+      function's name/arguments, duplicated comments across sites, and comment prose that narrates
+      the code line by line are defects. This applies to EVERY added or modified comment/JSDoc in the
+      diff (not only blocks with tags), including comments in config/tests/docs-adjacent code: for
+      each changed comment record `adds info` (what non-derivable fact) or `restates code` (exact
+      compressed replacement/removal). When a file/comment is changed while the behavior it describes
+      changed elsewhere, check freshness too (`AX_CONTRACT_CODE_FRESHNESS`).
+    </Axiom>
+
     <Axiom id="AX_NO_CHANGELOG">
       A contract is a boundary spec of the current truth, not a history. On edit the whole block is
       REWRITTEN to the new truth, never appended to — a comment that only grows is a changelog. Flag
@@ -74,7 +88,9 @@
     1. **spec** — does a rule it states have a spec? restates one that exists → cut to pointer;
        states one with none → flag as undocumented (`AX_SPEC_EXISTS`).
     2. **bloat** — restates code/type/obvious flow → delete; over budget or `@invariant` over cap →
-       compress; keep the mandated skeleton (`AX_NO_BLOAT`).
+       compress; keep the mandated skeleton (`AX_NO_BLOAT`). Also apply `AX_COMMENT_ADDS_INFO` to
+       every added/changed comment: name the non-derivable fact it adds; if none → delete or replace
+       with a pointer/compressed constraint, no vague «улучшите комментарий».
     3. **changelog** — grew by appending / carries process-history / duplicated across sites →
        rewrite the block, move reasoning to spec via a short pointer (`AX_NO_CHANGELOG`).
     Every finding names the governing rule it was judged against (`AX_RULES_FROM_PHASE`) and carries a

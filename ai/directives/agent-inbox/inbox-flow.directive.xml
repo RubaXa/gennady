@@ -189,6 +189,34 @@
       changed → a real conflict; ask the author, never assume code is wrong. Exception: the MR says
       the behavior must stay unchanged → a silent code change is suspicious and is a code finding.
       Do not let the review nitpick code for "contradicting the spec" when the spec is the stale side.
+      A spec is a HYPOTHESIS about intent, never truth on its own: even a spec changed in this MR
+      must be audited for internal consistency before it is used as the contract.
+    </Axiom>
+    <Axiom id="AX_SPEC_INTEGRITY">
+      Specs, graphs, requirement tables and code comments are compressed meaning, not a history log
+      or a restatement of code. For every changed or referenced spec/doc:
+      - read the WHOLE affected spec + linked scenario graph/invariants/acceptance criteria; verify
+        functional and non-functional requirements are mutually consistent, reachable and achievable
+        (not a disconnected checklist); check related conditions agree across prose, graph, tables and
+        contracts; verify obsolete old conditions were removed — no conflicts, stale leftovers,
+        duplicated facts, code narration, endless append/changelog prose, or generic model slop;
+      - rewrite affected statements to the current truth in the single canonical place and point to
+        them elsewhere; flag bloated/restated specs with an exact compressed replacement/removal;
+      - a changed spec is audited in `spec.task.md ## Аудит спецификаций` with verdict per item
+        (`consistent | stale | contradiction | duplicate | obsolete-remnant | unachievable |
+        missing-removal`), stale-side decision, proof and rewrite. Every problem becomes a proof-backed
+        `SPEC` finding, not a chat aside; never accept a spec as true without this audit.
+    </Axiom>
+    <Axiom id="AX_COMMENT_ADDS_INFO">
+      Any added or modified code comment / JSDoc in the diff must add information that cannot be
+      reconstructed from the code itself (WHY/trade-off, invariant, external constraint, gotcha,
+      failure mode, concurrency/ordering rationale, or a short spec/decision pointer). A comment that
+      restates the identifier, type, signature or obvious control flow is noise: delete it, not
+      shorten it. Generic model-generated filler, ceremonial narration, duplicated comments across
+      sites and comments that merely repeat a spec rule verbatim are defects. Review every changed
+      comment in the `contracts` vector (mandatory with `contract-interrogation.directive.xml`),
+      including plain comments in config/tests/scripts; record what non-derivable fact it adds or
+      flag it with an exact removal/compressed replacement.
     </Axiom>
     <Axiom id="AX_DUPLICATION_AND_VOLUME">
       In the architecture pass (`architecture` or inline `review`) the worker MUST run
@@ -619,6 +647,12 @@
         research topics, show compressed base conclusion + node IDs + commands, and have research
         workers enrich `~/.gennady/review-research` via `research ingest` and record `## База знаний`
         (used/added IDs, summary, how to get details) in `research.md`.
+    14. **Specs are hypotheses; comments must add signal.** `AX_SPEC_INTEGRITY` + `AX_COMMENT_ADDS_INFO`
+        — never trust a spec without a freshness/coherence audit; every changed/linked spec is checked
+        whole for conflicts, stale/obsolete conditions, reachability/achievability, duplication and
+        compression (`## Аудит спецификаций` in `spec.task.md`); every added/changed comment must add
+        non-derivable information and never restate code or repeat slop — otherwise a proof-backed
+        `SPEC` finding with exact compressed rewrite/removal.
   </HardRules>
 
   <VcsTools>
@@ -1106,9 +1140,9 @@
     | 2 | Drafts | — | до ревью `vcs-discussions --my --with-drafts`; в `## Контекст` | — |
     | 3 | Scout | diff base..HEAD | `visual-vocabulary` → change map; `headChanged.kind` → update-review / full | нет change map → STOP |
     | 4 | Plan | reviewPlanRequired | `inbox-review-plan --scaffold --base <…>`; enrich `## Контекст`; scaffold вставляет `## Динамические требования` (DYN), `## Точки обсуждения`, `research.md`-шаблон | `--validate --stage enriched` FAIL → STOP |
-    | 5 | Docs barrier | spec.task.md | 1 воркер: спека + граф + минимальное решение; `--require-spec` | FAIL → research/группы не стартуют |
+    | 5 | Docs barrier | spec.task.md | 1 воркер: спека + граф + минимальное решение + `## Аудит спецификаций` (изменённые/связанные спеки целиком: согласованность, конфликты, устаревшие условия, достижимость, компрессия без пересказа кода); `--require-spec` | FAIL → research/группы не стартуют |
     | 5b | Research | spec.task.md + MR + research base | запросить базу `gennady research brief "<фактура/механизмы/риски>" --json` (при необходимости `search`/`show`/`links`); показать компактную `Фактура MR` + сжатый вывод базы/пробелы + таблицу тем (Тема · из каких фактов/узлов следует · что ищем · зачем), различая переиспользование/углубление узлов базы и честный внешний ресерч; Ask `multiSelect` с темами + «не делать ресерч — сразу к трекам» (skip побеждает); записать решение; выбранные темы → свежий воркер → `research.md` (`Фактура MR`, `База знаний`, `Темы ресерча`, `Решение оператора`, `Результаты`; citations mandatory), затем `gennady research ingest <reportsDir>/research.md --report <reportsDir> --ref <ref>` обогащает базу; результаты + `research.md` — обязательный вход группам и синтезу | `research.md` заполнен по разделам, включая `## База знаний` (ID использованных/добавленных узлов, сжатый вывод, команды получения деталей или `n/a — <причина>`); полная схема проверяется `--validate filled` на синтезе; темы имеют основание и решение оператора; при `selected` есть результаты и ingest/added IDs; без web-инструментов/пустой ответ → честно записать в `research.md`, не выдумывать |
-    | 6 | Groups | plan.groups + spec + research | ≤3 параллельно; каждый воркер читает `spec.task.md` и `research.md`; A `architecture→interface→verification` (dup-check в `architecture`), B `dependencies→security` (весь diff), C `configuration→contracts` | `--validate` FAIL → targeted retry ≤1 |
+    | 6 | Groups | plan.groups + spec + research | ≤3 параллельно; каждый воркер читает `spec.task.md` и `research.md`; A `architecture→interface→verification` (dup-check в `architecture`), B `dependencies→security` (весь diff), C `configuration→contracts` (каждый добавленный/изменённый комментарий обязан добавлять невыводимую из кода информацию; пересказ кода/слоп → находка) | `--validate` FAIL → targeted retry ≤1 |
     | 7 | Reconcile | task files | сверка находок; same-area → читать код; подтверждённые находки отделены от `## Точки обсуждения` (H/Q; `plausible`/`weak`/`arch-suspect`/`undecided` остаются точками, пока не решены); у каждой находки есть ответ «почему тесты не поймали» (находку из contract/параллельной дорожки без ответа — вернуть verification-воркеру до синтеза); `--validate` filled (включая Mermaid/PlantUML и примеры кода) | FAIL → STOP |
     | 8 | Synthesis | README + HISTORY + research.md | golden skeleton, 4 схемы, `Фактура MR`, `Точки обсуждения`, `Решения обсуждения` (секция создаётся на синтезе, заполняется на Discussion и проверяется quality), `**Проверки:**` + `**DONE:**`; research — отдельным разделом/артефактом; описание (author) валидируется `--validate-description` | validate filled FAIL → STOP (решения обсуждения на этом шаге ещё не требуются) |
     | 9 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
@@ -1182,6 +1216,8 @@
     - **JIRA:** key/ссылкa в MR → `jira issue view <KEY> --raw` до анализа; сверь задачу ↔ решение и радиус.
     - **YAGNI:** каждая новая сущность → >1 потребителя (не тесты) или обоснование; иначе находка.
     - **Масштабируемость (второй экземпляр):** architecture/review worker обязан пройти `AX_SECOND_INSTANCE_TEST` и заполнить ряд «Масштабируемость» в `## Соответствие архитектуре` (в табличном режиме; для тривиального изменения — вся секция `n/a — <причина>`): что придётся менять при втором таком же объекте. Разброс веток/параллельных списков → находка `C`/тезис с одним швом; один владелец/источник правила или единственность объекта → `ok`/`n/a` (причина в «Что проверил»). YAGNI сохраняется.
+    - **Спецификации не истина (`AX_SPEC_INTEGRITY`):** спека/граф — гипотеза о намерении, а не истина: может устареть или быть изменена неверно. Перед выводом «код противоречит спеке» проверь свежесть и определи, какая сторона устарела (`AX_CODE_VS_SPEC_AUTHORITY`); unchanged-спека — ориентир, не власть. Любую изменённую/связанную спеку читать ЦЕЛИКОМ вместе с графом/инвариантами/критериями приёмки: проверить внутреннюю согласованность functional/non-functional требований, отсутствие конфликтов, удалённость старых условий, достижимость/выполнимость требований (не разрозненный список), отсутствие дублей/пересказа кода/бесконечного дописывания/LLM-слопа; переписать в сжатый текущий смысл в одном каноническом месте. Результат — `## Аудит спецификаций` в `spec.task.md` с вердиктом по каждому пункту (`consistent|stale|contradiction|duplicate|obsolete-remnant|unachievable|missing-removal`), stale-side, proof и точной сжатой заменой; проблемы → `SPEC` находки.
+    - **Комментарии — только дополнительная информация (`AX_COMMENT_ADDS_INFO`):** каждый добавленный/изменённый комментарий/JSDoc проверяется в `contracts`-векторе (`contract-interrogation.directive.xml`), включая plain comments в config/tests/scripts: должен добавлять то, что нельзя вычитать из имени/типа/сигнатуры/control flow (why, trade-off, инвариант, внешнее ограничение, ловушка, failure mode, concurrency/ordering, короткий указатель на спеку). Пересказ кода/очевидного flow, generic model slop, церемониальные фразы, дублированные комментарии и копирование правила из спеки → находка с точным удалением или сжатой заменой.
     - **Логирование выбора (`LOG`):** если MR добавляет логику выбора/переключения/ветвления (флаг, режим, стратегия, fallback, маршрутизация, лимит/исключение, смена состояния), проверь по `code-interrogation <ChoiceObservability>`: по штатным логам/метрикам/трейсам проекта должно быть видно, какая ветка сработала и почему. Нет диагностического следа → находка `LOG` (`major`) с конкретной точкой и минимальными полями события; использовать штатный механизм проекта, не требовать логов для чистых локальных вычислений и тривиальных guard, не логировать секреты/PII.
     - **DM-шлюз (`AX_DM_GATE`):** перед approve/закрытием обязательно показать в чате блок «📨 Сводка в личку» (получатель + роль + точный текст) и задать native Ask (отправить/отредактировать/пропустить) либо явно напечатать строку «📨 Сводка в личку: пропущена — <причина>»; отправка только после ✅; молчаливая отправка и молчаливый пропуск запрещены; порядок треды → DM-шлюз → approve.
     - **Финальное состояние (`AX_REVIEW_COMPLETION_STATE`):** в конце один однозначный токен: `✅ ГОТОВО` / `⏳ ЖДЁМ РЕВЬЮЕРА` / `⏳ ЖДЁМ АВТОРА` / `⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ` / `🚀 ГОТОВ К МЕРЖУ` / `🔴 ОСТАЛОСЬ`; кратко (одна строка + ≤5 строк/таблица только при остатке); роль-специфично; в `author` при готовности — уведомление всем ревьюерам через DM-шлюз; при `🚀 ГОТОВ К МЕРЖУ` — ссылка на мерж, агент сам не мержит; «готов» запрещено при открытых находках/красном пайплайне/конфликтах; `**DONE:**` в README — тот же явный статус.
@@ -1229,8 +1265,9 @@
     SelfCheck из `RE_READ("arch-interrogation.directive.xml")` +:
     | check | ok? |
     | --- | --- |
-    | spec barrier пройден 1 воркером; research gate после spec и до групп; группы A/B/C параллельно, фикс-порядок | □ |
+    | spec barrier пройден 1 воркером; `## Аудит спецификаций` заполнен: изменённые/связанные спеки проверены целиком на stale-side/внутреннюю согласованность/конфликты/устаревшие условия/достижимость/компрессию без пересказа кода и слопа; спека не принята за истину без проверки | □ |
     | research (`шаг 5b`): база запрошена через `research brief` до тем; показаны сжатый вывод/пробелы/ID/команды; Ask (темы + skip) задан после spec и до групп; выбор оператора и результаты записаны в `research.md` (`Фактура MR`, `База знаний`, `Темы ресерча`, `Решение оператора`, `Результаты`), `## База знаний` содержит used/added ID, сжатый вывод и `research show <ID> --json` (или `n/a — <причина>`); ресерч обогатил базу через `research ingest`; результаты прочитаны группами; ресерч не смешан с находками | □ |
+    | комментарии: каждый добавленный/изменённый комментарий/JSDoc добавляет невыводимую из кода информацию (why/инвариант/ловушка/указатель), нет пересказа кода, generic slop, дублей и копий правил из спеки; нарушения → находка с точной заменой/удалением | □ |
     | `## Точки обсуждения` заполнена в каждом task и README (H/Q-ID, факты `file:line`+символ, что проверить, статус или `n/a — <причина>`); `plausible`/weak/`arch-suspect`/`undecided`/подозрения не попали в находки/кандидаты/постинг/handoff без `resolved\|converted` и ссылки на ID | □ |
     | причина в неизменённых узлах: при подозрении на следствие прослежена цепочка до владельца (`file:line`+символ, узел-владелец) и отражена в `Точки обсуждения`/proof; стилевых NIT к нетронутому коду нет | □ |
     | обсуждение до действий (`AX_DISCUSSION_FIRST`): в обеих ролях проведён обязательный этап «Обсуждение» (фактура + находки + точки + темы → Ask темы/«к действиям» → углубление → повтор до «к действиям»); решения и статусы записаны в `## Решения обсуждения`; approve/post/handoff/descriptions только после «к действиям»; даже чистый approve — короткий стоп | □ |

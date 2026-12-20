@@ -553,6 +553,10 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
           '## Архитектурные принципы и переиспользуемое\n\nПравило: чистые утилиты в shared (AGENTS.md).'
         )
         .replace(
+          /## Аудит спецификаций\n\n<!-- FILL: agent[^\n]*-->/,
+          '## Аудит спецификаций\n\nn/a — спецификации не менялись и связанных спек нет.'
+        )
+        .replace(
           /## Примеры\n\n<!-- FILL: agent[\s\S]*?-->/,
           '## Примеры\n\nn/a — поведенческих изменений нет.'
         )
@@ -653,6 +657,26 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
           failResult.errors.some(
             (e) => e.error.includes('injection-coverage') && e.error.includes('does-not-exist.ts')
           )
+        );
+      }
+
+      writeFileSync(taskPath, filled);
+      writeFileSync(
+        docsPath!,
+        docsFilled.replace(
+          /## Аудит спецификаций\n\nn\/a — спецификации не менялись и связанных спек нет\.\n?/,
+          ''
+        )
+      );
+      const missingSpecAudit = await validator.validate(reportDir, 'filled', {
+        sessionKind: 'track',
+        injectedEntities,
+      });
+      assert.strictEqual(missingSpecAudit.ok, false);
+      if (!missingSpecAudit.ok) {
+        assert.ok(
+          missingSpecAudit.errors.some((e) => e.error.includes('Аудит спецификаций')),
+          JSON.stringify(missingSpecAudit.errors)
         );
       }
     } finally {
