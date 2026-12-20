@@ -15,6 +15,7 @@ import {
   validateApprovalMarkers,
   validateDelegationRecord,
 } from '../delegation.ts';
+import { buildGroupReceipt, upsertGroupReceipt } from '../group-receipt.ts';
 
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', ['-C', root, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
@@ -468,6 +469,601 @@ it('binds Approval #2 to the reviewed ticket plan: new tickets/BDD edits stale i
       /missing: specs\/app\/app\.task\.APP-b\.md/
     );
     assert.match(approvalExecutionIssue(f.root, f.ticket) ?? '', /Reviewed tickets/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// --- closure-bookkeeping regression tests (delegated approval must survive a normal ticket close) ---
+
+type ReceiptKind = 'audit' | 'review';
+
+/** @purpose Canonical paired receipt block as written by `upsertGroupReceipt` (valid by default). */
+function receiptBlock(kind: ReceiptKind, overrides: Record<string, unknown> = {}): string {
+  const marker = kind === 'audit' ? 'SDD_AUDIT_RECEIPT' : 'SDD_REVIEW_RECEIPT';
+  return [
+    `<!--${marker}-->`,
+    '```json',
+    JSON.stringify(
+      {
+        schema: 1,
+        kind,
+        group: 'specs/app/app.spec.md',
+        members: ['app.task.APP-a.md'],
+        gitRef: 'no-head',
+        verdict: 'PASS',
+        ts: '2026-12-20T00:00:00.000Z',
+        signature: `sha256:${'0'.repeat(64)}`,
+        ...overrides,
+      },
+      null,
+      2
+    ),
+    '```',
+    `<!--/${marker}-->`,
+  ].join('\n');
+}
+
+/** @purpose Append a block at EOF the way `upsertGroupReceipt` does (trailing whitespace normalized). */
+function appendAtEnd(content: string, block: string, trailing = '\n'): string {
+  return `${content.replace(/\s*$/, '')}\n\n${block}\n${trailing}`;
+}
+
+/** @purpose Richer reviewed spec with BDD, Test Scenario Coverage, Decision Log and Handoff sections. */
+function closureSpec(fields: ApprovalFields = {}): string {
+  return [
+    '# App specification',
+    '<!--SECTION:SPEC_ID-->',
+    'APP',
+    '<!--/SECTION:SPEC_ID-->',
+    '',
+    '## Requirements',
+    'The app keeps the value stable.',
+    '',
+    '## BDD',
+    '**Scenario:** keeps the value stable [unit]',
+    '- **Given** the app',
+    '- **When** it runs',
+    '- **Then** the value holds',
+    '',
+    '## Test Scenario Coverage',
+    '| Scenario | Test | Level |',
+    '|---|---|---|',
+    '| keeps the value stable | `keeps_value_stable` | unit |',
+    '',
+    '## Decision Log',
+    '- APP-DL-1 2026-12-19 — keeps the value stable; [verdict: accepted]',
+    '',
+    '## Handoff to Tasks',
+    '- **Open risks & validation needs:** none',
+    '',
+    approval1(fields),
+  ].join('\n');
+}
+
+/** @purpose Reviewed index with a Status/Reopens tracker and a linked rollup table. */
+function closureIndex(fields: ApprovalFields = {}): string {
+  return [
+    '# Tasks: app',
+    '',
+    '## Tracker',
+    '| Task-ID | Title | Dependencies | Status | Reopens |',
+    '|---|---|---|---|---|',
+    '| APP-a | First | — | [ ] TODO | — |',
+    '',
+    '## Scope Tracker',
+    '| Scope | Type | Index | Tasks | Done |',
+    '|---|---|---|---|---|',
+    '| app | product | [3-tasks](./app.3-tasks.md) | 1 | 0/1 |',
+    '',
+    approval2(fields),
+  ].join('\n');
+}
+
+/** @purpose Reviewed ticket plan with Objective/Rules/Exit/BDD and a phase Handoff line. */
+function plannedTicket(): string {
+  return [
+    '# Task: APP-a',
+    '<!--SECTION:META-->',
+    '- **Task-ID:** APP-a',
+    '- **Status:** [ ] TODO',
+    '- **Purpose:** keeps the value stable',
+    '<!--/SECTION:META-->',
+    '<!--SECTION:PHASES_OVERVIEW-->',
+    '| ID | Kind | Deps | Status |',
+    '|---|---|---|---|',
+    '| P1 | impl | — | [ ] |',
+    '<!--/SECTION:PHASES_OVERVIEW-->',
+    '<!--SECTION:PHASE_P1-->',
+    '- **Objective:** keep the value stable',
+    '- **Rules:** do not read the environment',
+    '- **Target Files:**',
+    '  - src/a.ts',
+    '- **Deleted Files:**',
+    '  - none',
+    '- **Exit:** all BDD scenarios pass',
+    '- **Handoff:** P1 hands the checked value to P2',
+    '<!--/SECTION:PHASE_P1-->',
+    '<!--SECTION:BDD-->',
+    '**Scenario:** keeps the value stable [unit]',
+    '- **Given** the app',
+    '- **When** it runs',
+    '- **Then** the value holds',
+    '<!--/SECTION:BDD-->',
+    '<!--SECTION:EXECUTION_LOG-->',
+    '## Execution Log',
+    '<!--/SECTION:EXECUTION_LOG-->',
+    '',
+  ].join('\n');
+}
+
+it('keeps delegated Approval #1 effective across valid receipts and approval-only fields, but stale on spec semantics', () => {
+  const f = repo();
+  try {
+    const delegated = validDelegatedDecision('`specs/app/app.spec.md`');
+    const base = closureSpec({ decision: delegated });
+    f.put(f.spec, base);
+    f.commit('reviewed spec + delegated approval');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.spec, base), []);
+
+    // (в) Append canonical paired audit + review receipts via the real writer.
+    const doneTicket = ticket().replace('- **Status:** [ ] TODO', '- **Status:** [x] DONE');
+    const members = [{ file: f.ticket, content: doneTicket }];
+    const audit = buildGroupReceipt(
+      'audit',
+      f.spec,
+      members,
+      'no-head',
+      'PASS',
+      '2026-12-20T00:00:00.000Z'
+    );
+    assert.ok(audit.ok);
+    if (!audit.ok) return;
+    const review = buildGroupReceipt(
+      'review',
+      f.spec,
+      members,
+      'no-head',
+      'PASS',
+      '2026-12-20T00:00:01.000Z'
+    );
+    assert.ok(review.ok);
+    if (!review.ok) return;
+    const withReceipts = upsertGroupReceipt(
+      upsertGroupReceipt(base, audit.receipt),
+      review.receipt
+    );
+    f.put(f.spec, withReceipts);
+    assert.deepEqual(validateApprovalMarkers(f.root, f.spec, withReceipts), []);
+
+    // Re-recording/reordering receipts plus EOF whitespace stays closure bookkeeping.
+    const reRecorded = upsertGroupReceipt(withReceipts, {
+      ...audit.receipt,
+      ts: '2026-12-20T01:00:00.000Z',
+    });
+    const closureContent = appendAtEnd(
+      reRecorded,
+      receiptBlock('review', { ts: '2026-12-20T02:00:00.000Z' }),
+      '\n\n'
+    );
+    f.put(f.spec, closureContent);
+    f.commit('closure: receipts re-recorded');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.spec, closureContent), []);
+
+    // (д) Semantic spec edits after the approval commit still stale the approval.
+    const semanticEdits: [string, (source: string) => string][] = [
+      [
+        'requirement',
+        (source) =>
+          source.replace(
+            'The app keeps the value stable.',
+            'The app keeps the value stable and audited.'
+          ),
+      ],
+      [
+        'BDD scenario',
+        (source) =>
+          source.replace(
+            '**Scenario:** keeps the value stable [unit]',
+            '**Scenario:** keeps the value stable under load [unit]'
+          ),
+      ],
+      [
+        'Test Scenario Coverage',
+        (source) =>
+          source.replace(
+            '| keeps the value stable | `keeps_value_stable` | unit |',
+            '| keeps the value stable under load | `keeps_value_stable_under_load` | unit |'
+          ),
+      ],
+      [
+        'Decision Log',
+        (source) =>
+          source.replace(
+            'APP-DL-1 2026-12-19 — keeps the value stable;',
+            'APP-DL-1 2026-12-19 — keeps the value stable and audited;'
+          ),
+      ],
+      [
+        'spec Handoff',
+        (source) =>
+          source.replace(
+            '- **Open risks & validation needs:** none',
+            '- **Open risks & validation needs:** audited'
+          ),
+      ],
+      [
+        'prose',
+        (source) =>
+          source.replace('- **Then** the value holds', '- **Then** the value holds and is audited'),
+      ],
+    ];
+    for (const [label, edit] of semanticEdits) {
+      const edited = edit(closureContent);
+      assert.notEqual(edited, closureContent, label);
+      f.put(f.spec, edited);
+      const findings = validateApprovalMarkers(f.root, f.spec, edited);
+      assert.ok(
+        codes(findings).includes('SDD_APPROVAL_DELEGATED_INVALID'),
+        `${label}: ${JSON.stringify(findings)}`
+      );
+      assert.match(
+        findings.map((finding) => finding.message).join('\n'),
+        /stale.*semantically edited/,
+        label
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('keeps delegated Approval #1 stale when a receipt block is malformed, tampered or unpaired', () => {
+  const f = repo();
+  try {
+    const delegated = validDelegatedDecision('`specs/app/app.spec.md`');
+    const base = spec({ decision: delegated });
+    f.put(f.spec, base);
+    f.commit('delegated approval');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.spec, base), []);
+
+    const valid = {
+      schema: 1,
+      kind: 'audit',
+      group: 'specs/app/app.spec.md',
+      members: ['app.task.APP-a.md'],
+      gitRef: 'no-head',
+      verdict: 'PASS',
+      ts: '2026-12-20T00:00:00.000Z',
+      signature: `sha256:${'0'.repeat(64)}`,
+    };
+    const badBlocks: [string, string][] = [
+      [
+        'invalid JSON',
+        [
+          '<!--SDD_AUDIT_RECEIPT-->',
+          '```json',
+          '{not json',
+          '```',
+          '<!--/SDD_AUDIT_RECEIPT-->',
+        ].join('\n'),
+      ],
+      ['tampered verdict FAIL', receiptBlock('audit', { verdict: 'FAIL' })],
+      ['unknown verdict token', receiptBlock('review', { verdict: 'approved by operator' })],
+      ['kind mismatch', receiptBlock('audit', { kind: 'review' })],
+      ['missing signature field', receiptBlock('audit', { signature: undefined })],
+      ['wrong schema', receiptBlock('audit', { schema: 2 })],
+      [
+        'non-object JSON',
+        ['<!--SDD_REVIEW_RECEIPT-->', '```json', '[]', '```', '<!--/SDD_REVIEW_RECEIPT-->'].join(
+          '\n'
+        ),
+      ],
+      [
+        'marker cross-paired',
+        [
+          '<!--SDD_AUDIT_RECEIPT-->',
+          '```json',
+          JSON.stringify(valid, null, 2),
+          '```',
+          '<!--/SDD_REVIEW_RECEIPT-->',
+        ].join('\n'),
+      ],
+      ['unpaired open marker', '<!--SDD_AUDIT_RECEIPT-->'],
+      ['unpaired close marker', '<!--/SDD_REVIEW_RECEIPT-->'],
+      [
+        'review with audit-only tool-gap verdict',
+        receiptBlock('review', { verdict: 'PASS [tool-gap: gap-1]' }),
+      ],
+      [
+        'semantic text after a valid receipt',
+        `${receiptBlock('audit')}\n\nA new requirement was added after the receipt.`,
+      ],
+    ];
+    for (const [label, block] of badBlocks) {
+      const edited = appendAtEnd(base, block);
+      f.put(f.spec, edited);
+      const findings = validateApprovalMarkers(f.root, f.spec, edited);
+      assert.ok(
+        codes(findings).includes('SDD_APPROVAL_DELEGATED_INVALID'),
+        `${label}: ${JSON.stringify(findings)}`
+      );
+      assert.match(
+        findings.map((finding) => finding.message).join('\n'),
+        /stale.*semantically edited/,
+        label
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('masks receipt variants allowed by the group-receipt grammar (multiple blocks, blank lines at EOF, valid verdicts)', () => {
+  const f = repo();
+  try {
+    const delegated = validDelegatedDecision('`specs/app/app.spec.md`');
+    const base = spec({ decision: delegated });
+    f.put(f.spec, base);
+    f.commit('delegated approval');
+
+    const variants: [string, string][] = [
+      [
+        'PASS_RISK with note',
+        receiptBlock('audit', { verdict: 'PASS_RISK: operator accepted the known risk' }),
+      ],
+      ['audit tool-gap verdict', receiptBlock('audit', { verdict: 'PASS [tool-gap: gap-1]' })],
+      ['review PASS', receiptBlock('review', { verdict: 'PASS' })],
+      ['reopened-Round-N', receiptBlock('audit', { verdict: 'reopened-Round-2' })],
+    ];
+    for (const [label, block] of variants) {
+      const edited = appendAtEnd(base, block, '\n\n\n');
+      f.put(f.spec, edited);
+      assert.deepEqual(validateApprovalMarkers(f.root, f.spec, edited), [], label);
+    }
+
+    // Both kinds together, separated by blank lines and trailing empty lines, stay bookkeeping.
+    const both = `${base.replace(/\s*$/, '')}\n\n\n${receiptBlock('audit')}\n\n${receiptBlock('review')}\n\n\n`;
+    f.put(f.spec, both);
+    assert.deepEqual(validateApprovalMarkers(f.root, f.spec, both), []);
+
+    // Two audit blocks (an old and a re-recorded receipt) are both masked.
+    const twoAudits = `${base.replace(/\s*$/, '')}\n\n${receiptBlock('audit', { ts: '2026-12-20T00:00:00.000Z' })}\n\n${receiptBlock('audit', { ts: '2026-12-20T01:00:00.000Z' })}\n`;
+    f.put(f.spec, twoAudits);
+    assert.deepEqual(validateApprovalMarkers(f.root, f.spec, twoAudits), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('keeps delegated Approval #2 effective across tracker/Reopens/rollup closure, but stale on tracker semantics', () => {
+  const f = repo();
+  try {
+    const delegated = validDelegatedDecision(
+      '`specs/app/app.3-tasks.md`, `specs/app/app.task.APP-a.md`'
+    );
+    const base = closureIndex({ decision: delegated });
+    f.put(f.index, base);
+    f.commit('approval #2 committed');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, base), []);
+    assert.equal(approvalExecutionIssue(f.root, f.ticket), null);
+
+    // (а) [ ] TODO → [x] DONE and (б) Reopens cell + rollup Tasks/Done counters.
+    const closed = base
+      .replace('| APP-a | First | — | [ ] TODO | — |', '| APP-a | First | — | [x] DONE | 1 |')
+      .replace(
+        '| app | product | [3-tasks](./app.3-tasks.md) | 1 | 0/1 |',
+        '| app | product | [3-tasks](./app.3-tasks.md) | 1 | 1/1 |'
+      );
+    assert.notEqual(closed, base);
+    f.put(f.index, closed);
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, closed), [], 'uncommitted closure');
+    f.commit('closure bookkeeping');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, closed), [], 'committed closure');
+    assert.equal(approvalExecutionIssue(f.root, f.ticket), null);
+
+    // (а, обратно) Turning the row back to TODO/— is bookkeeping as well.
+    const reopened = closed.replace(
+      '| APP-a | First | — | [x] DONE | 1 |',
+      '| APP-a | First | — | [ ] TODO | — |'
+    );
+    f.put(f.index, reopened);
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, reopened), []);
+    f.put(f.index, closed);
+
+    // (д) Tracker title/dependency/Task-ID, rollup scope and index prose are semantic.
+    const semanticEdits: [string, (source: string) => string][] = [
+      [
+        'tracker title',
+        (source) => source.replace('| APP-a | First | — |', '| APP-a | First, revised | — |'),
+      ],
+      [
+        'tracker dependency',
+        (source) => source.replace('| APP-a | First | — |', '| APP-a | First | APP-b |'),
+      ],
+      [
+        'tracker Task-ID',
+        (source) => source.replace('| APP-a | First | — |', '| APP-z | First | — |'),
+      ],
+      [
+        'rollup Scope',
+        (source) =>
+          source.replace('| app | product | [3-tasks]', '| application | product | [3-tasks]'),
+      ],
+      [
+        'index prose',
+        (source) =>
+          source.replace(
+            '| app | product | [3-tasks](./app.3-tasks.md) | 1 | 1/1 |',
+            '| app | product | [3-tasks](./app.3-tasks.md) | 1 | 1/1 |\n\nNote: the plan changed.'
+          ),
+      ],
+    ];
+    for (const [label, edit] of semanticEdits) {
+      const edited = edit(closed);
+      assert.notEqual(edited, closed, label);
+      f.put(f.index, edited);
+      const findings = validateApprovalMarkers(f.root, f.index, edited);
+      assert.ok(
+        codes(findings).includes('SDD_APPROVAL_DELEGATED_INVALID'),
+        `${label}: ${JSON.stringify(findings)}`
+      );
+      assert.match(
+        findings.map((finding) => finding.message).join('\n'),
+        /stale.*semantically edited/,
+        label
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('keeps delegated Approval #2 effective when a tracker has no Reopens column and only Status changes', () => {
+  const f = repo();
+  try {
+    const delegated = validDelegatedDecision(
+      '`specs/app/app.3-tasks.md`, `specs/app/app.task.APP-a.md`'
+    );
+    f.put(f.index, index({ decision: delegated }));
+    f.commit('approval #2 committed');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, f.read(f.index)), []);
+    f.put(
+      f.index,
+      index({ decision: delegated }).replace(
+        '| APP-a | First | — | [ ] TODO |',
+        '| APP-a | First | — | [x] DONE |'
+      )
+    );
+    f.commit('tracker status closure');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, f.read(f.index)), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('keeps delegated Approval #2 effective across ticket closure, but stale on ticket plan semantics', () => {
+  const f = repo();
+  try {
+    const delegated = validDelegatedDecision(
+      '`specs/app/app.3-tasks.md`, `specs/app/app.task.APP-a.md`'
+    );
+    const baseIndex = index({ decision: delegated });
+    const baseTicket = plannedTicket();
+    f.put(f.index, baseIndex);
+    f.put(f.ticket, baseTicket);
+    f.commit('approval #2 committed with the reviewed ticket plan');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, baseIndex), []);
+    assert.equal(approvalExecutionIssue(f.root, f.ticket), null);
+
+    // (г) Closure rewrites Status/Phases/Reopens/Handoff, appends execution rounds, attempts,
+    // evidence and Audit/Review Rounds.
+    const closedTicket =
+      baseTicket
+        .replace('- **Status:** [ ] TODO', '- **Status:** [x] DONE')
+        .replace(
+          '- **Purpose:** keeps the value stable',
+          '- **Purpose:** keeps the value stable\n- **Reopens:** 1 (2026-12-20 — closure)'
+        )
+        .replace('| P1 | impl | — | [ ] |', '| P1 | impl | — | [x] |')
+        .replace(
+          '- **Handoff:** P1 hands the checked value to P2',
+          '- **Handoff:** P1 hands the checked value to P2. Итог: 8/8 BDD, coverage 100%'
+        )
+        .replace(
+          '## Execution Log',
+          [
+            '## Execution Log',
+            '',
+            '### Round 1 — 2026-12-19, initial',
+            '',
+            '#### P1',
+            '- [ ] `2026-12-20` DONE',
+            '**Handoff →** artifacts: [src/a.ts]; decisions: []; open: []; deviations: []',
+            '',
+            '#### Round close',
+            '- [ ] `2026-12-20` DONE',
+            '<!--SDD_VERIFY_ATTEMPT:00000000-0000-0000-0000-000000000001:BEGIN-->',
+            '- **Verify attempt:** `00000000-0000-0000-0000-000000000001` · phase `P1` · selector `code` · **PASS** · steps 1/1 · tests none · 1ms',
+            '<!--SDD_VERIFY_EVIDENCE:eyJydW4iOiJ4In0-->',
+            '<!--SDD_VERIFY_ATTEMPT:00000000-0000-0000-0000-000000000001:END-->',
+          ].join('\n')
+        ) +
+      '\n\n## Audit Rounds\n\n### Audit Round 1 — 2026-12-20, r1\n- **Вердикт R1:** PASS\n\n## Review Rounds\n\n### Review Round 1 — 2026-12-20, r1\n- **Вердикт R1:** PASS\n';
+    assert.notEqual(closedTicket, baseTicket);
+    f.put(f.ticket, closedTicket);
+    assert.deepEqual(
+      validateApprovalMarkers(f.root, f.index, baseIndex),
+      [],
+      'uncommitted closure'
+    );
+    f.commit('ticket closure');
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, baseIndex), [], 'committed closure');
+    assert.equal(approvalExecutionIssue(f.root, f.ticket), null);
+
+    // An unmarked Reopens line and a different Handoff outcome remain closure bookkeeping.
+    const unmarkedReopens = closedTicket.replace(
+      '- **Reopens:** 1 (2026-12-20 — closure)',
+      '- Reopens: 2 (2026-12-21 — reopen)'
+    );
+    assert.notEqual(unmarkedReopens, closedTicket);
+    f.put(f.ticket, unmarkedReopens);
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, baseIndex), [], 'unmarked Reopens');
+    const handoffChanged = closedTicket.replace(
+      'P1 hands the checked value to P2',
+      'P1 hands the checked value to a different consumer'
+    );
+    assert.notEqual(handoffChanged, closedTicket);
+    f.put(f.ticket, handoffChanged);
+    assert.deepEqual(validateApprovalMarkers(f.root, f.index, baseIndex), [], 'Handoff');
+
+    // (з) Semantic ticket plan edits still stale the approval.
+    const semanticEdits: [string, (source: string) => string][] = [
+      [
+        'BDD',
+        (source) =>
+          source.replace(
+            '**Scenario:** keeps the value stable [unit]',
+            '**Scenario:** keeps the value stable under load [unit]'
+          ),
+      ],
+      ['Target Files', (source) => source.replace('  - src/a.ts', '  - src/b.ts')],
+      [
+        'Objective',
+        (source) =>
+          source.replace(
+            '- **Objective:** keep the value stable',
+            '- **Objective:** keep the value stable and audited'
+          ),
+      ],
+      [
+        'Rules',
+        (source) =>
+          source.replace(
+            '- **Rules:** do not read the environment',
+            '- **Rules:** do not read the environment or the clock'
+          ),
+      ],
+      [
+        'Exit',
+        (source) =>
+          source.replace(
+            '- **Exit:** all BDD scenarios pass',
+            '- **Exit:** all BDD scenarios pass and coverage is 100%'
+          ),
+      ],
+    ];
+    for (const [label, edit] of semanticEdits) {
+      const edited = edit(closedTicket);
+      assert.notEqual(edited, closedTicket, label);
+      f.put(f.ticket, edited);
+      const findings = validateApprovalMarkers(f.root, f.index, baseIndex);
+      assert.ok(
+        codes(findings).includes('SDD_APPROVAL_DELEGATED_INVALID'),
+        `${label}: ${JSON.stringify(findings)}`
+      );
+      assert.match(findings.map((finding) => finding.message).join('\n'), /stale.*APP-a/, label);
+    }
   } finally {
     f.cleanup();
   }

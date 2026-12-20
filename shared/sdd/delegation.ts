@@ -14,6 +14,8 @@ import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { extractSection } from './section.ts';
 import { nextMarkdownFence, type MarkdownFence } from './markdown-fence.ts';
+import { isGroupReceipt } from './group-receipt.ts';
+import { maskTrackerBookkeeping } from './tracker.ts';
 import type { Finding } from './finding.ts';
 
 /** @purpose Canonical project delegation record path. */
@@ -479,6 +481,13 @@ function normalizedTicketPlan(content: string): string {
     kept.push(line);
   }
   source = kept.join('\n');
+  // Phase Handoff lines are runtime handoff records: closing a phase appends its outcome
+  // (`Итог: …`) to the planned handoff. The reviewed plan (BDD, Target Files, Objective, Rules,
+  // Exit, Inputs) stays identity-bearing; only the Handoff value is masked.
+  source = source
+    .split('\n')
+    .map((line) => line.replace(/^(\s*-\s+\*\*Handoff:\*\*)\s*.*$/, '$1 <HANDOFF>'))
+    .join('\n');
   source = section(source, 'EXECUTION_LOG', '<EXECUTION_LOG>');
   source = section(source, 'DECISION_LOG', '<DECISION_LOG>');
   // PHASES_OVERVIEW statuses and META status are runtime state.
@@ -494,11 +503,14 @@ function normalizedTicketPlan(content: string): string {
   source = section(source, 'META', '');
   const meta = extractSection(content, 'META');
   if (meta.status === 'ok') {
-    source = section(
-      source,
-      'META',
-      meta.content.replace(/(\*\*Status:\*\*\s*)\[[^\]]\]\s*[A-Z_]+/g, '$1[?] <STATE>')
-    );
+    // Status and the causal `Reopens` counter are process state (`sdd-log round`/closure rewrite them);
+    // the line is dropped so a reopen that adds/changes it normalizes like an absent one.
+    const normalizedMeta = meta.content
+      .replace(/(\*\*Status:\*\*\s*)\[[^\]]\]\s*[A-Z_]+/g, '$1[?] <STATE>')
+      .split('\n')
+      .filter((line) => !/^\s*-\s+\*{0,2}Reopens:\*{0,2}/.test(line))
+      .join('\n');
+    source = section(source, 'META', normalizedMeta);
   }
   // Audit/Review histories are append-only execution/review records.
   const withoutHistory = source
@@ -564,9 +576,60 @@ function approvalCommitFor(root: string, artifact: string, line: number | null):
   return sha;
 }
 
+/** @purpose Paired group-receipt blocks appended to an owning spec by `sdd-log … audit-receipt | review-receipt`. */
+const GROUP_RECEIPT_BLOCK_RE =
+  /^<!--(SDD_AUDIT_RECEIPT|SDD_REVIEW_RECEIPT)-->\n```json\n([\s\S]*?)\n```\n<!--\/\1-->\n?/gm;
+
+/**
+ * @purpose Normalize an owning spec for the approval-content comparison without touching its semantics.
+ * @invariant Masks only closure bookkeeping: approval fields plus paired valid group-receipt blocks.
+ *   Requirements, BDD, decisions, prose, and malformed/unpaired receipts stay identity-bearing.
+ * @param content Full digest content (working tree or approved commit).
+ * @returns Content that changes only when the specification's meaning changes.
+ */
+function normalizedSpecForApproval(content: string): string {
+  // A malformed, tampered or unpaired receipt stays raw, so the approval is reported stale as well;
+  // `sdd-check` still owns receipt validation and verdict grading.
+  const normalized = normalizedApprovalContainer(content);
+  const stripped = normalized.replace(
+    GROUP_RECEIPT_BLOCK_RE,
+    (block: string, marker: string, body: string) => {
+      const kind = marker === 'SDD_AUDIT_RECEIPT' ? 'audit' : 'review';
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        return block;
+      }
+      return isGroupReceipt(parsed, kind) ? '' : block;
+    }
+  );
+  // `upsertGroupReceipt` strips/re-adds end-of-file whitespace around the appended block, so trailing
+  // whitespace is canonical; any non-trailing change (including a malformed block) stays visible.
+  return `${stripped.replace(/\s*$/, '')}\n`;
+}
+
+/**
+ * @purpose Normalize a task index for the approval-content comparison without touching its semantics.
+ * @invariant Masks only writer-owned closure bookkeeping: approval fields, tracker `Status`/`Reopens`
+ *   cells, and resolved rollup `Tasks`/`Done` counts. Task-IDs, titles, modules, dependencies,
+ *   test-plan/BDD tables and Decision Log text stay identity-bearing.
+ * @param content Full digest content (working tree or approved commit).
+ * @returns Content that changes only when the index's meaning changes.
+ */
+function normalizedIndexForApproval(content: string): string {
+  // `Reopens` reasons remain in FIXED place: only the tracker count cell is masked, prose stays raw.
+  return maskTrackerBookkeeping(normalizedApprovalContainer(content), () => [], { reopens: true });
+}
+
+/**
+ * @purpose Normalize one reviewed artifact for the "edited after the reviewed commit" comparison.
+ * @invariant Specs and task indexes normalize only approval fields plus closure bookkeeping; tickets
+ *   normalize runtime/closure fields via `normalizedTicketPlan`; every other artifact stays byte-identical.
+ */
 function normalizedArtifact(path: string, content: string): string {
-  if (/\.spec\.md$/.test(path) || /(?:^|\/)(?:[^/]+\.)?3-tasks\.md$/.test(path))
-    return normalizedApprovalContainer(content);
+  if (/\.spec\.md$/.test(path)) return normalizedSpecForApproval(content);
+  if (/(?:^|\/)(?:[^/]+\.)?3-tasks\.md$/.test(path)) return normalizedIndexForApproval(content);
   if (/(?:^|\/)[^/]+\.task\.[^/]+\.md$/.test(path)) return normalizedTicketPlan(content);
   return content;
 }
