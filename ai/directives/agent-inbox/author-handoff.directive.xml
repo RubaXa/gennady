@@ -589,8 +589,9 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     completed in both roles (compact фактура + подтверждённые находки + `## Точки обсуждения` +
     темы углубить → Ask темы/«к действиям» → выбранные темы в очередь и последовательно по одной
     карточке в тот же общий MR-воркер ресерча/углубления (сессия переиспользуется; после каждой
-    темы запись на диск + ack; не по воркеру на тему и не весь список одним промптом;
-    `AX_MR_DEEPEN_WORKER_REUSE`) → repeat); record decisions in README
+    темы запись на диск + ack; research-тема проходит `--validate-topic <dir> --topic <T-NN>`;
+    не по воркеру на тему и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`) → repeat);
+    record decisions in README
     `## Решения обсуждения`, keep unresolved H/Q points out of `findings.md` and threads.
     After executing the checked actions, the mandatory DM gate (`AX_DM_GATE`, `inbox-flow`
     InteractiveProcedure step 10) STILL runs before close: show «📨 Сводка в личку» for reviewers

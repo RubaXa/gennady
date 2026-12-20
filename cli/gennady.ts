@@ -114,6 +114,12 @@ if (restArgs.some((a) => helpFlags.has(a))) {
         '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate-description <file>'
       );
       console.info(
+        '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --scaffold-research <dir>'
+      );
+      console.info(
+        '  npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate-topic <dir> --topic <T-NN>'
+      );
+      console.info(
         '  Возвращает ReviewPlan { barrier: docs, tracks[], groups[] } — docs-барьер, затем параллельные группы A/B/C; валидаторы проверяют структуру, примеры кода, Mermaid/PlantUML и durable-описание.'
       );
       helpLoaded = true;

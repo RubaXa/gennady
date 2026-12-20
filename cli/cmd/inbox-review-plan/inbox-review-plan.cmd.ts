@@ -663,6 +663,64 @@ const RESEARCH_TOPICS_COLUMNS = [
 const RESEARCH_TOPICS_HEADER = `| ${RESEARCH_TOPICS_COLUMNS.join(' | ')} |`;
 const RESEARCH_TOPICS_SEPARATOR = `| ${RESEARCH_TOPICS_COLUMNS.map(() => '---').join(' | ')} |`;
 
+const RESEARCH_NODE_ID_RE = /\b(?:CON|PAT|PIT|PRA|DEC|CASE|SRC|MAP)-\d+\b/i;
+const RESEARCH_FACT_ANCHOR_RE =
+  /\b[\w./-]+(?:\.[\w-]+)?:\d+\b|\b(?:CON|PAT|PIT|PRA|DEC|CASE|SRC|MAP)-\d+\b/i;
+const RESEARCH_CITATION_RE =
+  /https?:\/\/\S+|doi\.org\/\S+|\b(?:CON|PAT|PIT|PRA|DEC|CASE|SRC|MAP)-\d+\b/i;
+const RESEARCH_TOPIC_ID_RE = /\bT-\d+\b/i;
+const RESEARCH_PLACEHOLDER_RE =
+  /(?<![\p{L}\p{N}])(?:TODO|TBD|FIXME|placeholder|lorem ipsum|xxx|заполнить|заглушка|FILL)(?![\p{L}\p{N}])/iu;
+
+function hasResearchPlaceholder(text: string): boolean {
+  return RESEARCH_PLACEHOLDER_RE.test(text);
+}
+const RESEARCH_RESULT_FIELDS: Array<{
+  label: string;
+  regex: RegExp;
+  minChars: number;
+  minWords: number;
+  allowNa: boolean;
+  requiresSource?: boolean;
+}> = [
+  {
+    label: 'Зачем (что в MR зависит)',
+    regex: /^\s*[-*]\s*(?:\*\*)?Зачем(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i,
+    minChars: 20,
+    minWords: 3,
+    allowNa: false,
+  },
+  {
+    label: 'Что нашли',
+    regex: /^\s*[-*]\s*(?:\*\*)?Что нашли(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i,
+    minChars: 40,
+    minWords: 6,
+    allowNa: false,
+    requiresSource: true,
+  },
+  {
+    label: 'Применимость к MR',
+    regex: /^\s*[-*]\s*(?:\*\*)?Применимость к MR(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i,
+    minChars: 25,
+    minWords: 4,
+    allowNa: false,
+  },
+  {
+    label: 'Альтернативы и риски',
+    regex: /^\s*[-*]\s*(?:\*\*)?Альтернативы и риски(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i,
+    minChars: 20,
+    minWords: 3,
+    allowNa: true,
+  },
+  {
+    label: 'Открытые вопросы',
+    regex: /^\s*[-*]\s*(?:\*\*)?Открытые вопросы(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i,
+    minChars: 12,
+    minWords: 2,
+    allowNa: true,
+  },
+];
+
 const README_TEMPLATE = `# Отчёт ревью
 
 <!-- Инфографика вместо стены текста: реляционное — диаграммой (Mermaid/PlantUML, тип по
@@ -775,9 +833,11 @@ ${RESEARCH_TOPICS_SEPARATOR}
 
 ## Результаты
 
-<!-- FILL: research worker — по выбранным темам: что нашли — источники (ссылки, дата/год),
-     применимость к MR, альтернативы/риски, открытые вопросы; citations mandatory. Заголовок темы — ### T-01.
-     Нет выбранных тем → n/a — ресерч не проводился. -->
+<!-- FILL: orchestrator — после записи решений выполни
+     inbox-review-plan --scaffold-research <reportsDir>: инструмент создаст по секции ### T-NN
+     на каждую selected-тему с обязательными полями (Зачем, Что нашли, Применимость к MR,
+     Альтернативы и риски, Открытые вопросы). Research worker заполняет их по одной теме:
+     citations/source anchor обязательны, объём не TODO. Нет выбранных тем → n/a — ресерч не проводился. -->
 `;
 }
 
@@ -1695,9 +1755,319 @@ function validateDiscussionPointsSection(
   }
 }
 
+function stripResearchComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, ' ');
+}
+
+function meaningfulResearchWords(text: string): string[] {
+  const normalized = stripResearchComments(text)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  return normalized ? normalized.split(/\s+/) : [];
+}
+
+function meaningfulResearchChars(text: string): number {
+  return stripResearchComments(text).replace(/[^\p{L}\p{N}]+/gu, '').length;
+}
+
+function hasSubstantiveResearchNa(text: string): boolean {
+  const clean = stripResearchComments(text).trim();
+  if (!/^n\/a\b/i.test(clean)) return false;
+  if (/(^|\n)\s*(?:\||#{2,}\s)/m.test(clean)) return false;
+  const m = /^n\/a\s*[—-]\s*([\s\S]+)$/i.exec(clean);
+  if (!m) return false;
+  const reason = m[1]!.trim();
+  if (hasResearchPlaceholder(reason)) return false;
+  if (/(^|\n)\s*(?:\||#{2,}\s)/m.test(reason)) return false;
+  return meaningfulResearchChars(reason) >= 12 && meaningfulResearchWords(reason).length >= 2;
+}
+
+function researchTextIssue(
+  text: string,
+  minChars: number,
+  minWords: number,
+  allowNa: boolean
+): string | null {
+  const clean = stripResearchComments(text).trim();
+  if (!clean) return 'empty';
+  if (hasResearchPlaceholder(clean)) return 'placeholder/todo text is not allowed';
+  if (/^n\/a\b/i.test(clean)) {
+    if (!allowNa) return 'cannot be n/a';
+    return hasSubstantiveResearchNa(clean) ? null : 'n/a without a substantive reason';
+  }
+  const chars = meaningfulResearchChars(clean);
+  const words = meaningfulResearchWords(clean).length;
+  if (chars < minChars || words < minWords) {
+    return `too thin (needs ≥${minChars} meaningful chars / ≥${minWords} words)`;
+  }
+  return null;
+}
+
+function extractResearchResultBlocks(section: string): {
+  blocks: Map<string, string>;
+  duplicates: string[];
+} {
+  const blocks = new Map<string, string>();
+  const duplicates: string[] = [];
+  let current: string | undefined;
+  let buf: string[] = [];
+  const flush = (): void => {
+    if (!current) return;
+    if (blocks.has(current)) duplicates.push(current);
+    else blocks.set(current, buf.join('\n').trim());
+  };
+  for (const line of section.split('\n')) {
+    const heading = /^###\s+(.*)$/.exec(line.trim());
+    if (heading) {
+      flush();
+      current = /\b(T-\d+)\b/i.exec(heading[1] ?? '')?.[1]?.toUpperCase();
+      buf = [];
+      continue;
+    }
+    if (current) buf.push(line);
+  }
+  flush();
+  return { blocks, duplicates };
+}
+
+function extractSelectedResearchTopics(content: string): {
+  selected: Array<{ id: string; title: string }>;
+  errors: string[];
+} {
+  const topics = extractSection(content, 'Темы ресерча');
+  const errors: string[] = [];
+  if (!topics || /^<!--\s*FILL:/.test(topics)) {
+    errors.push('## Темы ресерча is empty');
+    return { selected: [], errors };
+  }
+  if (/^n\/a\b/i.test(topics)) {
+    if (!hasSubstantiveResearchNa(topics)) {
+      errors.push(`## Темы ресерча has 'n/a' without a substantive reason`);
+    }
+    return { selected: [], errors };
+  }
+  const rows = tableRows(topics);
+  if (rows.length === 0) {
+    errors.push('Темы ресерча: table header missing');
+    return { selected: [], errors };
+  }
+  if (splitTableCells(rows[0]!).join('|') !== RESEARCH_TOPICS_COLUMNS.join('|')) {
+    errors.push(`Темы ресерча header mismatch: expected [${RESEARCH_TOPICS_COLUMNS.join(', ')}]`);
+    return { selected: [], errors };
+  }
+  const selected: Array<{ id: string; title: string }> = [];
+  for (const row of rows.slice(2)) {
+    const cells = splitTableCells(row);
+    if (cells.every(isEmptyTableCell)) continue;
+    const topic = (cells[0] ?? '').replace(/[`*]/g, '').trim();
+    const id = RESEARCH_TOPIC_ID_RE.exec(topic)?.[0]?.toUpperCase() ?? '';
+    const decision = (cells[4] ?? '').replace(/`/g, '').trim();
+    if (decision !== 'selected') continue;
+    if (!id) {
+      errors.push('Темы ресерча: selected topic has no T-NN ID in «Тема»');
+      continue;
+    }
+    const title = topic.replace(new RegExp(`^${id}\\s*[—–:-]?\\s*`, 'i'), '').trim() || id;
+    selected.push({ id, title });
+  }
+  return { selected, errors };
+}
+
+function replaceMarkdownSection(body: string, heading: string, content: string): string {
+  const lines = body.split('\n');
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start === -1) {
+    return `${body.trimEnd()}\n\n## ${heading}\n\n${content.trim()}\n`;
+  }
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##\s+/.test(lines[i]!)) {
+      end = i;
+      break;
+    }
+  }
+  const merged = [...lines.slice(0, start + 1), '', content.trim(), '', ...lines.slice(end)];
+  return `${merged
+    .join('\n')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trimEnd()}\n`;
+}
+
 /**
- * @purpose Gate `research.md` — fact block, grounded topics table with the operator decision, and results.
- * @invariant Required at `filled`; selected topics require non-n/a results.
+ * @purpose Materialize automatic `### T-NN` result sections in `research.md` for every operator-selected topic.
+ * @param dir Per-MR report directory containing `research.md`.
+ * @returns Added/existing topic IDs, or validation errors when research.md/topics table is malformed.
+ * @sideEffect Writes `research.md` in place (idempotent; existing topic sections are preserved).
+ * @consumer inbox-flow.directive.xml research gate before dispatch to the research worker.
+ */
+export function scaffoldResearchResults(
+  dir: string
+):
+  | { ok: true; file: string; selected: string[]; added: string[]; existing: string[] }
+  | { ok: false; errors: ValidateError[] } {
+  const file = join(dir, 'research.md');
+  if (!existsSync(file)) {
+    return { ok: false, errors: [{ file, error: 'research.md missing' }] };
+  }
+  let content = readFileSync(file, 'utf8');
+  const { selected, errors } = extractSelectedResearchTopics(content);
+  if (errors.length > 0) {
+    return { ok: false, errors: errors.map((error) => ({ file, error })) };
+  }
+  const results = extractSection(content, 'Результаты') ?? '';
+  if (selected.length === 0) {
+    if (!results || /^<!--\s*FILL:/.test(results)) {
+      content = replaceMarkdownSection(content, 'Результаты', 'n/a — ресерч не проводился.');
+      writeFileSync(file, content);
+    }
+    return { ok: true, file, selected: [], added: [], existing: [] };
+  }
+  let blocks = results;
+  if (
+    !blocks ||
+    /^<!--\s*FILL:/.test(blocks) ||
+    /^n\/a\b/i.test(stripResearchComments(blocks).trim())
+  ) {
+    blocks = '';
+  }
+  const added: string[] = [];
+  const existing: string[] = [];
+  for (const topic of selected) {
+    if (new RegExp(`^###\\s+${topic.id}\\b`, 'mi').test(blocks)) {
+      existing.push(topic.id);
+      continue;
+    }
+    const fields = RESEARCH_RESULT_FIELDS.map(
+      (field) => `- ${field.label}: <!-- FILL: research worker -->`
+    ).join('\n');
+    const block = `### ${topic.id} — ${topic.title}\n\n${fields}`;
+    blocks = blocks.trim() ? `${blocks.trimEnd()}\n\n${block}` : block;
+    added.push(topic.id);
+  }
+  content = replaceMarkdownSection(content, 'Результаты', blocks);
+  writeFileSync(file, content);
+  return {
+    ok: true,
+    file,
+    selected: selected.map((topic) => topic.id),
+    added,
+    existing,
+  };
+}
+
+function validateResearchResultBlock(
+  filePath: string,
+  id: string,
+  block: string,
+  errors: ValidateError[]
+): void {
+  if (/<!--\s*FILL/i.test(block)) {
+    errors.push({
+      file: filePath,
+      error: `## Результаты ${id}: contains FILL placeholder`,
+    });
+  }
+  if (hasResearchPlaceholder(block)) {
+    errors.push({
+      file: filePath,
+      error: `## Результаты ${id}: contains placeholder/todo text`,
+    });
+  }
+  for (const spec of RESEARCH_RESULT_FIELDS) {
+    const lines = block
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => spec.regex.test(l));
+    if (lines.length === 0) {
+      errors.push({
+        file: filePath,
+        error: `## Результаты ${id}: missing required field «${spec.label}»`,
+      });
+      continue;
+    }
+    if (lines.length > 1) {
+      errors.push({
+        file: filePath,
+        error: `## Результаты ${id}: duplicate required field «${spec.label}»`,
+      });
+    }
+    for (const line of lines) {
+      const value = spec.regex.exec(line)?.[1] ?? '';
+      const issue = researchTextIssue(value, spec.minChars, spec.minWords, spec.allowNa);
+      if (issue) {
+        errors.push({
+          file: filePath,
+          error: `## Результаты ${id} «${spec.label}»: ${issue}`,
+        });
+        continue;
+      }
+      if (spec.requiresSource && !RESEARCH_CITATION_RE.test(stripResearchComments(value))) {
+        errors.push({
+          file: filePath,
+          error: `## Результаты ${id} «${spec.label}»: citation/source anchor required (URL or node ID)`,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * @purpose Validate one selected research topic's `### T-NN` block before dispatching the next topic card.
+ * @param dir Per-MR report directory containing `research.md`.
+ * @param topicId Topic ID (`T-01`) from the research topics section.
+ * @returns `{ ok, file, topic, errors }` — ok only when the selected block passes schema/volume/source checks.
+ * @sideEffect Reads `research.md` only; no writes.
+ * @consumer inbox-flow.directive.xml sequential research/deepen queue gate.
+ */
+export function validateResearchTopic(
+  dir: string,
+  topicId: string
+):
+  | { ok: true; file: string; topic: string }
+  | { ok: false; file: string; topic: string; errors: ValidateError[] } {
+  const file = join(dir, 'research.md');
+  const normalized = topicId.trim().toUpperCase();
+  const fail = (errors: ValidateError[]) => ({
+    ok: false as const,
+    file,
+    topic: normalized,
+    errors,
+  });
+  if (!existsSync(file)) {
+    return fail([{ file, error: 'research.md missing' }]);
+  }
+  const content = readFileSync(file, 'utf8');
+  const { selected, errors: topicErrors } = extractSelectedResearchTopics(content);
+  if (topicErrors.length > 0) {
+    return fail(topicErrors.map((error) => ({ file, error })));
+  }
+  if (!selected.some((topic) => topic.id === normalized)) {
+    return fail([{ file, error: `topic ${normalized} is not selected in ## Темы ресерча` }]);
+  }
+  const results = extractSection(content, 'Результаты') ?? '';
+  const { blocks } = extractResearchResultBlocks(results);
+  const block = blocks.get(normalized);
+  if (!block) {
+    return fail([
+      {
+        file,
+        error: `## Результаты missing section for selected topic ${normalized} — run inbox-review-plan --scaffold-research <dir>`,
+      },
+    ]);
+  }
+  const errors: ValidateError[] = [];
+  validateResearchResultBlock(file, normalized, block, errors);
+  return errors.length === 0
+    ? { ok: true, file, topic: normalized }
+    : { ok: false, file, topic: normalized, errors };
+}
+
+/**
+ * @purpose Gate `research.md` — fact block, base refs, grounded topics table, operator decision,
+ *   and required per-topic result sections with minimum volume/citations (anti-placeholder).
+ * @invariant Required at `filled`; selected topics require a filled `### T-NN` block with all fields.
+ * @param filePath Absolute path to `research.md`.
+ * @param errors Shared validation error sink.
  */
 function validateResearchReport(filePath: string, errors: ValidateError[]): void {
   if (!existsSync(filePath)) {
@@ -1705,17 +2075,60 @@ function validateResearchReport(filePath: string, errors: ValidateError[]): void
     return;
   }
   const content = readFileSync(filePath, 'utf8');
-  validateSectionFilled(filePath, content, 'Фактура MR', errors);
-  validateSectionFilled(filePath, content, 'База знаний', errors);
-  validateSectionFilled(filePath, content, 'Решение оператора', errors);
-  validateSectionFilled(filePath, content, 'Результаты', errors);
+  if (/<!--\s*FILL/i.test(content)) {
+    errors.push({ file: filePath, error: 'research.md still contains FILL placeholders' });
+  }
+
+  const fact = extractSection(content, 'Фактура MR') ?? '';
+  if (!fact || /^<!--\s*FILL:/.test(fact)) {
+    errors.push({ file: filePath, error: '## Фактура MR is empty' });
+  } else {
+    const issue = researchTextIssue(fact, 40, 6, false);
+    if (issue) errors.push({ file: filePath, error: `## Фактура MR: ${issue}` });
+    if (!RESEARCH_FACT_ANCHOR_RE.test(stripResearchComments(fact))) {
+      errors.push({
+        file: filePath,
+        error: '## Фактура MR must cite at least one fact anchor (file:line or node ID)',
+      });
+    }
+  }
+
+  const base = extractSection(content, 'База знаний') ?? '';
+  if (!base || /^<!--\s*FILL:/.test(base)) {
+    errors.push({ file: filePath, error: '## База знаний is empty' });
+  } else {
+    const issue = researchTextIssue(base, 30, 5, true);
+    if (issue) errors.push({ file: filePath, error: `## База знаний: ${issue}` });
+    else if (!/^n\/a\b/i.test(stripResearchComments(base).trim())) {
+      const cleanBase = stripResearchComments(base);
+      if (!RESEARCH_NODE_ID_RE.test(cleanBase)) {
+        errors.push({
+          file: filePath,
+          error:
+            '## База знаний must name at least one used/added node ID (e.g. PAT-0001) or be n/a — <reason>',
+        });
+      }
+      if (!/\bresearch\s+(?:show|brief|search|links|ingest|add|link)\b/i.test(cleanBase)) {
+        errors.push({
+          file: filePath,
+          error:
+            '## База знаний must include a retrieval command (e.g. gennady research show <ID> --json)',
+        });
+      }
+    }
+  }
 
   const topics = extractSection(content, 'Темы ресерча');
+  const selectedIds: string[] = [];
+  const allTopicIds = new Set<string>();
   if (!topics || /^<!--\s*FILL:/.test(topics)) {
     errors.push({ file: filePath, error: '## Темы ресерча is empty' });
   } else if (/^n\/a\b/i.test(topics)) {
-    if (!/^n\/a\s*[—-]\s*\S/i.test(topics)) {
-      errors.push({ file: filePath, error: `## Темы ресерча has 'n/a' without a reason` });
+    if (!hasSubstantiveResearchNa(topics)) {
+      errors.push({
+        file: filePath,
+        error: `## Темы ресерча has 'n/a' without a substantive reason`,
+      });
     }
   } else {
     const rows = tableRows(topics);
@@ -1728,26 +2141,50 @@ function validateResearchReport(filePath: string, errors: ValidateError[]): void
       });
     } else {
       let dataRows = 0;
-      let selected = 0;
       for (const row of rows.slice(2)) {
         const cells = splitTableCells(row);
         if (cells.every(isEmptyTableCell)) continue;
         dataRows++;
         const [topic, basis, lookFor, why, decision] = cells;
+        const rawTopic = (topic ?? '').replace(/[`*]/g, '').trim();
+        const topicId = RESEARCH_TOPIC_ID_RE.exec(rawTopic)?.[0]?.toUpperCase() ?? '';
         if (isEmptyTableCell(topic)) {
           errors.push({ file: filePath, error: 'Темы ресерча: «Тема» is required' });
+        } else if (!topicId) {
+          errors.push({
+            file: filePath,
+            error: 'Темы ресерча: «Тема» must contain topic ID T-NN (used by ### T-NN results)',
+          });
+        } else if (allTopicIds.has(topicId)) {
+          errors.push({ file: filePath, error: `Темы ресерча: duplicate topic ID ${topicId}` });
+        } else {
+          allTopicIds.add(topicId);
         }
         if (isEmptyTableCell(basis)) {
           errors.push({
             file: filePath,
             error: 'Темы ресерча: «Из каких фактов / узлов следует» is required',
           });
+        } else if (!RESEARCH_FACT_ANCHOR_RE.test(basis ?? '')) {
+          errors.push({
+            file: filePath,
+            error:
+              'Темы ресерча: «Из каких фактов / узлов следует» needs a fact anchor (file:line or node ID)',
+          });
         }
-        if (isEmptyTableCell(lookFor)) {
-          errors.push({ file: filePath, error: 'Темы ресерча: «Что ищем» is required' });
+        const lookIssue = researchTextIssue(lookFor ?? '', 10, 2, false);
+        if (isEmptyTableCell(lookFor) || lookIssue) {
+          errors.push({
+            file: filePath,
+            error: `Темы ресерча: «Что ищем» is empty or too thin${lookIssue ? ` (${lookIssue})` : ''}`,
+          });
         }
-        if (isEmptyTableCell(why)) {
-          errors.push({ file: filePath, error: 'Темы ресерча: «Зачем» is required' });
+        const whyIssue = researchTextIssue(why ?? '', 10, 2, false);
+        if (isEmptyTableCell(why) || whyIssue) {
+          errors.push({
+            file: filePath,
+            error: `Темы ресерча: «Зачем» is empty or too thin${whyIssue ? ` (${whyIssue})` : ''}`,
+          });
         }
         const cleanDecision = (decision ?? '').replace(/`/g, '').trim();
         if (!VALID_RESEARCH_DECISIONS.has(cleanDecision)) {
@@ -1756,7 +2193,7 @@ function validateResearchReport(filePath: string, errors: ValidateError[]): void
             error: `Темы ресерча: invalid Решение оператора ${cleanDecision || 'missing'} (selected|not-selected|skipped)`,
           });
         }
-        if (cleanDecision === 'selected') selected++;
+        if (cleanDecision === 'selected' && topicId) selectedIds.push(topicId);
       }
       if (dataRows === 0) {
         errors.push({
@@ -1764,13 +2201,76 @@ function validateResearchReport(filePath: string, errors: ValidateError[]): void
           error: 'Темы ресерча: table has no rows — fill a row or write `n/a — <причина>`',
         });
       }
-      const results = extractSection(content, 'Результаты') ?? '';
-      if (selected > 0 && /^n\/a\b/i.test(results)) {
+    }
+  }
+
+  const decision = extractSection(content, 'Решение оператора') ?? '';
+  if (!decision || /^<!--\s*FILL:/.test(decision)) {
+    errors.push({ file: filePath, error: '## Решение оператора is empty' });
+  } else {
+    const issue = researchTextIssue(decision, 15, 3, true);
+    if (issue) errors.push({ file: filePath, error: `## Решение оператора: ${issue}` });
+    else if (selectedIds.length > 0 && /^n\/a\b/i.test(stripResearchComments(decision).trim())) {
+      errors.push({
+        file: filePath,
+        error: '## Решение оператора cannot be n/a when at least one topic is selected',
+      });
+    } else if (!/^n\/a\b/i.test(stripResearchComments(decision).trim())) {
+      const decisionVisible = stripResearchComments(decision);
+      for (const id of selectedIds) {
+        if (!new RegExp(`\\b${id}\\b`, 'i').test(decisionVisible)) {
+          errors.push({
+            file: filePath,
+            error: `## Решение оператора must mention selected topic ${id}`,
+          });
+        }
+      }
+    }
+  }
+
+  const results = extractSection(content, 'Результаты') ?? '';
+  if (!results || /^<!--\s*FILL:/.test(results)) {
+    errors.push({ file: filePath, error: '## Результаты is empty' });
+  } else if (selectedIds.length === 0) {
+    if (!/^n\/a\b/i.test(stripResearchComments(results).trim())) {
+      errors.push({
+        file: filePath,
+        error: '## Результаты must be n/a — <reason> when no topic is selected',
+      });
+    } else if (!hasSubstantiveResearchNa(results)) {
+      errors.push({
+        file: filePath,
+        error: `## Результаты has 'n/a' without a substantive reason`,
+      });
+    }
+  } else if (/^n\/a\b/i.test(stripResearchComments(results).trim())) {
+    errors.push({
+      file: filePath,
+      error: '## Результаты cannot be n/a when at least one topic is selected',
+    });
+  } else {
+    const { blocks, duplicates } = extractResearchResultBlocks(results);
+    for (const id of duplicates) {
+      errors.push({ file: filePath, error: `## Результаты has duplicate section ${id}` });
+    }
+    for (const id of blocks.keys()) {
+      if (!selectedIds.includes(id)) {
         errors.push({
           file: filePath,
-          error: '## Результаты cannot be n/a when at least one topic is selected',
+          error: `## Результаты has section ${id} but that topic is not selected`,
         });
       }
+    }
+    for (const id of selectedIds) {
+      const block = blocks.get(id);
+      if (!block) {
+        errors.push({
+          file: filePath,
+          error: `## Результаты missing section for selected topic ${id} — run inbox-review-plan --scaffold-research <dir> and fill ### ${id}`,
+        });
+        continue;
+      }
+      validateResearchResultBlock(filePath, id, block, errors);
     }
   }
   if (findUnclosedMermaidBlock(content))
@@ -2660,6 +3160,8 @@ export function assessReviewQuality(dir: string): QualityResult {
     const s = (extractSection(researchText, name) ?? '').trim();
     return s.length > 0 && !s.startsWith('<!-- FILL');
   };
+  const researchErrors: ValidateError[] = [];
+  if (researchText.length > 0) validateResearchReport(researchPath, researchErrors);
   checks.push({
     id: 'research-gate',
     ok:
@@ -2667,9 +3169,10 @@ export function assessReviewQuality(dir: string): QualityResult {
       ['Фактура MR', 'База знаний', 'Темы ресерча', 'Решение оператора', 'Результаты'].every(
         researchFilled
       ) &&
-      filledSection('Исследование'),
+      filledSection('Исследование') &&
+      researchErrors.length === 0,
     weight: 3,
-    hint: 'research.md: заполни «Фактура MR», «База знаний», «Темы ресерча» с основанием и решением, «Решение оператора», «Результаты» (или n/a — причина)',
+    hint: 'research.md: заполни секции по схеме (или n/a — причина), для selected-тем — все поля ### T-NN с объёмом и источниками; гейт: --scaffold-research + --validate / --validate-topic',
   });
 
   const ladder =
@@ -3749,6 +4252,29 @@ function runQuality(dir: string): number {
 }
 
 /**
+ * @purpose CLI wrapper for `--scaffold-research`: materialize selected-topic result sections and print JSON.
+ * @param dir Per-MR report directory.
+ * @returns Process exit code — 0 on success, 1 on validation errors.
+ */
+function runScaffoldResearch(dir: string): number {
+  const result = scaffoldResearchResults(dir);
+  console.info(JSON.stringify(result));
+  return result.ok ? 0 : 1;
+}
+
+/**
+ * @purpose CLI wrapper for `--validate-topic`: gate one selected topic's result block before the next card.
+ * @param dir Per-MR report directory.
+ * @param topicId Topic ID such as `T-01`.
+ * @returns Process exit code — 0 when the topic block is fully valid, else 1.
+ */
+function runValidateTopic(dir: string, topicId: string): number {
+  const result = validateResearchTopic(dir, topicId);
+  console.info(JSON.stringify(result));
+  return result.ok ? 0 : 1;
+}
+
+/**
  * @purpose Write a structured state.json for a review report and print a compact summary.
  * @param dir Per-MR report dir.
  * @returns Process exit code (0).
@@ -4168,6 +4694,12 @@ export async function run(): Promise<number> {
     console.info(
       '    npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate-description <file>'
     );
+    console.info(
+      '    npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --scaffold-research <dir>'
+    );
+    console.info(
+      '    npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --validate-topic <dir> --topic <T-NN>'
+    );
     console.info('');
     console.info('  ' + b('Флаги:'));
     console.info('    --path <worktree>   Путь к git worktree (из ответа inbox-context)');
@@ -4185,6 +4717,12 @@ export async function run(): Promise<number> {
     );
     console.info(
       '    --validate-description <file>  Проверить durable-описание MR (структура + запрет live-UI данных)'
+    );
+    console.info(
+      '    --scaffold-research <dir>  Создать ### T-NN секции результатов в research.md для selected-тем'
+    );
+    console.info(
+      '    --validate-topic <dir> --topic <T-NN>  Проверить заполненность/объём/источник одной темы результатов'
     );
     console.info(
       '    --state-dir <dir>   Корень состояния, default ~/.gennady — только с --scaffold'
@@ -4210,6 +4748,12 @@ export async function run(): Promise<number> {
       '    --validate: { ok: true } либо { ok: false, errors: [{ file, error }] }, exit ≠ 0 при ошибках.'
     );
     console.info(
+      '    --scaffold-research: { ok, file, selected, added, existing } — авто-секции ### T-NN для selected-тем.'
+    );
+    console.info(
+      '    --validate-topic: { ok, file, topic, errors[] } — блокер для следующей темы, пока текущая не заполнена.'
+    );
+    console.info(
       '    Один воркер на MR проходит треки последовательно; агент не принимает решений — раскладку задаёт команда.'
     );
     return 0;
@@ -4222,6 +4766,23 @@ export async function run(): Promise<number> {
     return result.ok ? 0 : 1;
   }
   const validateDir = getFlagValue(argv, '--validate');
+  const scaffoldResearchDir = getFlagValue(argv, '--scaffold-research');
+  if (scaffoldResearchDir) return runScaffoldResearch(scaffoldResearchDir);
+  const validateTopicDir = getFlagValue(argv, '--validate-topic');
+  if (validateTopicDir) {
+    const topicId = getFlagValue(argv, '--topic');
+    if (!topicId) {
+      console.error(
+        JSON.stringify({
+          ok: false,
+          error: 'INVALID_ARGS',
+          detail: '--validate-topic <dir> requires --topic <T-NN>',
+        })
+      );
+      return 1;
+    }
+    return runValidateTopic(validateTopicDir, topicId);
+  }
   if (hasFlag(argv, '--calibrate'))
     return runCalibrate(
       getFlagValue(argv, '--calibrate') || join(process.env.HOME ?? '', '.gennady/agent-inbox/mrs')

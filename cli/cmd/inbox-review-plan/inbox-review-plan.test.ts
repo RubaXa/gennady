@@ -234,11 +234,11 @@ const VALID_RESEARCH = `# Исследование — group/project!1
 
 ## Фактура MR
 
-Задача: небольшой MR без архитектурных изменений.
+Задача: небольшой MR без архитектурных изменений; факты foo.ts:10, узел PAT-0001.
 
 ## База знаний
 
-n/a — база не использовалась.
+n/a — база знаний не использовалась.
 
 ## Темы ресерча
 
@@ -252,6 +252,61 @@ n/a — ресерч не требовался.
 
 n/a — ресерч не проводился.
 `;
+
+const TOPICS_HEADER =
+  '| Тема | Из каких фактов / узлов следует | Что ищем | Зачем | Решение оператора |';
+const TOPICS_SEP = '| --- | --- | --- | --- | --- |';
+
+function selectedResearch(
+  overrides: {
+    fact?: string;
+    base?: string;
+    topics?: string;
+    decision?: string;
+    results?: string;
+  } = {}
+): string {
+  const fact = overrides.fact ?? 'Задача: проверить кэш сессий; факты foo.ts:10, узел PAT-0001.';
+  const base =
+    overrides.base ?? 'Использован PAT-0001; детали: gennady research show PAT-0001 --json.';
+  const topics =
+    overrides.topics ??
+    `| T-01 — выбор подхода | foo.ts:10 и узел PAT-0001 | практики кэширования | зависит итоговое решение | selected |`;
+  const decision = overrides.decision ?? 'Оператор выбрал T-01: проверить практики кэширования.';
+  const results =
+    overrides.results ??
+    `### T-01 — выбор подхода
+
+- Зачем (что в MR зависит): от выбора зависит безопасность хранения сессий.
+- Что нашли: практика X подтверждена исследованием — https://example.com/report (2026).
+- Применимость к MR: применить подход X в сервисе сессий без изменения контракта.
+- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.
+- Открытые вопросы: нужен ли отдельный лимит на размер значения.`;
+  return `# Исследование — group/project!1
+
+## Фактура MR
+
+${fact}
+
+## База знаний
+
+${base}
+
+## Темы ресерча
+
+${TOPICS_HEADER}
+${TOPICS_SEP}
+${topics}
+
+## Решение оператора
+
+${decision}
+
+## Результаты
+
+${results}
+`;
+}
 
 function setupReportDir(
   taskOverrides: Parameters<typeof taskContent>[0] = {},
@@ -1973,7 +2028,7 @@ describe('inbox-review-plan --validate research and discussion gates', () => {
       writeFileSync(join(dir, 'README.md'), VALID_README);
       writeFileSync(
         join(dir, 'research.md'),
-        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## База знаний\n\nИспользован PAT-0001; детали: gennady research show PAT-0001 --json.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\nn/a — не проводился.\n`
+        `# Исследование\n\n## Фактура MR\n\nЗадача: проверить кэш сессий; факты foo.ts:10, узел PAT-0001.\n\n## База знаний\n\nИспользован PAT-0001; детали: gennady research show PAT-0001 --json.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел PAT-0001 | практики кэширования | зависит итоговое решение | selected |\n\n## Решение оператора\n\nОператор выбрал T-01: проверить практики кэширования.\n\n## Результаты\n\nn/a — ресерч не проводился.\n`
       );
       const r2 = runValidate(dir);
       const result2 = JSON.parse(r2.stdout.trim());
@@ -2015,7 +2070,7 @@ describe('inbox-review-plan --validate research and discussion gates', () => {
     try {
       writeFileSync(
         join(dir, 'research.md'),
-        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## База знаний\n\nИспользован PAT-0001; детали: gennady research show PAT-0001 --json.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел A | практики | зависит решение | selected |\n\n## Решение оператора\n\nВыбрана T-01.\n\n## Результаты\n\n### T-01\n\n- Что нашли: практика X — https://example.com (2026).\n`
+        `# Исследование\n\n## Фактура MR\n\nЗадача: проверить кэш сессий; факты foo.ts:10, узел PAT-0001.\n\n## База знаний\n\nИспользован PAT-0001; детали: gennady research show PAT-0001 --json.\n\n## Темы ресерча\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 и узел PAT-0001 | практики кэширования | зависит итоговое решение | selected |\n\n## Решение оператора\n\nОператор выбрал T-01: проверить практики кэширования.\n\n## Результаты\n\n### T-01 — выбор подхода\n\n- Зачем (что в MR зависит): от выбора зависит безопасность хранения сессий.\n- Что нашли: практика X подтверждена исследованием — https://example.com/report (2026).\n- Применимость к MR: применить подход X в сервисе сессий без изменения контракта.\n- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.\n- Открытые вопросы: нужен ли отдельный лимит на размер значения.\n`
       );
       const r = runValidate(dir);
       assert.strictEqual(r.status, 0, r.stdout);
@@ -2029,7 +2084,7 @@ describe('inbox-review-plan --validate research and discussion gates', () => {
     try {
       writeFileSync(
         join(dir, 'research.md'),
-        `# Исследование\n\n## Фактура MR\n\nФакты foo.ts:10.\n\n## Темы ресерча\n\nn/a — тем нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n`
+        `# Исследование\n\n## Фактура MR\n\nЗадача: проверить кэш сессий; факты foo.ts:10, узел PAT-0001.\n\n## Темы ресерча\n\nn/a — тем для ресерча нет.\n\n## Решение оператора\n\nn/a — ресерч не требовался.\n\n## Результаты\n\nn/a — ресерч не проводился.\n`
       );
       const r = runValidate(dir);
       assert.notStrictEqual(r.status, 0);
@@ -2038,6 +2093,371 @@ describe('inbox-review-plan --validate research and discussion gates', () => {
         result.errors.some((e: { error: string }) => /## База знаний is empty/.test(e.error)),
         JSON.stringify(result)
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('inbox-review-plan research scaffolding and anti-placeholder gate', () => {
+  it('--scaffold-research creates ### T-NN sections only for selected topics idempotently', () => {
+    const { dir } = setupReportDir();
+    try {
+      const topics = [
+        '| T-01 — выбор подхода | foo.ts:10 и узел PAT-0001 | практики кэширования | зависит итоговое решение | selected |',
+        '| T-02 — пропущенная тема | foo.ts:20 и узел PAT-0002 | иные практики | не влияет на решение | skipped |',
+        '| T-03 — второй вопрос | foo.ts:30 и узел PAT-0003 | проверка рисков | влияет на границы MR | selected |',
+      ].join('\n');
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          topics,
+          results: '<!-- FILL: orchestrator — заполнить результаты -->',
+        })
+      );
+      const r = runPlan(['--scaffold-research', dir]);
+      assert.strictEqual(r.status, 0, r.stdout);
+      const out = JSON.parse(r.stdout.trim());
+      assert.deepStrictEqual(out.selected, ['T-01', 'T-03']);
+      assert.deepStrictEqual(out.added, ['T-01', 'T-03']);
+      const research = readFileSync(join(dir, 'research.md'), 'utf8');
+      assert.match(research, /### T-01 — выбор подхода/);
+      assert.match(research, /### T-03 — второй вопрос/);
+      assert.ok(!/### T-02/.test(research));
+      for (const label of [
+        'Зачем (что в MR зависит)',
+        'Что нашли',
+        'Применимость к MR',
+        'Альтернативы и риски',
+        'Открытые вопросы',
+      ]) {
+        assert.ok(research.includes(`- ${label}:`), `missing ${label}`);
+      }
+      const filledOne = research.replace(
+        '- Зачем (что в MR зависит): <!-- FILL: research worker -->',
+        '- Зачем (что в MR зависит): ручное объяснение сохраняется'
+      );
+      writeFileSync(join(dir, 'research.md'), filledOne);
+      const r2 = runPlan(['--scaffold-research', dir]);
+      assert.strictEqual(r2.status, 0, r2.stdout);
+      const out2 = JSON.parse(r2.stdout.trim());
+      assert.deepStrictEqual(out2.added, []);
+      assert.deepStrictEqual(out2.existing, ['T-01', 'T-03']);
+      assert.match(readFileSync(join(dir, 'research.md'), 'utf8'), /ручное объяснение сохраняется/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects TODO/thin result fields, missing fields, missing sources, and missing topic IDs', () => {
+    const { dir } = setupReportDir();
+    try {
+      const topics =
+        '| T-01 — выбор подхода | foo.ts:10 и узел PAT-0001 | практики кэширования | зависит итоговое решение | selected |';
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          fact: 'Задача без фактов и якорей.',
+          topics,
+          decision: 'Оператор выбрал вариант по умолчанию.',
+          results: `### T-01 — выбор подхода
+
+- Зачем (что в MR зависит): TODO
+- Что нашли: слишком коротко
+- Применимость к MR: коротко
+- Альтернативы и риски: —
+- Открытые вопросы: ...`,
+        })
+      );
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const errors = JSON.parse(r.stdout.trim()).errors.map((e: { error: string }) => e.error);
+      for (const re of [
+        /## Фактура MR: too thin/,
+        /## Фактура MR must cite at least one fact anchor/,
+        /## Решение оператора must mention selected topic T-01/,
+        /## Результаты T-01 «Зачем \(что в MR зависит\)»: placeholder\/todo text is not allowed/,
+        /## Результаты T-01 «Что нашли»: too thin/,
+        /## Результаты T-01 «Применимость к MR»: too thin/,
+        /## Результаты T-01 «Альтернативы и риски»: too thin/,
+        /## Результаты T-01 «Открытые вопросы»: too thin/,
+      ]) {
+        assert.ok(
+          errors.some((e: string) => re.test(e)),
+          `${re} in ${JSON.stringify(errors)}`
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects selected result without citation, missing ### section, FILL placeholders, and under-justified n/a', () => {
+    const { dir } = setupReportDir();
+    try {
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          results: `### T-01 — выбор подхода
+
+- Зачем (что в MR зависит): от выбора зависит безопасность хранения сессий.
+- Что нашли: практика подтверждена только нашим предположением без источника.
+- Применимость к MR: применить подход X в сервисе сессий без изменения контракта.
+- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.
+- Открытые вопросы: нужен ли отдельный лимит на размер значения.
+
+### T-02 — лишняя секция
+
+### T-03 — незакрытая
+
+- Что нашли: <!-- FILL: research worker -->`,
+        })
+      );
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const errors = JSON.parse(r.stdout.trim()).errors.map((e: { error: string }) => e.error);
+      assert.ok(
+        errors.some((e: string) =>
+          /## Результаты T-01 «Что нашли»: citation\/source anchor required/.test(e)
+        ),
+        JSON.stringify(errors)
+      );
+      assert.ok(
+        errors.some((e: string) => /research\.md still contains FILL placeholders/.test(e)),
+        JSON.stringify(errors)
+      );
+      assert.ok(
+        errors.some((e: string) =>
+          /## Результаты has section T-02 but that topic is not selected/.test(e)
+        ),
+        JSON.stringify(errors)
+      );
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          topics:
+            '| T-01 — выбор подхода | foo.ts:10 | практики | зависит решение | selected |\n| T-02 — другой вопрос | foo.ts:20 | риски | влияет на дизайн | selected |',
+          decision: 'Оператор выбрал T-01 и T-02: проверить оба вопроса.',
+        })
+      );
+      const missing = runValidate(dir);
+      assert.notStrictEqual(missing.status, 0);
+      const missingErrors = JSON.parse(missing.stdout.trim()).errors.map(
+        (e: { error: string }) => e.error
+      );
+      assert.ok(
+        missingErrors.some((e: string) =>
+          /## Результаты missing section for selected topic T-02/.test(e)
+        ),
+        JSON.stringify(missingErrors)
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects n/a operator decision when a topic is selected', () => {
+    const { dir } = setupReportDir();
+    try {
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({ decision: 'n/a — оператор решение не принимал.' })
+      );
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const errors = JSON.parse(r.stdout.trim()).errors.map((e: { error: string }) => e.error);
+      assert.ok(
+        errors.some((e: string) =>
+          /## Решение оператора cannot be n\/a when at least one topic is selected/.test(e)
+        ),
+        JSON.stringify(errors)
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects mixed n/a+table topics, hidden-comment topic mention, and n/a in mandatory result fields', () => {
+    const { dir } = setupReportDir();
+    try {
+      const mixed = selectedResearch({
+        results:
+          '### T-01 — выбор подхода\n\n' +
+          '- Зачем (что в MR зависит): n/a — не влияет на MR\n' +
+          '- Что нашли: практика X подтверждена исследованием — https://example.com/report (2026).\n' +
+          '- Применимость к MR: n/a — не применяется\n' +
+          '- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.\n' +
+          '- Открытые вопросы: нужен ли отдельный лимит на размер значения.',
+      }).replace(
+        /## Темы ресерча[\s\S]*?## Решение оператора/,
+        `## Темы ресерча\n\nn/a — тем для ресерча нет.\n\n${TOPICS_HEADER}\n${TOPICS_SEP}\n| T-01 — выбор подхода | foo.ts:10 | практики кэширования | зависит итоговое решение | selected |\n\n## Решение оператора`
+      );
+      writeFileSync(join(dir, 'research.md'), mixed);
+      const r = runValidate(dir);
+      assert.notStrictEqual(r.status, 0);
+      const errors = JSON.parse(r.stdout.trim()).errors.map((e: { error: string }) => e.error);
+      assert.ok(
+        errors.some((e: string) =>
+          /## Темы ресерча has 'n\/a' without a substantive reason/.test(e)
+        ),
+        JSON.stringify(errors)
+      );
+
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          decision: '<!-- T-01 --> Оператор выбрал проверить кэш сессий.',
+          results:
+            '### T-01 — выбор подхода\n\n' +
+            '- Зачем (что в MR зависит): n/a — не влияет на MR\n' +
+            '- Что нашли: практика X подтверждена исследованием — https://example.com/report (2026).\n' +
+            '- Применимость к MR: n/a — не применяется\n' +
+            '- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.\n' +
+            '- Открытые вопросы: нужен ли отдельный лимит на размер значения.',
+        })
+      );
+      const r2 = runValidate(dir);
+      assert.notStrictEqual(r2.status, 0);
+      const errors2 = JSON.parse(r2.stdout.trim()).errors.map((e: { error: string }) => e.error);
+      for (const re of [
+        /## Решение оператора must mention selected topic T-01/,
+        /## Результаты T-01 «Зачем \(что в MR зависит\)»: cannot be n\/a/,
+        /## Результаты T-01 «Применимость к MR»: cannot be n\/a/,
+      ]) {
+        assert.ok(
+          errors2.some((e: string) => re.test(e)),
+          `${re} in ${JSON.stringify(errors2)}`
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('--validate-topic rejects leftover FILL and duplicate field lines; MAP/Makefile anchors are valid', () => {
+    const { dir } = setupReportDir();
+    try {
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          fact: 'Задача: проверить кэш сессий; факты Makefile:10, узел MAP-0001.',
+          base: 'Использован MAP-0001; детали: gennady research show MAP-0001 --json.',
+          results:
+            '### T-01 — выбор подхода\n\n' +
+            '<!-- FILL: leftover -->\n' +
+            '- Зачем (что в MR зависит): от выбора зависит безопасность хранения сессий.\n' +
+            '- Зачем (что в MR зависит): TODO\n' +
+            '- Что нашли: практика X подтверждена исследованием — https://example.com/report (2026).\n' +
+            '- Применимость к MR: применить подход X в сервисе сессий без изменения контракта.\n' +
+            '- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.\n' +
+            '- Открытые вопросы: нужен ли отдельный лимит на размер значения.',
+        })
+      );
+      const topic = runPlan(['--validate-topic', dir, '--topic', 'T-01']);
+      assert.notStrictEqual(topic.status, 0);
+      const topicErrors = JSON.parse(topic.stdout.trim()).errors.map(
+        (e: { error: string }) => e.error
+      );
+      assert.ok(
+        topicErrors.some((e: string) => /contains FILL placeholder/.test(e)),
+        JSON.stringify(topicErrors)
+      );
+      assert.ok(
+        topicErrors.some((e: string) => /duplicate required field «Зачем/.test(e)),
+        JSON.stringify(topicErrors)
+      );
+
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          fact: 'Задача: проверить кэш сессий; факты Makefile:10, узел MAP-0001.',
+          base: 'Использован MAP-0001; детали: gennady research show MAP-0001 --json.',
+        })
+      );
+      const valid = runValidate(dir);
+      assert.strictEqual(valid.status, 0, valid.stdout);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects Cyrillic and lowercase placeholder tokens in research result fields', () => {
+    const { dir } = setupReportDir();
+    try {
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          results:
+            '### T-01 — выбор подхода\n\n' +
+            '- Зачем (что в MR зависит): заполнить после уточнения от оператора\n' +
+            '- Что нашли: практика X подтверждена исследованием — https://example.com/report (2026).\n' +
+            '- Применимость к MR: применить подход X в сервисе сессий без изменения контракта.\n' +
+            '- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.\n' +
+            '- Открытые вопросы: fill after clarification from the operator answers.\n' +
+            '- Открытые вопросы: нужен ли отдельный лимит на размер значения.',
+        })
+      );
+      const r = runPlan(['--validate-topic', dir, '--topic', 'T-01']);
+      assert.notStrictEqual(r.status, 0);
+      const errors = JSON.parse(r.stdout.trim()).errors.map((e: { error: string }) => e.error);
+      assert.ok(
+        errors.some((e: string) => /«Зачем \(что в MR зависит\)»: placeholder\/todo text/.test(e)),
+        JSON.stringify(errors)
+      );
+      assert.ok(
+        errors.some((e: string) => /duplicate required field «Открытые вопросы»/.test(e)),
+        JSON.stringify(errors)
+      );
+      assert.ok(
+        errors.some((e: string) => /«Открытые вопросы»: placeholder\/todo text/.test(e)),
+        JSON.stringify(errors)
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('--validate-topic gates one selected topic independently before next card', () => {
+    const { dir } = setupReportDir();
+    try {
+      const topics = [
+        '| T-01 — выбор подхода | foo.ts:10 и узел PAT-0001 | практики кэширования | зависит итоговое решение | selected |',
+        '| T-03 — второй вопрос | foo.ts:30 и узел PAT-0003 | проверка рисков | влияет на границы MR | selected |',
+      ].join('\n');
+      writeFileSync(
+        join(dir, 'research.md'),
+        selectedResearch({
+          topics,
+          decision: 'Оператор выбрал T-01 и T-03: проверить оба вопроса.',
+          results: `### T-01 — выбор подхода
+
+- Зачем (что в MR зависит): от выбора зависит безопасность хранения сессий.
+- Что нашли: практика X подтверждена исследованием — https://example.com/report (2026).
+- Применимость к MR: применить подход X в сервисе сессий без изменения контракта.
+- Альтернативы и риски: альтернатива Y проще, но теряет атомарность обновления.
+- Открытые вопросы: нужен ли отдельный лимит на размер значения.
+
+### T-03 — второй вопрос
+
+- Зачем (что в MR зависит): <!-- FILL: research worker -->
+- Что нашли: <!-- FILL: research worker -->
+- Применимость к MR: <!-- FILL: research worker -->
+- Альтернативы и риски: <!-- FILL: research worker -->
+- Открытые вопросы: <!-- FILL: research worker -->`,
+        })
+      );
+      const ok = runPlan(['--validate-topic', dir, '--topic', 'T-01']);
+      assert.strictEqual(ok.status, 0, ok.stdout);
+      const pending = runPlan(['--validate-topic', dir, '--topic', 'T-03']);
+      assert.notStrictEqual(pending.status, 0);
+      const pendingJson = JSON.parse(pending.stdout.trim());
+      assert.ok(
+        pendingJson.errors.some((e: { error: string }) => /## Результаты T-03/.test(e.error)),
+        pending.stdout
+      );
+      const notSelected = runPlan(['--validate-topic', dir, '--topic', 'T-09']);
+      assert.notStrictEqual(notSelected.status, 0);
+      assert.match(notSelected.stdout, /not selected/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

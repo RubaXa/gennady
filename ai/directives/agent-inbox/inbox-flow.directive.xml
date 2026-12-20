@@ -93,38 +93,46 @@
     <Axiom id="AX_MR_DEEPEN_WORKER_REUSE">
       Research and discussion deepening are MR-scoped continuations, not new blind reviews. Hold ONE
       shared research/deepen worker session per MR and REUSE it as a SEQUENTIAL topic queue:
-      - The ORCHESTRATOR keeps the per-MR queue of selected topics (step 5b research topics,
-        Discussion deepening topics) and dispatches them to that same worker ONE AT A TIME in a
-        deterministic order (table/selection order). Never dump the whole list into one prompt, and
-        never spawn one worker per topic, per checkbox, per Ask round or per thematic group.
+      - The ORCHESTRATOR keeps the per-MR queue of selected topics (step 5b research topics in
+        `## Темы ресерча` table-row order; Other topics appended in ID-assignment order; Discussion
+        deepening topics ordered by H/Q-ID) and dispatches them to that same worker ONE AT A TIME in
+        that deterministic order. Never dump the whole list into one prompt, and never spawn one
+        worker per topic, per checkbox, per Ask round or per thematic group.
       - Each dispatch is a small self-contained topic card: topic ID/stem, exact question, why /
         what to check, artifact path(s) to update, required output section, and the ack format. The
         FIRST card of ANY new worker session (initial worker, or a replacement after session
-        loss/compaction, head-change reset, or module reset) also points to the MR worktree,
-        `spec.task.md`, `research.md` and task files — so a replacement worker can start from disk
-        without missing context. Later cards to the SAME live session add ONLY the new topic card —
-        that worker already has MR/spec/research context in its session, so it is reused rather than
-        retold. The worker reads MR context, spec and research once on the first card of its session,
-        then handles one topic at a time.
+        loss/compaction, head-change reset, or per-MR report reset/re-scaffold) also points to the
+        MR worktree, `spec.task.md`, `research.md` and task files — so a replacement worker can
+        start from disk without missing context. Later cards to the SAME live session add ONLY the
+        new topic card — that worker already has MR/spec/research context in its session, so it is
+        reused rather than retold. The worker reads MR context, spec and research once on the first
+        card of its session, then handles one topic at a time.
       - After EACH topic the worker writes its result to disk (its section under `## Результаты`,
         or the updated `Точки обсуждения`/findings/`README.md`) and returns the compact ack for that
-        topic, then waits for the next card. The orchestrator checks that the topic ID appears in the
-        updated artifact before dispatching the next topic; a missed/failed topic is re-dispatched
-        once to the SAME worker. Disk artifacts are the state of record: if the session compacts or
-        is lost, resume from disk (a fresh worker for the remaining queue within the same MR) and
-        its first card re-includes the MR/spec/research/task-file pointers plus the next topic.
+        topic, then waits for the next card. The orchestrator gates the next card by TOOL, not by
+        substring presence: for a research topic run `inbox-review-plan --validate-topic <reportsDir>
+        --topic <T-NN>` (the auto-created `### T-NN` scaffold does NOT count as filled); for a
+        Discussion topic verify the affected H/Q-ID row/proof on disk is updated with no FILL
+        placeholders. A missed/failed topic is re-dispatched once to the SAME worker; a second
+        failure records `failed — <reason>` in the artifact and stops before groups/next Ask for
+        operator decision. Disk artifacts are the state of record: if the session compacts or is
+        lost, resume from disk (a fresh worker for the remaining queue within the same MR) and its
+        first card re-includes the MR/spec/research/task-file pointers plus the next topic.
       - On every new deepening round, re-read from disk the artifacts it will edit (`README.md`,
         findings, `Точки обсуждения`, `research.md`) because groups/synthesis or the orchestrator
         may have updated them since the previous round. If the MR head changed since the previous
         round (a new delta), re-read the delta first (or reset to a fresh worker for the remaining
-        queue within the same MR, whose first card re-includes the context pointers) — never edit
-        artifacts from a pre-delta state.
+        queue within the same MR, whose first card re-includes the context pointers); mark prior
+        topic results stale/re-verify affected topics before synthesis — never edit artifacts from a
+        pre-delta state.
       - Every dispatch card stays self-contained (topic ID/question/artifact paths/output/ack), and
         the first card of every new worker session carries the context pointers above, so session
-        continuation is an optimization, never a correctness dependency. If the host cannot continue
-        a worker session, raise ONE worker for the whole queue (with the context pointers on its
-        first card) and have it process the topics sequentially one at a time in that same run,
-        writing a disk checkpoint after each topic — still never one worker per topic or per group.
+        continuation is an optimization, never a correctness dependency. If host continuation is
+        unavailable (failed continuation attempt recorded in artifacts), raise ONE worker for the
+        whole queue (with context pointers on its first card) and have it process the queue ONE
+        TOPIC CARD AT A TIME in that same run — writing a disk checkpoint and passing the same
+        per-topic tool gate after each before moving to the next; never pass all topics as one
+        simultaneous batch, and never one worker per topic/group.
       - The worker stays bound to ONE MR: an MR-A research/deepen worker is never reused for MR B.
         It never replaces fresh per-(MR, unit) workers for the initial blind analysis (`spec`,
         groups A/B/C, delta). It returns ONLY the compact ack pointer for the current topic.
@@ -741,7 +749,7 @@
     |---|---|---|
     | List | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox [--json] [--all] [--reset]` | start; `--all` removes the filter |
     | **MR context** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-context --url <webUrl> --json-file [--skip-worktree] [--skip-threads]` | ONE call, compact stdout. `--json-file` writes the full context to `<reportsDir>/context.json` and prints a compact summary (`{"file","ref","title","webUrl","myRole","stage","author","headChanged","changeset","reviewPlanRequired"}`) — avoids pipe buffer truncation. Read the file with `Read(offset, limit)` when deeper fields are needed (worktree, newCommits, changeset.files). `--json` (no file, full dump to stdout) is available but deprecated for agent use. `reviewPlanRequired: true` → `inbox-review-plan` needed. |
-    | **Review plan** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree.path> --base <sha> [--scaffold --ref <ref>] [--validate <dir> [--stage enriched\|filled]] [--validate-description <file>]` |
+    | **Review plan** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree.path> --base <sha> [--scaffold --ref <ref>] [--validate <dir> [--stage enriched\|filled] [--require-spec]] [--scaffold-research <dir>] [--validate-topic <dir> --topic <T-NN>] [--quality <dir>] [--validate-description <file>]` |
     | **Readability** | `npx tsx ~/Developer/gennady/cli/gennady.ts readability --surface gitlab\|chat --text <text> \| --file <path>` | Checks human readability of a comment/chat draft; `vcs-reply` runs the GitLab check automatically before POST. | Whenever `reviewPlanRequired == true`. No flags — `ReviewPlan { mode, tracks[] }` (dispatch plan). `--scaffold` materializes task files → orchestrator enriches Context → workers fill them: `spec` barrier first, then groups A/B/C in parallel (fixed order inside a group) → `--validate` (document pipeline; details below, "Review pipeline"). The agent does not think, it executes. |
     | Working copy | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-worktree --url <webUrl>` · `--cleanup <path>` (manual, not in flow) | read-only code + `diff_refs`. Reused across sessions, auto-GC by TTL (7 days from last `inbox-context`). The agent NEVER removes a worktree explicitly. |
     | Threads | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-discussions --url <webUrl> --all --json-file` · `--json` · `--my --with-drafts` | `--json-file` = PREFERRED: writes full threads to `<reportsDir>/discussions.json` AND prints a compact summary `{file, total, summary[]}` (each `summary[]` row = `shortId`/`resolved`/`author`/`body`/`file`/`line`/`mine`/**`lastActivityAt`**/**`lastNoteAt`**/**`lastNoteAuthor`**/**`edited`**) — read the file with `Read`, never parse stdout. `notes[]` carry both `createdAt` and `updatedAt`; compare `lastActivityAt` with the persisted `lastCheckedAt` before claiming «дельты нет». `--my` filters to my threads; `--my --with-drafts` adds my drafts |
@@ -1035,8 +1043,10 @@
        yet, create ONE shared worker for this MR — never one per topic and never the whole queue in
        one prompt; `AX_MR_DEEPEN_WORKER_REUSE`). After each topic card the worker updates the
        affected task/README artifacts on disk (`Точки обсуждения`, findings, proof, diagrams) and
-       returns a compact ack; the orchestrator verifies the topic result landed before sending the
-       next card, then after the queue repeat the compact block + Ask.
+       returns a compact ack; for a research topic the orchestrator runs
+       `inbox-review-plan --validate-topic <reportsDir> --topic <T-NN>` and continues only on
+       `ok:true` (for a Discussion topic verifies the affected H/Q row/proof on disk is updated, no
+       FILL placeholders), then after the queue repeat the compact block + Ask.
        Repeat until the operator chooses «к действиям». Even a clean approve gets a short stop/confirm.
        Record every decision and point-status change in README `## Решения обсуждения` and `HISTORY.md`.
        No posting, approve, handoff, or description apply before this gate; `--quality` enforces
@@ -1229,7 +1239,7 @@
     | 3 | Scout | diff base..HEAD | `visual-vocabulary` → change map; `headChanged.kind` → update-review / full | нет change map → STOP |
     | 4 | Plan | reviewPlanRequired | `inbox-review-plan --scaffold --base <…>`; enrich `## Контекст`; scaffold вставляет `## Динамические требования` (DYN), `## Точки обсуждения`, `research.md`-шаблон | `--validate --stage enriched` FAIL → STOP |
     | 5 | Docs barrier | spec.task.md | 1 воркер: спека + граф + минимальное решение + `## Аудит спецификаций` (изменённые/связанные спеки целиком: согласованность, конфликты, устаревшие условия, достижимость, компрессия без пересказа кода); `--require-spec` | FAIL → research/группы не стартуют |
-    | 5b | Research | spec.task.md + MR + research base | запросить базу `gennady research brief "<фактура/механизмы/риски>" --json` (при необходимости `search`/`show`/`links`); показать компактную `Фактура MR` + сжатый вывод базы/пробелы + таблицу тем (Тема · из каких фактов/узлов следует · что ищем · зачем), различая переиспользование/углубление узлов базы и честный внешний ресерч; Ask `multiSelect` с темами + «не делать ресерч — сразу к трекам» (skip побеждает); записать решение; ВСЕ выбранные темы → в очередь тем; последовательно по одной карточке в общий MR-воркер ресерча/углубления (один на MR, сессия переиспользуется в следующих раундах; никогда по воркеру на тему и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`) → `research.md` (`Фактура MR`, `База знаний`, `Темы ресерча`, `Решение оператора`, `Результаты`; citations mandatory), затем `gennady research ingest <reportsDir>/research.md --report <reportsDir> --ref <ref>` обогащает базу; результаты + `research.md` — обязательный вход группам и синтезу | `research.md` заполнен по разделам, включая `## База знаний` (ID использованных/добавленных узлов, сжатый вывод, команды получения деталей или `n/a — <причина>`); полная схема проверяется `--validate filled` на синтезе; темы имеют основание и решение оператора; при `selected` есть результаты и ingest/added IDs; без web-инструментов/пустой ответ → честно записать в `research.md`, не выдумывать |
+    | 5b | Research | spec.task.md + MR + research base | запросить базу `gennady research brief "<фактура/механизмы/риски>" --json` (при необходимости `search`/`show`/`links`); показать компактную `Фактура MR` + сжатый вывод базы/пробелы + таблицу тем (Тема · из каких фактов/узлов следует · что ищем · зачем), различая переиспользование/углубление узлов базы и честный внешний ресерч; Ask `multiSelect` с темами + «не делать ресерч — сразу к трекам» (skip побеждает); записать решение; `inbox-review-plan --scaffold-research <reportsDir>` создаёт авто-секции `### T-NN` для selected-тем; ВСЕ выбранные темы → в очередь тем; последовательно по одной карточке в общий MR-воркер ресерча/углубления (один на MR, сессия переиспользуется в следующих раундах; никогда по воркеру на тему и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`); перед следующей карточкой — `inbox-review-plan --validate-topic <reportsDir> --topic <T-NN>` (`ok:true` обязателен: все поля, объём, источник; FILL/TODO/заглушки не проходят) → `research.md`, затем `gennady research ingest <reportsDir>/research.md --report <reportsDir> --ref <ref>` обогащает базу; результаты + `research.md` — обязательный вход группам и синтезу | `research.md` заполнен по разделам, включая `## База знаний` (ID использованных/добавленных узлов, сжатый вывод, команды получения деталей или `n/a — <причина>`); полная схема проверяется `--validate filled` на синтезе; темы имеют основание и решение оператора; при `selected` есть результаты и ingest/added IDs; без web-инструментов/пустой ответ → честно записать в `research.md`, не выдумывать |
     | 6 | Groups | plan.groups + spec + research | ≤3 параллельно; каждый воркер читает `spec.task.md` и `research.md`; A `architecture→interface→verification` (dup-check в `architecture`), B `dependencies→security` (весь diff), C `configuration→contracts` (каждый добавленный/изменённый комментарий обязан добавлять невыводимую из кода информацию; пересказ кода/слоп → находка) | `--validate` FAIL → targeted retry ≤1 |
     | 7 | Reconcile | task files | сверка находок; same-area → читать код; подтверждённые находки отделены от `## Точки обсуждения` (H/Q; `plausible`/`weak`/`arch-suspect`/`undecided` остаются точками, пока не решены); у каждой находки есть ответ «почему тесты не поймали» (находку из contract/параллельной дорожки без ответа — вернуть verification-воркеру до синтеза); `--validate` filled (включая Mermaid/PlantUML и примеры кода) | FAIL → STOP |
     | 8 | Synthesis | README + HISTORY + research.md | golden skeleton, 4 схемы, `Фактура MR`, `Точки обсуждения`, `Решения обсуждения` (секция создаётся на синтезе, заполняется на Discussion и проверяется quality), `**Проверки:**` + `**DONE:**`; research — отдельным разделом/артефактом; описание (author) валидируется `--validate-description` | validate filled FAIL → STOP (решения обсуждения на этом шаге ещё не требуются) |
@@ -1262,39 +1272,41 @@
        checkbox with its basis / «что ищем» / «зачем»; an explicit option **«не делать ресерч —
        сразу к трекам»** is always present and wins if checked (alone or with topics). Operator may
        add a custom topic via Other.
-    3. **Record decision, run selected topics and enrich the base.** Record `selected | not-selected | skipped` per
-       topic and the summary in `## Решение оператора` (HISTORY too). Selected topics form the
-       per-MR queue and go to the MR's shared research/deepen worker ONE AT A TIME, sequentially in
-       queue order (`AX_MR_DEEPEN_WORKER_REUSE`; never this session; never one worker per topic and
-       never the whole queue dumped in one prompt; reuse the same worker session across the queue
-       and later deepening rounds of this MR, and raise at most ONE worker for the whole queue —
-       processing it sequentially with a disk checkpoint after each topic — when session
-       continuation is unavailable). Each dispatch card lists one topic ID/stem with its question
-       and exact artifacts to update, and is self-contained; the first card of ANY new worker
-       session (initial or replacement) also points to MR worktree / `spec.task.md` / `research.md`
-       / task files, while later cards to the same live session add only the new topic. Worker keeps
-       `research.md` base refs from `## База знаний` as mandatory context, may call
-       `gennady research show <ID> --json` / `links` for details, uses the host's
-       web-search/browse tools + MR context, and after EACH topic writes its result to disk under
-       `## Результаты` of `<reportsDir>/research.md` before returning the per-topic ack:
-       ```
-       ### T-01 — <вопрос>
-       - Зачем (что в MR зависит): <...>
-       - Что нашли: <факты> — источники: <ссылки, дата/год>
-       - Применимость к MR: <что это значит для кода/решения>
-       - Альтернативы и риски: <...>
-       - Открытые вопросы: <...>
-       ```
-       Citations are mandatory; never invent a source. No web tools / all failed → say so honestly
-       in `research.md` and the chat, don't manufacture findings. When no topics are selected,
-       write `n/a — ресерч не проводился` in `## Результаты`. After filling results, enrich the
+    3. **Record decision, scaffold automatic sections, run selected topics and enrich the base.**
+       Record `selected | not-selected | skipped` per topic and the summary in `## Решение оператора`
+       (HISTORY too). Then run `inbox-review-plan --scaffold-research <reportsDir>`: the tool creates
+       one `### T-NN — <topic>` block under `## Результаты` for every selected topic with the
+       mandatory field schema (Зачем · Что нашли · Применимость к MR · Альтернативы и риски ·
+       Открытые вопросы); do NOT hand-write headings/field lists — the tool+validator own the
+       schema (required fields, minimum meaningful volume, anti-placeholder/TODO, citation/source
+       anchor for «Что нашли»). Selected topics then form the per-MR queue and go to the MR's shared
+       research/deepen worker ONE AT A TIME, sequentially in queue order (`AX_MR_DEEPEN_WORKER_REUSE`;
+       never this session; never one worker per topic and never the whole queue dumped in one prompt;
+       reuse the same worker session across the queue and later deepening rounds of this MR, and
+       raise at most ONE worker for the whole queue — processing it sequentially with a disk
+       checkpoint after each topic — when session continuation is unavailable). Each dispatch card
+       lists one topic ID/stem with its question and exact artifact to update; the first card of ANY
+       new worker session (initial or replacement) also points to MR worktree / `spec.task.md` /
+       `research.md` / task files, while later cards to the same live session add only the new
+       topic. Worker keeps `research.md` base refs from `## База знаний` as mandatory context, may
+       call `gennady research show <ID> --json` / `links` for details, uses the host's
+       web-search/browse tools + MR context, and after EACH topic fills its `### T-NN` section on
+       disk before returning the per-topic ack. Before the next card the orchestrator MUST run
+       `inbox-review-plan --validate-topic <reportsDir> --topic <T-NN>` and continue only on
+       `ok: true` (all fields filled, volume above minimum, source/citation present, no FILL/TODO);
+       a failed topic is re-dispatched once to the SAME worker, second failure stops for operator
+       decision. Citations are mandatory; never invent a source. No web tools / all failed → say so
+       honestly in `research.md` and the chat, don't manufacture findings. When no topics are
+       selected, `--scaffold-research` writes `n/a — ресерч не проводился` in `## Результаты`.
+       After filling results, enrich the
        shared base with `npx tsx ~/Developer/gennady/cli/gennady.ts research ingest <reportsDir>/research.md
        --report <reportsDir> --ref <ref>` (or targeted `research add`/`link`); update `## База знаний`
        with used IDs, added/updated IDs, compressed conclusion and exact retrieval commands
        (`gennady research show <ID> --json`, artifact paths). The shared worker returns only the
        compact ack pointer per topic (`research worker` contract) including base used/added IDs and
-       one retrieval command; the orchestrator verifies the topic result landed on disk before
-       dispatching the next card.
+       one retrieval command; before sending the next card the orchestrator runs
+       `inbox-review-plan --validate-topic <reportsDir> --topic <T-NN>` and requires `ok:true`
+       (auto-created `### T-NN` heading alone does NOT pass).
     4. **Feed the tracks.** Before dispatching groups, make the `research.md` decision/results
        available to every group worker (mandatory input alongside `spec.task.md`; tell each task's
        `## Контекст`/read instruction); results may shape checks/priorities but are never findings by
@@ -1329,7 +1341,7 @@
     - **Точки обсуждения (`AX_DISCUSSION_POINTS`):** отдельная секция в каждом task-файле и README (`## Точки обсуждения`, H-NN/Q-NN; тип `hypothesis|question|stop-point`; факты с реальным `file:line`+символом; что проверить; статус `open|in-discussion|resolved|converted|dropped`; `n/a — <причина>` если нет). `plausible`, `weak`, `arch-suspect`, `undecided`, подозрения и вопросы — сюда, НЕ в находки/кандидаты. В «Кандидаты»/постинг/handoff попадают только подтверждённые находки (`proven`) или явно решённые вопросы (`resolved|converted` и ссылка на ID); нерешённые точки не постить и не передавать.
     - **Обсуждение до действий (`AX_DISCUSSION_FIRST`):** обязательный этап в обеих ролях после синтеза и ДО любых approve/post/handoff/descriptions: компактный блок `Фактура MR` + находки + `Точки обсуждения` + темы углубить → native Ask `multiSelect` (темы + «к действиям») → выбранные темы в очередь и последовательно по одной карточке в тот же общий MR-воркер ресерча/углубления (сессия переиспользуется; после каждой темы артефакт обновлён на диске и получен ack; не плодить воркер на тему/раунд и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`) → повторять Ask до «к действиям»; решения и статусы записать в `## Решения обсуждения` и HISTORY. Даже чистый approve — короткий стоп/подтверждение. Затем отдельный Actions Ask.
     - **Причина в неизменённых узлах (`AX_CAUSE_TRACE_UNCHANGED`):** если изменённый симптом может быть следствием неизменённого узла/механизма — обязательна трассировка вызовов/данных/механизма до владельца (repo search/read), в артефактах путь `file:line` + символ и узел-владелец; цепочка рассматривается в `## Точки обсуждения`, пока не доказана. Стилевые NIT к нетронутому коду запрещены. Если причина доказана локально и владелец выше не меняет вывод — `point-fix` и стоп.
-    - **Research (шаг 5b — после spec-графа, до групп):** сначала `gennady research brief "<фактура/механизмы/риски>" --json` по `~/.gennady/review-research`; показать компактную `Фактура MR` + сжатый вывод базы/пробелы/ID/команды + таблицу `Тема | Из каких фактов / узлов следует | Что ищем | Зачем`, различая узлы базы и честный внешний ресерч; Ask `multiSelect` с темами + «не делать ресерч — сразу к трекам» (skip побеждает); выбранные темы в очередь и последовательно по одной карточке в общий MR-воркер ресерча/углубления (один на MR, сессия переиспользуется между темами и раундами; не по воркеру на тему и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`); решение и результаты писать в `research.md` (включая `## База знаний`: used/added IDs, сжатый вывод, `research show <ID> --json`; citations mandatory; нет тем/пропуск — `n/a — <причина>`); после ресерча `research ingest <research.md> --report <dir> --ref <ref>` обогащает базу; результаты направляют треки; ресерч не смешивается с находками и может быть опубликован отдельным кластером в Actions Ask.
+    - **Research (шаг 5b — после spec-графа, до групп):** сначала `gennady research brief "<фактура/механизмы/риски>" --json` по `~/.gennady/review-research`; показать компактную `Фактура MR` + сжатый вывод базы/пробелы/ID/команды + таблицу `Тема | Из каких фактов / узлов следует | Что ищем | Зачем`, различая узлы базы и честный внешний ресерч; Ask `multiSelect` с темами + «не делать ресерч — сразу к трекам» (skip побеждает); `--scaffold-research <dir>` создаёт авто-секции `### T-NN`; выбранные темы в очередь и последовательно по одной карточке в общий MR-воркер ресерча/углубления (один на MR, сессия переиспользуется между темами и раундами; не по воркеру на тему и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`); гейт перед следующей темой — `--validate-topic <dir> --topic <T-NN>` (поля, объём, источник; не FILL/TODO); `## База знаний`: used/added IDs, сжатый вывод, `research show <ID> --json` (citations mandatory; нет тем/пропуск — `n/a — <причина>`); после ресерча `research ingest <research.md> --report <dir> --ref <ref>` обогащает базу; результаты направляют треки; ресерч не смешивается с находками и может быть опубликован отдельным кластером в Actions Ask.
     - **Diagrams validated:** все Mermaid и PlantUML-блоки проверяются `inbox-review-plan --validate` (парсер Mermaid + render-check PlantUML) до синтеза/постинга; битая схема → fail, исправить или перевести на другой движок.
     - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; фактура MR; точки обсуждения; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.
     - **Chat = проекция README:** доступный визуальный инструмент (если установлен) или Mermaid в чате (desktop-приложения рендерят Mermaid), ASCII — только fallback; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = пайплайн 🚦, конфликты словами, дубли 🔁, тесты 🧪 + `DONE:`.
@@ -1369,14 +1381,14 @@
     | check | ok? |
     | --- | --- |
     | spec barrier пройден 1 воркером; `## Аудит спецификаций` заполнен: изменённые/связанные спеки проверены целиком на stale-side/внутреннюю согласованность/конфликты/устаревшие условия/достижимость/компрессию без пересказа кода и слопа; спека не принята за истину без проверки | □ |
-    | research (`шаг 5b`): база запрошена через `research brief` до тем; показаны сжатый вывод/пробелы/ID/команды; Ask (темы + skip) задан после spec и до групп; выбор оператора и результаты записаны в `research.md` (`Фактура MR`, `База знаний`, `Темы ресерча`, `Решение оператора`, `Результаты`), `## База знаний` содержит used/added ID, сжатый вывод и `research show <ID> --json` (или `n/a — <причина>`); ресерч обогатил базу через `research ingest`; результаты прочитаны группами; ресерч не смешан с находками | □ |
+    | research (`шаг 5b`): база запрошена через `research brief` до тем; показаны сжатый вывод/пробелы/ID/команды; Ask (темы + skip) задан после spec и до групп; `--scaffold-research` создал авто-секции `### T-NN`; каждая selected-тема прошла `--validate-topic <dir> --topic <T-NN>` (`ok:true`: все поля заполнены, объём выше минимума, источник/цитата есть, нет FILL/TODO); выбор оператора и результаты записаны в `research.md`, `## База знаний` содержит used/added ID, сжатый вывод и `research show <ID> --json` (или `n/a — <причина>`); ресерч обогатил базу через `research ingest`; результаты прочитаны группами; ресерч не смешан с находками | □ |
     | комментарии: каждый добавленный/изменённый комментарий/JSDoc добавляет невыводимую из кода информацию (why/инвариант/ловушка/указатель), нет пересказа кода, generic slop, дублей и копий правил из спеки; нарушения → находка с точной заменой/удалением | □ |
     | описание+заголовок MR (author): `descriptions.md` содержит `**Заголовок:**` + тело, `--validate-description` зелёный; заголовок актуальный, понятный (что и зачем), на языке durable-описания/проекта, не raw commit-copy/WIP/feat-prefix, содержит связанный Jira key если задача есть, без live-UI данных; при применении `--title` и `--description` переданы вместе (или body-only только при уже валидном заголовке с записью проверки) | □ |
     | `## Точки обсуждения` заполнена в каждом task и README (H/Q-ID, факты `file:line`+символ, что проверить, статус или `n/a — <причина>`); `plausible`/weak/`arch-suspect`/`undecided`/подозрения не попали в находки/кандидаты/постинг/handoff без `resolved\|converted` и ссылки на ID | □ |
     | причина в неизменённых узлах: при подозрении на следствие прослежена цепочка до владельца (`file:line`+символ, узел-владелец) и отражена в `Точки обсуждения`/proof; стилевых NIT к нетронутому коду нет | □ |
     | обсуждение до действий (`AX_DISCUSSION_FIRST`): в обеих ролях проведён обязательный этап «Обсуждение» (фактура + находки + точки + темы → Ask темы/«к действиям» → углубление → повтор до «к действиям»); решения и статусы записаны в `## Решения обсуждения`; approve/post/handoff/descriptions только после «к действиям»; даже чистый approve — короткий стоп | □ |
     | `tick`/`loop`/`outdate`: Ask запрещён; новые точки/фактура записаны и показаны как «ждут обсуждения»; ничего не запощено/не передано разработчику | □ |
-    | независимый анализ: свежий воркер на (MR, одна единица: spec/группа/delta), без переиспользования между MR/группами; research/deepen: ОДИН общий MR-воркер, выбранные темы в очереди и передаются последовательно по одной карточке (не весь список одним промптом), сессия переиспользуется между темами и раундами, после каждой темы запись на диск + ack, без воркера на тему и без перехода на другой MR (`AX_MR_DEEPEN_WORKER_REUSE`) | □ |
+    | независимый анализ: свежий воркер на (MR, одна единица: spec/группа/delta), без переиспользования между MR/группами; research/deepen: ОДИН общий MR-воркер, выбранные темы в очереди и передаются последовательно по одной карточке (не весь список одним промптом), сессия переиспользуется между темами и раундами, после каждой темы запись на диск + ack + tool-гейт `--validate-topic` для research-темы (наличие заголовка `### T-NN` само по себе не считается), без воркера на тему и без перехода на другой MR (`AX_MR_DEEPEN_WORKER_REUSE`) | □ |
     | dup-check прогнан; открытых DUP/SLOC нет либо approve не предлагается | □ |
     | достижимость тестов: `## Достижимость тестов` по каждому новому тесту (класс входа + честный продуктовый сценарий/реалистичная подготовка + вердикт); `synthetic`/невозможная подготовка/эмуляция проблемы → находка `TEST` (ложный зелёный); код только под тесты → `ORPHAN` | □ |
     | каждая находка объяснена: `## Почему тесты не поймали` — почему текущие тесты её не поймали и что добавить; у находки в `findings.md` стоит ответ дорожки `verification` | □ |
