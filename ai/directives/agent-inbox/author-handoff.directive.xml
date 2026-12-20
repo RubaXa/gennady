@@ -587,7 +587,9 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     `lost-coverage` without an equivalent test blocks approve until restored.
     Never emit an Actions Ask or apply `descriptions.md` before the mandatory Discussion gate is
     completed in both roles (compact фактура + подтверждённые находки + `## Точки обсуждения` +
-    темы углубить → Ask темы/«к действиям» → repeat); record decisions in README
+    темы углубить → Ask темы/«к действиям» → все выбранные темы одним батчем в общий MR-воркер
+    ресерча/углубления (сессия переиспользуется; не по воркеру на тему; `AX_MR_DEEPEN_WORKER_REUSE`)
+    → repeat); record decisions in README
     `## Решения обсуждения`, keep unresolved H/Q points out of `findings.md` and threads.
     After executing the checked actions, the mandatory DM gate (`AX_DM_GATE`, `inbox-flow`
     InteractiveProcedure step 10) STILL runs before close: show «📨 Сводка в личку» for reviewers
