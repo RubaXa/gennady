@@ -185,16 +185,16 @@ export async function prepareMrWorktree(
 }
 
 /**
- * @purpose Fetch the MR target branch and return the merge-base for the review diff.
- * @invariant Author's changes only — no master noise. Fetch target branch, compute
- *   merge-base. If shallow, deepen. If rebase detected, deepen and recalculate.
+ * @purpose Fetch the MR target branch and return the review diff base.
+ * @invariant Author's changes only: stacked MR uses parent `targetBranch`, never the default branch.
+ * @invariant Prefer provider `diff_refs.base_sha` when present; fallback `merge-base(targetBranch, headSha)` otherwise.
  * @invariant Reads the target from a per-branch ref (`targetHeadRef`), never the clone-shared
  *   `FETCH_HEAD` — concurrent resolutions on one clone cannot clobber each other's base.
  * @param clonePath Local clone.
- * @param targetBranch MR target branch.
+ * @param targetBranch MR target branch (parent branch for stacked MRs).
  * @param headSha Resolved MR head SHA.
- * @param [diffRefBase] GitLab API diff_refs.base_sha — used to detect stale merge-base after rebase.
- * @returns Base SHA to diff against (merge-base of target and head).
+ * @param [diffRefBase] GitLab API diff_refs.base_sha — authoritative base when available.
+ * @returns Base SHA to diff against.
  * @sideEffect Network: git fetch of the target branch; may deepen a shallow clone.
  * @consumer vcs-worktree.cmd, inbox-context.cmd
  */
@@ -217,8 +217,20 @@ export async function resolveBaseSha(
     // #endregion END_SHALLOW_DEEPEN
   }
 
+  // #region START_PREFER_PROVIDER_BASE — GitLab diff_refs.base_sha is authoritative; for stacked
+  // MRs it is already computed against targetBranch (parent branch), never the default branch.
+  if (diffRefBase) {
+    try {
+      await git(['-C', clonePath, 'cat-file', '-e', `${diffRefBase}^{commit}`]);
+      return diffRefBase;
+    } catch {
+      // provider base commit missing locally (e.g. shallow clone) — fall back to merge-base
+    }
+  }
+  // #endregion END_PREFER_PROVIDER_BASE
+
   // #region START_REBASE_DETECT — if GitLab's diff_refs.base_sha is newer than merge-base, the author
-  // rebased onto master; deepen history and recalculate so we diff from the actual new fork point.
+  // rebased onto target; deepen history and recalculate so we diff from the actual new fork point.
   if (diffRefBase && diffRefBase !== mergeBase) {
     try {
       const result = await git([
