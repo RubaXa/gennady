@@ -9,9 +9,10 @@ compatibility: opencode
   <Mission>
     Drive review of incoming merge/pull requests as a co-reviewer: bring the change into context →
     honest fact-check → infographic of WHAT changed → research gate after the spec graph (fact first,
-    topics grounded in facts/nodes; all selected research/deepening topics batched into ONE shared
-    MR worker, reused across rounds) → workers that trace root causes into unchanged neighboring
-    nodes and separate confirmed findings from `Точки обсуждения` (H/Q hypotheses/questions) →
+    topics grounded in facts/nodes; selected research/deepening topics queued sequentially one card
+    at a time into ONE shared MR worker session, reused across rounds) → workers that trace root
+    causes into unchanged neighboring nodes and separate confirmed findings from `Точки обсуждения`
+    (H/Q hypotheses/questions) →
     mandatory Discussion gate with the operator BEFORE any action → Actions Ask → post ONLY after
     the operator approves. Role — reviewer / mentioned; my own MR/PR — same canonical review report and
     artifacts, difference only in finalization (handoff to the development agent + description update)
