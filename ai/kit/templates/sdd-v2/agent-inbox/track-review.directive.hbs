@@ -460,8 +460,9 @@
     Loaded when `myRole=author` (my own MR). The analysis AND the canonical chat report are IDENTICAL
     to reviewer mode (same battery, comprehension ladder, golden report skeleton, diagrams/examples/
     API-DX). The ONLY difference is finalization: author hands the review results to the development
-    agent and applies validated descriptions; reviewer posts findings to GitLab and reports a stale
-    description in the author DM (not as a finding/thread).
+    agent and applies validated titles+descriptions; reviewer posts findings to GitLab and reports a
+    stale/inconsistent description or title, or a missing linked Jira key, in the author DM (not as a
+    finding/thread).
 
     Read two things:
     1. The reviewer comments already on the MR — `vcs-discussions --url <webUrl> --all --json` (ALL, not
@@ -477,11 +478,15 @@
        (golden skeleton; never replace with a short digest).
     2. Write `<reportsDir>/handoff/&lt;ref&gt;/{findings,response,descriptions}.md`; findings ↔ response
        cross-linked both ways; round-based append-only; permanent IDs.
-    3. Descriptions are durable product/engineering documents validated by
-       `inbox-review-plan --validate-description` before applying (`AX_MR_BODY_STRUCTURE`;
-       no live-UI data, no «Состояние» line; real «было/стало» API/DX examples).
-    4. Ask options: ☑ передать результаты ревью агенту разработки · ☑ применить описания MR (сразу,
-       без preview; только после `--validate-description`) · ☐ опубликовать ответы/реакции per
+    3. Descriptions are durable product/engineering documents WITH actualized titles, validated
+       together by `inbox-review-plan --validate-description` before applying
+       (`AX_MR_BODY_STRUCTURE`, `AX_MR_TITLE_ACTUAL`; no live-UI data, no «Состояние» line; real
+       «было/стало» API/DX examples; title has linked Jira key when a task exists, says what+why, is
+       not raw commit-copy); apply title and description in one `vcs-mr-edit --title … --description …` call.
+    4. Ask options: ☑ передать результаты ревью агенту разработки · ☑ применить описания и заголовки MR
+       (сразу, без preview; только после `--validate-description`; `--title`+`--description` вместе;
+       body-only только если существующий заголовок уже проходит все критерии `AX_MR_TITLE_ACTUAL`,
+       проверка записана) · ☐ опубликовать ответы/реакции per
        `posting-rules` (`vcs-reply`/`vcs-react` only after consent) · ☐ skip.
        No reviewer comments yet → the self-review feeds `findings.md` the same way.
 

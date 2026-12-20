@@ -3232,32 +3232,354 @@ export function validateDescriptionBody(body: string): string[] {
   return errors;
 }
 
-/** @purpose Extract fenced bodies from descriptions.md (4+ backtick markdown/text fences) or raw text. */
-function extractDescriptionBlocks(content: string): string[] {
+const DESCRIPTION_TITLE_FORBIDDEN: Array<{ re: RegExp; why: string }> = [
+  { re: /(?:\*\*)?(?:Состояние|Проверки)(?:\*\*)?\s*:/i, why: 'live-UI state/checks line' },
+  { re: /\b(?:pipeline|пайплайн)\s*#?\d+/i, why: 'pipeline id' },
+  {
+    re: /\b(?:pipeline|пайплайн)\s*[:—-]\s*(?:passed|failed|running|success|успешно|упало|идут)/i,
+    why: 'live pipeline status',
+  },
+  { re: /\bpipelines\/\d+/i, why: 'pipeline link/id' },
+  { re: /\b(?:approvals?|апрувы?)\s*[:—-]\s*\d+/i, why: 'live approvals count' },
+  {
+    re: /\b\d+\s+(?:файл(?:ов|а)?\s+изменен|коммит(?:ов|а)?\b|тест(?:ов|а)?\b)/i,
+    why: 'live UI count (files/commits/tests)',
+  },
+  { re: /\+\d+\s*[/,−-]\s*[−-]?\d+/, why: 'static diffstat (+N/−M)' },
+  { re: /\bchange\s+id\b/i, why: 'change id' },
+  { re: /\bhead\s+sha\b/i, why: 'live head SHA' },
+  { re: /\bhead\s+[0-9a-f]{7,40}\b/i, why: 'live head SHA' },
+];
+
+/**
+ * @purpose Validate actualized MR title: clear what+why, linked Jira key, no commit-copy/live data.
+ * @param title Proposed MR title.
+ * @param [jiraKeys] Linked Jira keys that must be present in the title.
+ * @returns List of validation errors; empty when the title is valid.
+ */
+export function validateDescriptionTitle(title: string, jiraKeys: string[] = []): string[] {
+  const errors: string[] = [];
+  const clean = title.trim();
+  if (!clean) return ['MR title is required'];
+  if (/\r|\n/.test(clean)) errors.push('MR title must be a single line');
+  const withoutKey = clean
+    .replace(/^\s*[A-Z][A-Z0-9]+-\d+\s*[:—–-]?\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (withoutKey.length < 6) {
+    errors.push('MR title is too short — state plainly what changed and why');
+  }
+  if (
+    /^(?:feat|fix|chore|docs|refactor|test|build|ci|perf|style|revert)(?:\([^)]*\))?!?:\s+/i.test(
+      withoutKey
+    )
+  ) {
+    errors.push(
+      'MR title looks like a raw commit message / conventional commit prefix — state what changed and why for the MR'
+    );
+  }
+  if (
+    /^(?:wip|fixup|tmp|update|updates|changes|refactor|test|merge|revert)\b[\s!.:–-]/i.test(
+      withoutKey
+    ) ||
+    /^(?:wip|fixup|tmp|update|updates|changes|refactor|test|merge|revert)[\s!.:–-]*$/i.test(
+      withoutKey
+    ) ||
+    /^(?:fix|fixes)[\s!.:–-]*$/i.test(withoutKey) ||
+    /^(?:fix|fixes)\s*:/i.test(withoutKey)
+  ) {
+    errors.push('MR title is generic — state what changed and why');
+  }
+  const fileExt =
+    'ts|tsx|jsx|mjs|cjs|svelte|vue|rb|php|py|go|rs|java|kt|kts|c|cc|cpp|h|hpp|cs|swift|scala|sh|bash|zsh|ps1|sql|graphql|gql|proto|json|jsonc|yaml|yml|toml|ini|cfg|conf|md|mdx|txt|rst|html|htm|css|scss|sass|less|xml|svg|tf|hcl|nix|lua|dart|astro|ex|exs|erl|hrl|hs|lhs|clj|cljs|cljc|zig|nim|nims|groovy|gradle|pl|pm|ml|mli|fs|fsx|vb|jl|r|sol|move|cue|dhall|bicep|rego|avsc|thrift';
+  const pathFile = new RegExp(
+    `(?:^|[\\s(])(?:\\.{0,2}\\/)?[\\w.-]+\\/[\\w.-]+\\.(?:${fileExt}|js)\\b`,
+    'i'
+  ).test(withoutKey);
+  const codeFileTokens =
+    withoutKey.match(new RegExp(`(?<![\\w-])[\\w.-]+\\.(?:${fileExt})\\b`, 'gi')) ?? [];
+  const jsTokens = withoutKey.match(/(?<![\w-])[\w.-]+\.js\b/gi) ?? [];
+  const lowerJsProducts = new Set([
+    'node.js',
+    'next.js',
+    'nuxt.js',
+    'vue.js',
+    'react.js',
+    'angular.js',
+    'alpine.js',
+    'ember.js',
+    'backbone.js',
+    'express.js',
+    'nest.js',
+    'lodash.js',
+    'underscore.js',
+    'moment.js',
+    'jquery.js',
+    'ramda.js',
+    'immutable.js',
+    'redux.js',
+    'mobx.js',
+    'rxjs.js',
+    'zone.js',
+    'chart.js',
+    'three.js',
+    'p5.js',
+    'd3.js',
+    'pixi.js',
+    'phaser.js',
+    'webpack.js',
+    'vite.js',
+    'rollup.js',
+    'esbuild.js',
+    'parcel.js',
+    'babel.js',
+    'eslint.js',
+    'prettier.js',
+    'jest.js',
+    'mocha.js',
+    'vitest.js',
+    'cypress.js',
+    'playwright.js',
+    'socket.io.js',
+  ]);
+  const filenameJsTokens = jsTokens.filter((token) => !lowerJsProducts.has(token.toLowerCase()));
+  if (pathFile || codeFileTokens.length > 0 || filenameJsTokens.length > 0) {
+    errors.push(
+      'MR title lists files rather than the outcome — move file paths to the description'
+    );
+  }
+  const rawLeadingJiraKey = /^\s*([A-Z][A-Z0-9]{1,9}-\d+)\s*[:—–]\s+/.exec(clean)?.[1];
+  const leadingJiraKey =
+    rawLeadingJiraKey && !JIRA_TECHNICAL_PREFIXES.has(rawLeadingJiraKey.split('-')[0] ?? '')
+      ? rawLeadingJiraKey
+      : '';
+  const titleJiraKeys = leadingJiraKey ? [leadingJiraKey] : [];
+  const midTitleJiraKeys = parseJiraKeys(clean).filter((key) => !titleJiraKeys.includes(key));
+  if (jiraKeys.length === 0) {
+    const invented = [...new Set([...titleJiraKeys, ...midTitleJiraKeys])];
+    if (invented.length > 0) {
+      errors.push(
+        `MR title contains Jira key (${invented.join(', ')}) but no linked Jira task is declared — add **Jira:** ${invented[0]} or remove the invented key`
+      );
+    }
+  } else {
+    const allTitleKeys = [...new Set([...titleJiraKeys, ...midTitleJiraKeys])];
+    const undeclared = allTitleKeys.filter((key) => !jiraKeys.includes(key));
+    if (undeclared.length > 0) {
+      errors.push(
+        `MR title uses undeclared Jira key (${undeclared.join(', ')}) — only linked keys (${jiraKeys.join(', ')}) are allowed`
+      );
+    }
+    const hasKey = jiraKeys.some((key) =>
+      new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(clean)
+    );
+    if (!hasKey) {
+      errors.push(`MR title must include linked Jira key (${jiraKeys.join(', ')})`);
+    }
+  }
+  for (const rule of DESCRIPTION_TITLE_FORBIDDEN) {
+    if (rule.re.test(clean)) errors.push(`forbidden live-UI data in MR title: ${rule.why}`);
+  }
+  return errors;
+}
+
+type DescriptionEntry = {
+  body: string;
+  title?: string;
+  jiraKeys: string[];
+  jiraMetaPresent: boolean;
+  structured: boolean;
+};
+
+const JIRA_TECHNICAL_PREFIXES = new Set([
+  'SHA',
+  'ISO',
+  'RFC',
+  'HTTP',
+  'HTTPS',
+  'UTF',
+  'UTF8',
+  'UTF16',
+  'AES',
+  'TLS',
+  'SSL',
+  'IP',
+  'IPV',
+  'IPV4',
+  'IPV6',
+  'BASE',
+  'ASCII',
+  'CVE',
+  'ECMA',
+  'IEEE',
+  'POSIX',
+  'ANSI',
+  'URI',
+  'URL',
+  'UUID',
+  'GUID',
+  'ARM',
+  'ARM64',
+  'X86',
+  'X64',
+  'X86_64',
+  'TCP',
+  'UDP',
+  'DNS',
+  'HTTP2',
+  'HTTP3',
+  'AMD',
+  'SSE',
+  'AVX',
+  'CSS',
+  'HTML',
+  'ES',
+  'RSA',
+  'SSH',
+  'PNG',
+  'JPEG',
+  'JPG',
+  'GIF',
+  'WEBP',
+  'SVG',
+  'PDF',
+  'ZIP',
+  'GZIP',
+  'TAR',
+  'MP3',
+  'MP4',
+  'CSV',
+  'SQL',
+  'JSON',
+  'YAML',
+  'XML',
+  'OAUTH',
+]);
+
+function parseJiraKeys(value: string): string[] {
+  return [
+    ...new Set(
+      (value.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/g) ?? []).filter((key) => {
+        const prefix = key.split('-')[0] ?? '';
+        return !JIRA_TECHNICAL_PREFIXES.has(prefix);
+      })
+    ),
+  ];
+}
+
+function parseTitleMeta(line: string): string | undefined {
+  const normalized = line.trim().replace(/^\*\*/, '').trim();
+  const m = /^(?:Заголовок|Title)\s*(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i.exec(normalized);
+  if (!m) return undefined;
+  return m[1]!.replace(/^\*\*|\*\*$/g, '').trim();
+}
+
+function parseJiraMeta(line: string): string[] | undefined {
+  const normalized = line.trim().replace(/^\*\*/, '').trim();
+  const m = /^(?:Jira|Jira-задача|Jira task)\s*(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i.exec(normalized);
+  if (!m) return undefined;
+  return parseJiraKeys(m[1]!);
+}
+
+/** @purpose Extract fenced MR title/body entries from descriptions.md or raw text. */
+function extractDescriptionBlocks(content: string): {
+  entries: DescriptionEntry[];
+  unfenced: string[];
+} {
   const lines = content.split('\n');
-  const blocks: string[] = [];
+  const entries: DescriptionEntry[] = [];
+  const unfenced: string[] = [];
+  let pendingTitle: string | undefined;
+  let pendingJiraKeys: string[] = [];
+  let pendingJiraMetaPresent = false;
+  let currentHeading: string | undefined;
+  let currentHasFence = false;
+  let currentHasBody = false;
+  let currentHasMetadata = false;
+  const finalize = (): void => {
+    if (currentHasBody || (currentHasMetadata && !currentHasFence)) {
+      unfenced.push(currentHeading ?? '(top-level)');
+    }
+    currentHeading = undefined;
+    currentHasFence = false;
+    currentHasBody = false;
+    currentHasMetadata = false;
+  };
   let i = 0;
   while (i < lines.length) {
-    const open = /^(\s*)(`{3,})(.*)$/.exec(lines[i]!);
-    if (!open) {
+    const line = lines[i]!;
+    const open = /^(\s*)(`{3,})(.*)$/.exec(line);
+    if (open) {
+      const fenceLen = open[2]!.length;
+      const lang = (open[3] ?? '').trim().toLowerCase();
+      const closeRe = new RegExp(`^\\s*\`{${fenceLen},}\\s*$`);
+      const buf: string[] = [];
+      let j = i + 1;
+      while (j < lines.length && !closeRe.test(lines[j]!)) {
+        buf.push(lines[j]!);
+        j += 1;
+      }
+      if (j < lines.length && (!lang || lang === 'markdown' || lang === 'md' || lang === 'text')) {
+        entries.push({
+          body: buf.join('\n'),
+          title: pendingTitle,
+          jiraKeys: pendingJiraKeys,
+          jiraMetaPresent: pendingJiraMetaPresent,
+          structured: true,
+        });
+        currentHasFence = true;
+        pendingTitle = undefined;
+        pendingJiraKeys = [];
+        pendingJiraMetaPresent = false;
+      } else if (line.trim() !== '') {
+        currentHasBody = true;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (/^##\s+/.test(line.trim())) {
+      finalize();
+      currentHeading = line.trim().replace(/^##\s+/, '');
+      pendingTitle = undefined;
+      pendingJiraKeys = [];
+      pendingJiraMetaPresent = false;
       i += 1;
       continue;
     }
-    const fenceLen = open[2]!.length;
-    const lang = (open[3] ?? '').trim().toLowerCase();
-    const closeRe = new RegExp(`^\\s*\`{${fenceLen},}\\s*$`);
-    const buf: string[] = [];
-    let j = i + 1;
-    while (j < lines.length && !closeRe.test(lines[j]!)) {
-      buf.push(lines[j]!);
-      j += 1;
+    const titleMeta = parseTitleMeta(line);
+    if (titleMeta !== undefined) {
+      pendingTitle = titleMeta;
+      currentHasMetadata = true;
+    } else {
+      const jiraMeta = parseJiraMeta(line);
+      if (jiraMeta !== undefined) {
+        pendingJiraKeys = jiraMeta;
+        pendingJiraMetaPresent = true;
+        currentHasMetadata = true;
+      } else if (line.trim() !== '') {
+        currentHasBody = true;
+      }
     }
-    if (j < lines.length && (!lang || lang === 'markdown' || lang === 'md' || lang === 'text')) {
-      blocks.push(buf.join('\n'));
-    }
-    i = j + 1;
+    i += 1;
   }
-  return blocks.length > 0 ? blocks : [content];
+  finalize();
+  if (entries.length > 0) return { entries, unfenced };
+  let title: string | undefined;
+  let jiraKeys: string[] = [];
+  let jiraMetaPresent = false;
+  for (const line of lines) {
+    const titleMeta = parseTitleMeta(line);
+    if (titleMeta !== undefined) title = titleMeta;
+    const jiraMeta = parseJiraMeta(line);
+    if (jiraMeta !== undefined) {
+      jiraKeys = jiraMeta;
+      jiraMetaPresent = true;
+    }
+  }
+  return {
+    entries: [{ body: content, title, jiraKeys, jiraMetaPresent, structured: false }],
+    unfenced: [],
+  };
 }
 
 /**
@@ -3282,11 +3604,34 @@ export async function validateDescriptionsFile(
       ],
     };
   }
-  const blocks = extractDescriptionBlocks(content);
+  const { entries: blocks, unfenced } = extractDescriptionBlocks(content);
   const errors: ValidateError[] = [];
+  for (const section of unfenced) {
+    errors.push({
+      file: path,
+      error: `section ${section} has content outside a fenced markdown body — wrap the body in a 4+ backtick markdown fence`,
+    });
+  }
   for (let i = 0; i < blocks.length; i++) {
-    const body = blocks[i]!;
+    const entry = blocks[i]!;
+    const body = entry.body;
     const prefix = blocks.length > 1 ? `[body ${i + 1}] ` : '';
+    if (!entry.title || !entry.title.trim()) {
+      errors.push({
+        file: path,
+        error: `${prefix}MR title is missing: add **Заголовок:** <title> before the body fence`,
+      });
+    } else {
+      if (entry.jiraMetaPresent && entry.jiraKeys.length === 0) {
+        errors.push({
+          file: path,
+          error: `${prefix}**Jira:** line has no valid Jira key — use KEY-123 or remove the line`,
+        });
+      }
+      for (const err of validateDescriptionTitle(entry.title, entry.jiraKeys)) {
+        errors.push({ file: path, error: `${prefix}${err}` });
+      }
+    }
     for (const err of validateDescriptionBody(body)) {
       errors.push({ file: path, error: `${prefix}${err}` });
     }

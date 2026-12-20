@@ -3,9 +3,10 @@
     Loaded when `myRole=author`. AuthorMode analysis AND the chat report are IDENTICAL to reviewer
     mode: same battery, ladder, depth, canonical golden report skeleton and artifacts. The ONLY
     difference is finalization: author hands the review results to the development agent and applies
-    the validated descriptions; reviewer posts findings to GitLab (and mentions a stale description
-    in the author DM rather than as a finding/thread). Never print the fix-task, reply drafts, or
-    MR-description body into chat — artifacts own them. The development agent is a separate session —
+    the validated descriptions and titles; reviewer posts findings to GitLab (and mentions a stale
+    description/title/missing linked Jira key in the author DM rather than as a finding/thread). Never
+    print the fix-task, reply drafts, or MR-description body into chat — artifacts own them. The
+    development agent is a separate session —
     it reads ONLY the artifact file, never this chat.
 
     The artifacts are ROUND-BASED, not one-shot: reviewer comments arrive over time, findings grow,
@@ -31,7 +32,7 @@
     |---|---|---|
     | `findings.md` | me (author side) | append-only; heading + round journal + canonical tables |
     | `response.md` | development agent | append-only; I create the template in round 1, it appends per-round sections |
-    | `descriptions.md` | me | regenerated per round per MR (bodies are full replacements, history in git/GitLab) |
+    | `descriptions.md` | me | regenerated per round per MR (MR title + body; both are full replacements, history in git/GitLab) |
     | `patches/<ID>.patch` | me | one apply-able `git diff` per finding, generated in a throwaway worktree; never mutates the MR worktree; verified with `git apply --check` against the reviewed head |
 
     If a file from a previous round exists — read it FIRST and continue from it (never start from
@@ -109,7 +110,7 @@
     …contract of response.md below…
 
     ## 8. Переписанные описания MR
-    → ./descriptions.md (per MR: product first, tech + diagrams after, AX_MR_BODY_STRUCTURE)
+    → ./descriptions.md (per MR: actualized title + product-first description, tech + diagrams after, AX_MR_BODY_STRUCTURE + AX_MR_TITLE_ACTUAL)
 
     ## 9. Отложено в issues
     | ID | Issue | URL | reason |
@@ -445,17 +446,29 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
        `arch-interrogation STEP_5_ROOT_CAUSE_TRIAGE` (§4/§5), plus `patches/<ID>.patch`. Related MRs discovered in
        round N → add rows with `Round = RN`.
     4. **Journal.** Append one `Журнал раундов` row with the delta counts and the new head SHA.
-    5. **Descriptions.** Rewrite `descriptions.md` per current state (`IX_DescriptionRewrite`). If it
-       already exists, treat it as the base (the operator may have edited a body) and carry those
-       edits over unless they contradict the current diff.
+    5. **Descriptions + titles.** Rewrite `descriptions.md` per current state (`IX_DescriptionRewrite`),
+       including the actualized MR title. If it already exists, treat it as the base (the operator may
+       have edited a title/body) and carry those edits over unless they contradict the current diff.
     6. **Report.** The SAME canonical report as reviewer mode (see `IX_ChatOutput`; golden-chat-output);
        delta-oriented on later rounds. Never the full task or fix procedure.
   </RoundProcedure>
 
   <DescriptionRewrite id="IX_DescriptionRewrite">
-    For EACH related MR: read the CURRENT description first, extract its essence (problem, who is
-    affected, behaviour/UX, decisions, constraints, and any durable metrics/insights that are NOT
-    visible in GitLab UI) and reuse it — do not rewrite from scratch, do not lose author intent.
+    For EACH related MR: read the CURRENT title AND description first, extract their essence
+    (problem, who is affected, behaviour/UX, decisions, constraints, and any durable
+    metrics/insights that are NOT visible in GitLab UI) and reuse it — do not rewrite from scratch,
+    do not lose author intent. Rewrite BOTH: the MR title and the description body are one durable
+    update (`AX_MR_TITLE_ACTUAL`). If the current title is stale, copied from an English commit
+    message/commit list, only names files/tech without the product outcome, uses a conventional
+    commit prefix (`feat:`, `fix(scope):`) or generic `WIP/fix/update`, misses the linked Jira task,
+    or describes an older scope — replace it together with the body. The title MUST:
+    - include the linked Jira key when the MR has a task (`KEY-123: <...>`), so the MR links to the
+      task; do not invent a key when no task exists;
+    - state clearly and concisely WHAT changed and WHY it matters (outcome/behaviour/problem) at the
+      reviewed head, in the language of the durable description / project convention — not a raw
+      English commit-copy just because commits are English;
+    - contain no live-UI data (`Состояние`, pipeline ids/counts, diffstat, approvals) and no file
+      list.
     The description is a DURABLE product/engineering document (`AX_MR_BODY_STRUCTURE`) with the
     validated sections: `## Суть` (or `## TL;DR`) — problem & who is affected; `## Поведение`;
     `## Решения` — decisions & rejected alternatives; `## Ограничения и риски` — constraints, risks &
@@ -469,14 +482,28 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
     tables, change id, approvals/conflicts/merge/open state, review-round tallies, and any
     `**Состояние:**`/`**Проверки:**` line — no closing status line at all. The structure is a STEP with
     a deterministic validator: run `inbox-review-plan --validate-description <file>` against every
-    rewritten body in `descriptions.md` (and fix failures) BEFORE applying it. One outer fence per MR
-    in `descriptions.md`, headed by its ref — use ````markdown` (4+ backticks) so nested ```ts/```mermaid
-    examples stay inside the body. Apply via `vcs-mr-edit --description …` as soon as the
-    operator asks — apply the validated body, do NOT show it first. `--dry-run` only when the operator
-    explicitly asks to see the body before it goes live. `--description` REPLACES the body: carry over
-    the useful parts of the current text, never drop content silently (a long operational log becomes
-    a `&lt;details&gt;` block, it is not deleted). Reviewer mode: if an author's MR description is
-    stale/inconsistent — do not create a finding or thread; mention it in the author DM summary.
+    rewritten title+body in `descriptions.md` (and fix failures) BEFORE applying it. One outer fence
+    per MR in `descriptions.md`, headed by its ref, with a required title line before the body:
+    ```
+    ## <ref>
+
+    **Заголовок:** <actualized MR title (with Jira key when linked)>
+    **Jira:** KEY-123   (when the MR has a linked task; otherwise omit)
+
+    ````markdown
+    <description body>
+    ````
+    ```
+    Use ````markdown` (4+ backticks) so nested ```ts/```mermaid examples stay inside the body.
+    Apply via `vcs-mr-edit --title "<title>" --description "<body>"` in the SAME call as soon as the
+    operator asks — apply the validated title+body, do NOT show it first. `--dry-run` only when the
+    operator explicitly asks to see the text before it goes live. Body-only update is allowed only
+    when the current title already passes every `AX_MR_TITLE_ACTUAL` criterion; record that check in
+    `descriptions.md`/handoff. `--description` REPLACES the body: carry over the useful parts of the
+    current text, never drop content silently (a long operational log becomes a `&lt;details&gt;`
+    block, it is not deleted). Reviewer mode: if an author's MR description or title is
+    stale/inconsistent/missing Jira key — do not create a finding or thread; mention it in the author
+    DM summary.
   </DescriptionRewrite>
 
   <ChatOutput id="IX_ChatOutput">
@@ -548,9 +575,11 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
         approvals are satisfied and no blockers remain (agent never merges itself — link first);
       - `✅ ГОТОВО — Ревью завершено: все находки исправлены/обработаны, открытых задач для
         разработчика нет; MR чист и готов.` only when `AX_DONE` holds (no open actions at all).
-      Actions Ask offers notifications to reviewers / descriptions / issues / skip only.
+      Actions Ask offers notifications to reviewers / descriptions and titles / issues / skip only.
     Actions Ask (after Discussion): ☑ передать результаты ревью разработчику (только при открытых F-ID) ·
-    ☑ применить описания (apply live, no preview) · ☐ вынести отвергнутые/отложенные находки в issues
+    ☑ применить описания и заголовки (apply live, no preview; after `--validate-description`;
+    `--title`+`--description` together; body-only only if existing title already passes all
+    `AX_MR_TITLE_ACTUAL` criteria, that check recorded) · ☐ вынести отвергнутые/отложенные находки в issues
     (`glab issue create` / `gh issue create`) · ☐ опубликовать ответы/реакции (posting-rules) · ☐ skip.
     If `## Удалённые и изменённые тесты` has rows (deleted/significantly changed tests, `DYN-TEST-*`),
     include an explicit approval item per row («Согласовать удаление/изменение теста <file/test>:

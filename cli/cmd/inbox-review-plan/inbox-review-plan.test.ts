@@ -2128,12 +2128,19 @@ flowchart LR
   A --> B
 \`\`\`
 `;
-      writeFileSync(file, '## MR 1\n\n`````markdown\n' + body + '\n`````\n');
+      writeFileSync(
+        file,
+        '## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n**Jira:** PROJ-1\n\n`````markdown\n' +
+          body +
+          '\n`````\n'
+      );
       const good = runPlan(['--validate-description', file]);
       assert.strictEqual(good.status, 0, good.stdout);
       writeFileSync(
         file,
-        '## MR 1\n\n`````markdown\n' + body.replace('A --> B', 'A -->') + '\n`````\n'
+        '## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n**Jira:** PROJ-1\n\n`````markdown\n' +
+          body.replace('A --> B', 'A -->') +
+          '\n`````\n'
       );
       const bad = runPlan(['--validate-description', file]);
       assert.notStrictEqual(bad.status, 0);
@@ -2142,10 +2149,216 @@ flowchart LR
           /mermaid/i.test(e.error)
         )
       );
+      writeFileSync(
+        file,
+        '## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n**Jira:** PROJ-99\n\n`````markdown\n' +
+          body +
+          '\n`````\n'
+      );
+      const wrongJira = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(wrongJira.status, 0);
+      assert.ok(
+        JSON.parse(wrongJira.stdout.trim()).errors.some((e: { error: string }) =>
+          /linked Jira key/.test(e.error)
+        )
+      );
+      writeFileSync(file, '## MR 1\n\n`````markdown\n' + body + '\n`````\n');
+      const missingTitle = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(missingTitle.status, 0);
+      assert.ok(
+        JSON.parse(missingTitle.stdout.trim()).errors.some((e: { error: string }) =>
+          /MR title is missing/.test(e.error)
+        )
+      );
+      writeFileSync(
+        file,
+        '## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n**Jira:** none\n\n`````markdown\n' +
+          body +
+          '\n`````\n'
+      );
+      const malformedJira = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(malformedJira.status, 0);
+      assert.ok(
+        JSON.parse(malformedJira.stdout.trim()).errors.some((e: { error: string }) =>
+          /\*\*Jira:\*\* line has no valid Jira key/.test(e.error)
+        )
+      );
+      writeFileSync(
+        file,
+        `## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n\n\`\`\`\`\`markdown\n${body}\n\`\`\`\`\`\n\n## MR 2\n\n\`\`\`\`\`markdown\n${body}\n\`\`\`\`\`\n`
+      );
+      const mixedMissingTitle = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(mixedMissingTitle.status, 0);
+      assert.ok(
+        JSON.parse(mixedMissingTitle.stdout.trim()).errors.some((e: { error: string }) =>
+          /MR title is missing/.test(e.error)
+        )
+      );
+      const rawBody = join(dir, 'raw-body.md');
+      writeFileSync(rawBody, body);
+      const rawMissingTitle = runPlan(['--validate-description', rawBody]);
+      assert.notStrictEqual(rawMissingTitle.status, 0);
+      assert.ok(
+        JSON.parse(rawMissingTitle.stdout.trim()).errors.some((e: { error: string }) =>
+          /MR title is missing/.test(e.error)
+        )
+      );
+      writeFileSync(
+        rawBody,
+        '**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n**Jira:** PROJ-1\n\n' +
+          body
+      );
+      const rawGood = runPlan(['--validate-description', rawBody]);
+      assert.strictEqual(rawGood.status, 0, rawGood.stdout);
+      writeFileSync(
+        file,
+        `## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n\n\`\`\`\`\`markdown\n${body}\n\`\`\`\`\`\n\n## MR 2\n\nBody without a fence\n`
+      );
+      const unfencedSection = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(unfencedSection.status, 0);
+      assert.ok(
+        JSON.parse(unfencedSection.stdout.trim()).errors.some((e: { error: string }) =>
+          /outside a fenced markdown body/.test(e.error)
+        )
+      );
+      writeFileSync(
+        file,
+        `## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n\nStray prose before fence\n\`\`\`\`\`markdown\n${body}\n\`\`\`\`\`\n`
+      );
+      const strayBefore = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(strayBefore.status, 0);
+      writeFileSync(
+        file,
+        `## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n\n\`\`\`\`\`markdown\n${body}\n\`\`\`\`\`\n\nStray prose after fence\n`
+      );
+      const strayAfter = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(strayAfter.status, 0);
+      writeFileSync(
+        file,
+        '## MR 1\n\n**Заголовок:** PROJ-1: Добавлен параметр API для вызова create\n**Jira:** PROJ-1\n'
+      );
+      const metadataOnly = runPlan(['--validate-description', file]);
+      assert.notStrictEqual(metadataOnly.status, 0);
       const missing = runPlan(['--validate-description', join(dir, 'missing.md')]);
       assert.notStrictEqual(missing.status, 0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('validates MR title: Jira key, actual what+why, no commit-copy/generic/live data', async () => {
+    const { validateDescriptionTitle } = await import('./inbox-review-plan.cmd.ts');
+    assert.deepStrictEqual(
+      validateDescriptionTitle('PROJ-12: Добавлен кэш сессий для ускорения повторного входа', [
+        'PROJ-12',
+      ]),
+      []
+    );
+    assert.ok(
+      validateDescriptionTitle('PROJ-12: Добавлен кэш сессий для ускорения повторного входа', [
+        'PROJ-99',
+      ]).some((e) => /linked Jira key/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('PROJ-1: feat(cache): add session cache', ['PROJ-1']).some((e) =>
+        /raw commit message/.test(e)
+      )
+    );
+    assert.ok(
+      validateDescriptionTitle('WIP: add session cache', []).some((e) => /generic/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Update session cache flow', []).some((e) => /generic/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Кэш сессий (Состояние: готов)', []).some((e) => /live-UI/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Add session cache in cache.ts and session.ts', []).some((e) =>
+        /lists files/.test(e)
+      )
+    );
+    assert.deepStrictEqual(
+      validateDescriptionTitle('Миграция на Node.js 22 с обновлением рантайма', []),
+      []
+    );
+    assert.deepStrictEqual(validateDescriptionTitle('Add cache for Next.js App Router', []), []);
+    assert.deepStrictEqual(
+      validateDescriptionTitle('Поддержка Node.js и Next.js в сборке', []),
+      []
+    );
+    assert.deepStrictEqual(validateDescriptionTitle('Alpine.js и Ember.js в одном билде', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('Fix crash when session expires', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('Перевод подписи на SHA-256 для API', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('ISO-8601 timestamp parsing added', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('Поддержка ARM-64 в сборке', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('Поддержка TCP-443 для соединений', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('Поддержка X86-64 в сборке', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('CSS-3 анимации добавлены', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('HTML-5 разметка добавлена', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('ES-2024 поддержка', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('RSA-4096 подпись', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('SSH-22 доступ', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('p5.js creative coding support', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('CSS-3: анимации добавлены', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('HTML-5: разметка добавлена', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('ES-2024: поддержка', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('RSA-4096: подпись', []), []);
+    assert.deepStrictEqual(validateDescriptionTitle('SSH-22: доступ', []), []);
+    assert.deepStrictEqual(
+      validateDescriptionTitle('Переход в Node.js 22 с обновлением рантайма', []),
+      []
+    );
+    assert.deepStrictEqual(
+      validateDescriptionTitle('Build in Node.js 22 for faster startup', []),
+      []
+    );
+    assert.deepStrictEqual(validateDescriptionTitle('Работа из Node.js 22 без полифилов', []), []);
+    assert.ok(
+      validateDescriptionTitle('Add cache.js support', []).some((e) => /lists files/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Add Cache.js support', []).some((e) => /lists files/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Add cache2.js support', []).some((e) => /lists files/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Add session cache in cache.js', []).some((e) =>
+        /lists files/.test(e)
+      )
+    );
+    assert.ok(
+      validateDescriptionTitle('Add schema.sql for users', []).some((e) => /lists files/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Add schema.tf for infra', []).some((e) => /lists files/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Add controller.lua support', []).some((e) => /lists files/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('Обновлён component.vue для формы', []).some((e) =>
+        /lists files/.test(e)
+      )
+    );
+    assert.ok(
+      validateDescriptionTitle('Кэш сессий PROJ-9', []).some((e) => /contains Jira key/.test(e))
+    );
+    assert.ok(
+      validateDescriptionTitle('PROJ-1: Кэш и PROJ-2: сессии', ['PROJ-1']).some((e) =>
+        /undeclared Jira key/.test(e)
+      )
+    );
+    assert.ok(
+      validateDescriptionTitle('PROJ-9: Добавлен кэш сессий после рестарта', []).some((e) =>
+        /no linked Jira task/.test(e)
+      )
+    );
+    assert.ok(
+      validateDescriptionTitle('Исправлен кэш сессий после рестарта', ['PROJ-12']).some((e) =>
+        /linked Jira key/.test(e)
+      )
+    );
   });
 });

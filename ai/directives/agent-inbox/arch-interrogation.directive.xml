@@ -725,19 +725,22 @@
        included). Do not replace the report with a short digest. The ONLY difference is finalization:
        after the mandatory Discussion gate (`AX_DISCUSSION_FIRST`, both roles), author hands only
        confirmed findings/resolved questions to the development agent and applies validated
-       descriptions; reviewer posts confirmed findings to GitLab and reports a stale description in
-       the author DM. Unresolved H/Q points stay in `## Точки обсуждения`, not in handoff.
+       descriptions and titles; reviewer posts confirmed findings to GitLab and reports a stale
+       description/title/missing linked Jira key in the author DM. Unresolved H/Q points stay in `## Точки обсуждения`, not in handoff.
     2. Write `<reportsDir>/handoff/&lt;ref&gt;/{findings,response,descriptions}.md` only after the
        Discussion gate records «к действиям» in `## Решения обсуждения`; findings ↔ response
        cross-linked both ways. Round-based: an existing round is RESUMED, a new one is APPENDED —
        findings grow, statuses change only via the status-history table, the dev agent appends its
        answer as a new round. IDs are permanent, history is never rewritten.
-    3. Descriptions are durable product/engineering documents validated by
-       `inbox-review-plan --validate-description` before applying (`author-handoff IX_DescriptionRewrite`).
+    3. Descriptions are durable product/engineering documents WITH actualized titles, validated
+       together by `inbox-review-plan --validate-description` before applying
+       (`author-handoff IX_DescriptionRewrite`, `AX_MR_TITLE_ACTUAL`); apply title and description
+       in one `vcs-mr-edit --title … --description …` call.
     4. Ask options (Actions Ask, only after Discussion): ☑ передать результаты ревью агенту разработки (только если в `findings.md` есть
        открытые F-ID/действия; если всё закрыто — не предлагать handoff и не печатать
-       review-results block) · ☑ применить описания MR (сразу, без preview; только после
-       `--validate-description`; `--dry-run` только по явной просьбе) · ☐ опубликовать
+       review-results block) · ☑ применить описания и заголовки MR (сразу, без preview; только после
+       `--validate-description`; `--title`+`--description` вместе; body-only только если существующий
+       заголовок уже проходит все критерии `AX_MR_TITLE_ACTUAL`, проверка записана) · ☐ опубликовать
        ответы/реакции per `posting-rules` (`vcs-reply`/`vcs-react` only after consent) · ☐ skip.
        No reviewer comments yet → the self-review feeds `findings.md` the same way. When nothing
        remains, emit the ONE matching `AX_REVIEW_COMPLETION_STATE` token: `⏳ ЖДЁМ РЕВЬЮЕРА` if only
