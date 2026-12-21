@@ -9,8 +9,12 @@ import { extractSection } from './section.ts';
 import { parsePhasesOverview, parsePhaseDetail } from './ticket.ts';
 import { isTicket, ticketRef, type TicketRef } from './check.ts';
 import { parsePhaseHandoffs, parseHandoffArtifacts } from './execution-log.ts';
-import { readHeadContent } from '../common/changed-files.ts';
 import { looksLikeTaskId } from './task-id.ts';
+import {
+  collectDeclaredDeletionClaims,
+  readDeletedBaseline,
+  type DeclaredDeletionClaim,
+} from './deletion-claims.ts';
 
 // A v2 ticket filename: `<name>.task.<ID>.md` — `<name>` is the scope or module name that also
 // names the owning spec file (`<name>.spec.md`), same directory (AX_TASK_RESOLUTION's own convention).
@@ -184,12 +188,14 @@ type TicketReviewPathSelection = {
   deletedPhaseIds?: readonly string[];
   /** @purpose Completed prior phases whose structured Handoff artifacts must be proven. */
   handoffPhaseIds: readonly string[];
+  /** @purpose Repo-relative (or absolute) selected ticket path; lets a ticket's own current-phase Deleted Files never excuse its own missing Target. */
+  ticket?: string;
 };
 
 /**
  * @purpose Validate one selected ticket's Target/Deleted/Handoff review evidence.
- * @invariant Exact paths only; lexical and canonical containment agree; missing paths require a
- *   Deleted Files declaration plus a readable HEAD baseline.
+ * @invariant Exact paths only. A missing Target is excused only by another phase/ticket `Deleted Files`
+ *   claim with a tracked baseline, never its own phase; Deleted Files need a tracked baseline.
  * @param root Absolute repository root.
  * @param content Selected ticket markdown from the corpus snapshot.
  * @param [selection] Exact current/prior phase slice; omitted means the whole ticket for group review.
@@ -224,22 +230,50 @@ export function validateTicketReviewPaths(
     .filter((phase) => selectedPhaseIds.has(phase.id))
     .flatMap((phase) => {
       const section = extractSection(content, `PHASE_${phase.id}`);
-      return section.status === 'ok' ? [parsePhaseDetail(section.content)] : [];
+      return section.status === 'ok'
+        ? [{ phaseId: phase.id, detail: parsePhaseDetail(section.content) }]
+        : [];
     });
   const deletedPhaseIds = new Set(selection?.deletedPhaseIds ?? selectedPhaseIds);
   const deletedPhaseDetails = phases
     .filter((phase) => deletedPhaseIds.has(phase.id))
     .flatMap((phase) => {
       const section = extractSection(content, `PHASE_${phase.id}`);
-      return section.status === 'ok' ? [parsePhaseDetail(section.content)] : [];
+      return section.status === 'ok'
+        ? [{ phaseId: phase.id, detail: parsePhaseDetail(section.content) }]
+        : [];
     });
-  for (const detail of [...phaseDetails, ...deletedPhaseDetails]) {
+  for (const { detail } of [...phaseDetails, ...deletedPhaseDetails]) {
     if (detail.pathIssues?.length)
       return { ok: false, path: 'Target/Deleted Files', detail: detail.pathIssues.join('; ') };
   }
+  const selectedTicket =
+    selection?.ticket === undefined ? null : (repoPath(root, selection.ticket) ?? selection.ticket);
+  let claims: readonly DeclaredDeletionClaim[] | null = null;
+  const baselineCache = new Map<string, boolean>();
+  const hasTrackedBaseline = (path: string): boolean => {
+    let known = baselineCache.get(path);
+    if (known === undefined) {
+      known = readDeletedBaseline(root, path).status === 'ok';
+      baselineCache.set(path, known);
+    }
+    return known;
+  };
+  // A declared deletion explains a missing Target only when the claim is not this ticket's own
+  // current phase and the path has a tracked baseline (never a fabricated or self-excusing claim).
+  const excusedTargetDeletion = (path: string, targetPhase: string): boolean => {
+    if (!hasTrackedBaseline(path)) return false;
+    claims ??= collectDeclaredDeletionClaims(root);
+    return claims.some(
+      (claim) =>
+        claim.path === path &&
+        !(selectedTicket !== null && claim.ticket === selectedTicket && claim.phase === targetPhase)
+    );
+  };
   const targets: string[] = [];
   const createTargets: string[] = [];
-  for (const detail of phaseDetails) {
+  const externallyDeleted: string[] = [];
+  for (const { phaseId, detail } of phaseDetails) {
     for (const raw of detail.targetFiles) {
       let validated = existingReviewPath(root, raw, true);
       let createTarget = false;
@@ -250,6 +284,17 @@ export function validateTicketReviewPaths(
       ) {
         validated = existingReviewPath(root, raw, false);
         createTarget = validated.ok;
+      } else if (
+        !validated.ok &&
+        validated.detail === 'path is missing' &&
+        selection?.targetExpectation !== 'dispatch'
+      ) {
+        const lexical = existingReviewPath(root, raw, false);
+        if (lexical.ok && excusedTargetDeletion(lexical.relative, phaseId)) {
+          if (!externallyDeleted.includes(lexical.relative))
+            externallyDeleted.push(lexical.relative);
+          continue;
+        }
       }
       if (!validated.ok) return { ok: false, path: raw, detail: `Target File ${validated.detail}` };
       if (!targets.includes(validated.relative)) targets.push(validated.relative);
@@ -259,10 +304,10 @@ export function validateTicketReviewPaths(
     }
   }
 
-  const deleted: string[] = [];
-  const currentDeletions = new Set(phaseDetails.flatMap((detail) => detail.deletedFiles));
+  const deleted: string[] = [...externallyDeleted];
+  const currentDeletions = new Set(phaseDetails.flatMap(({ detail }) => detail.deletedFiles));
   const deletedClaims: string[] = [];
-  for (const detail of deletedPhaseDetails) {
+  for (const { detail } of deletedPhaseDetails) {
     for (const file of detail.deletedFiles) {
       if (!deletedClaims.includes(file)) deletedClaims.push(file);
     }
@@ -282,11 +327,11 @@ export function validateTicketReviewPaths(
       if (!existing.ok && existing.detail !== 'path is missing')
         return { ok: false, path: raw, detail: `Deleted File ${existing.detail}` };
     }
-    const baseline = readHeadContent(root, inspected.relative);
+    const baseline = readDeletedBaseline(root, inspected.relative);
     if (baseline.status !== 'ok') {
       const detail =
         baseline.status === 'error'
-          ? `Deleted File VCS baseline failed (${baseline.operation}, exit ${baseline.exitCode ?? 'spawn'}): ${baseline.stderr || 'no stderr'}`
+          ? `Deleted File VCS baseline failed (${baseline.detail})`
           : 'Deleted File has no tracked HEAD baseline';
       return { ok: false, path: raw, detail };
     }

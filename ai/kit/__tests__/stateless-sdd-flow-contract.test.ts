@@ -152,6 +152,19 @@ describe('two artifact approval boundaries', () => {
     assert.doesNotMatch(marker, /git hash-object|content fingerprint|blob OID|\.json/);
   });
 
+  it('represents delegated approvals distinctly from manual approved markers and bounds them', () => {
+    const marker = read('ai', 'kit', 'contract', 'process', 'artifact-approval-marker.xml');
+    const flow = read('ai', 'kit', 'contract', 'process', 'artifact-approval-flow.xml');
+    assert.match(marker, /Operator decision:\*\* delegated — <DELEGATION-ID>/);
+    assert.match(marker, /distinct from `Operator decision: approved` and never rewritten as it/);
+    assert.match(marker, /specs\/DELEGATION\.md/);
+    assert.match(marker, /inside its `Scope`/);
+    assert.match(marker, /independent\s+review is current/);
+    assert.match(marker, /semantic edit[\s\S]*resets/);
+    assert.match(flow, /specs\/DELEGATION\.md/);
+    assert.match(flow, /never replaces independent review, audit, receipts, BDD, coverage, pre-commit\s+or DoD/);
+  });
+
   it('reviews actual specifications independently before operator approval #1', () => {
     const review = read('ai', 'kit', 'templates', 'sdd-v2', 'review-lifecycle.directive.hbs');
     const freezeAt = review.indexOf('STEP_1_FREEZE_TARGET');

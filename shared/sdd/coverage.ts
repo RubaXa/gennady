@@ -42,6 +42,9 @@ function diagnoseRow(
   const strict = input.stage === 'phase-exit' || input.stage === 'audit';
   const deletion = targets.some((target) => target.operation === 'delete');
   const write = targets.some((target) => target.operation === 'write');
+  // A declared, history-backed deletion (another ticket or a later phase) explains absence without
+  // turning the row into an error; write+delete conflicts among selected claims stay errors below.
+  const explainedDeletion = deletion || (input.declaredDeletions?.has(path) ?? false);
   const owners = ordered(claim.owners);
   if (!claim.mapped && !deletion && write && input.stage === 'preflight')
     add(
@@ -61,8 +64,8 @@ function diagnoseRow(
     add('OBSERVATION_MISSING', 'Adapter supplied no observation for declared path');
   else if (observed.state === 'unsafe')
     add('UNSAFE_PATH', 'Adapter could not prove a safe regular-file path');
-  else if (deletion && observed.state === 'missing') {
-    // An explicit tombstone explains absence; a missing file alone does not.
+  else if (explainedDeletion && observed.state === 'missing') {
+    // An explicit tombstone or a declared deletion explains absence; a missing file alone does not.
   } else if (observed.state === 'missing') {
     if ((observed.previousSpecIds?.length ?? 0) > 0)
       add(
@@ -113,7 +116,7 @@ function diagnoseRow(
         ? 'invalid'
         : findings.length > 0
           ? 'pending'
-          : deletion && observed?.state === 'missing'
+          : explainedDeletion && observed?.state === 'missing'
             ? 'deleted'
             : 'consistent',
     },

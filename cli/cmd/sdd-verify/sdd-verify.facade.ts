@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import { relative } from 'node:path';
 import { validateTicketReviewPaths } from '../../../shared/sdd/audit-group.ts';
+import { approvalExecutionIssue } from '../../../shared/sdd/delegation.ts';
 import { sddCoverageIssue } from '../../../shared/sdd/coverage-repository.ts';
 import { extractSection } from '../../../shared/sdd/section.ts';
 import { parsePhaseDetail, parsePhasesOverview } from '../../../shared/sdd/ticket.ts';
@@ -80,6 +81,13 @@ export async function runSddVerifyFacade(
     return failure('ticket has no unique readable EXECUTION_LOG');
   }
 
+  // Autonomous-mode boundary: a ticket may execute only under a current manual approval or a
+  // delegated approval that is active, in scope, reviewed and unchanged since its approval commit.
+  const approvalIssue = approvalExecutionIssue(canonicalRoot, resolved.path);
+  if (approvalIssue !== null) {
+    return failure(`approval gate: ${approvalIssue}`);
+  }
+
   try {
     return await runWithSddAttemptJournal({
       root: canonicalRoot,
@@ -104,6 +112,7 @@ export async function runSddVerifyFacade(
           targetExpectation: 'existing',
           deletedPhaseIds: phases.slice(0, phaseIndex + 1).map((candidate) => candidate.id),
           handoffPhaseIds: [],
+          ticket: relative(canonicalRoot, resolved.path).split('\\').join('/'),
         });
         if (!paths.ok) {
           return failure(

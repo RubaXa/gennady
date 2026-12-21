@@ -670,6 +670,24 @@ export function phaseEvidenceError(detail: string): TaskOutcome {
 }
 
 /**
+ * @purpose Build the actionable approval-gate refusal for a phase dispatch (autonomous-mode boundary).
+ * @param detail Approval-gate diagnosis from `approvalExecutionIssue`.
+ * @returns Actionable failure naming the pending/stale/out-of-scope approval and the operator fallback.
+ */
+export function approvalNotReadyError(detail: string): TaskOutcome {
+  return {
+    ok: false,
+    code: ERR_CLI_SDD_TASK_PHASE_EVIDENCE,
+    exitCode: 1,
+    message: [
+      `[sdd-task] ${ERR_CLI_SDD_TASK_PHASE_EVIDENCE}`,
+      `  problem: approval gate: ${detail}`,
+      '  fix: complete the current independent review and record an effective manual or delegated approval (`sdd-state` shows approval state); out-of-scope, revoked, expired or stale delegation returns to the operator.',
+    ].join('\n'),
+  };
+}
+
+/**
  * @purpose Refuse a partial execution map or GATE_QUEUE derived from an unreadable ticket corpus.
  * @param root Selected project root whose corpus is incomplete.
  * @param detail Exact failed corpus observation.

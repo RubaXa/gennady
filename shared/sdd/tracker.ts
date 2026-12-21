@@ -108,20 +108,23 @@ export type TrackerRow = {
 };
 
 /**
- * @purpose Locate the tracker table header carrying both `Task-ID` and `Status` columns.
+ * @purpose Locate the tracker table header carrying both `Task-ID` and `Status` columns (plus the
+ *   optional process `Reopens` column).
  * @param lines The index file split into lines.
- * @returns The header row index + the two column indices, or null when no such table exists.
+ * @returns The header row index + the column indices (`reopensCol` is -1 when absent), or null when
+ *   no Task-ID/Status table exists.
  */
 function findTaskStatusHeader(
   lines: string[]
-): { headerIdx: number; idCol: number; statusCol: number } | null {
+): { headerIdx: number; idCol: number; statusCol: number; reopensCol: number } | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line === undefined || !line.trimStart().startsWith('|')) continue;
     const cells = contentCells(line).map((c) => c.toLowerCase());
     const idCol = cells.indexOf('task-id');
     const statusCol = cells.indexOf('status');
-    if (idCol !== -1 && statusCol !== -1) return { headerIdx: i, idCol, statusCol };
+    if (idCol !== -1 && statusCol !== -1)
+      return { headerIdx: i, idCol, statusCol, reopensCol: cells.indexOf('reopens') };
   }
   return null;
 }
@@ -211,11 +214,14 @@ function maskColumns(
  *   Task-ID/title/dependency/link cells and all other text remain byte-identical. No filesystem I/O.
  * @param content Full index markdown.
  * @param [resolveRows] Explicit readable linked-tracker context; absent context grants no rollup mask.
+ * @param [options] `reopens: true` also masks the process `Reopens` count column of tracker rows
+ *   (callers that compare plan semantics across a reopen/closure cycle; default keeps it raw).
  * @returns Text with only proven derived bookkeeping replaced by placeholders.
  */
 export function maskTrackerBookkeeping(
   content: string,
-  resolveRows: (indexLink: string) => readonly TrackerRow[] | null = () => null
+  resolveRows: (indexLink: string) => readonly TrackerRow[] | null = () => null,
+  options: { readonly reopens?: boolean } = {}
 ): string {
   const lines = content.split('\n');
   const status = findTaskStatusHeader(lines);
@@ -223,7 +229,12 @@ export function maskTrackerBookkeeping(
     maskColumns(
       lines,
       status.headerIdx,
-      [{ column: status.statusCol, token: '<STATUS>' }],
+      [
+        { column: status.statusCol, token: '<STATUS>' },
+        ...(options.reopens === true && status.reopensCol !== -1
+          ? [{ column: status.reopensCol, token: '<REOPENS>' }]
+          : []),
+      ],
       (cells) => cellText(cells[status.idCol] ?? '') !== ''
     );
   const rollup = findRollupHeader(lines);

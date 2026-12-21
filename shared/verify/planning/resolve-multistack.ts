@@ -36,7 +36,12 @@ import type { VerifyScope } from '../model/verify-context.type.ts';
 import type { MultistackVerifyPlan } from '../model/verify-multistack.type.ts';
 import type { VerifyPreset } from '../model/verify-preset.type.ts';
 import type { VerifyReadiness } from '../model/verify-readiness.type.ts';
-import { loadStackConfig, targetStackPipelineIssue } from '../stack-config.ts';
+import {
+  gateInScope,
+  loadStackConfig,
+  pluginConfigOf,
+  targetStackPipelineIssue,
+} from '../stack-config.ts';
 import { detectTargetStacks } from '../stack-detection.ts';
 import {
   BUILTIN_GATE_IDS,
@@ -288,6 +293,19 @@ function rootConfigInScope(scope: VerifyScope): boolean {
   return scope.files.some((file) => file === 'gennady.yaml' || file === '.gennadyrc');
 }
 
+/**
+ * @purpose Whether anystack participates in the given scope.
+ * @invariant `stack.anystack.scope` globs narrow files-scope participation, including a
+ *   files-scope that contains a root config file; unset/empty keeps legacy always-affects, and a
+ *   scope without a file signal (`mode: all`, empty files) always includes anystack.
+ */
+function anystackScopeAllows(config: StackConfig | null, scope: VerifyScope): boolean {
+  const patterns = pluginConfigOf(config, 'anystack')?.scope;
+  if (patterns === undefined || patterns.length === 0) return true;
+  if (scope.mode === 'all' || scope.files.length === 0) return true;
+  return gateInScope(patterns, scope.files);
+}
+
 function nodeRepairTarget(file: string): boolean {
   return /\.[cm]?[jt]sx?$/.test(file);
 }
@@ -459,9 +477,16 @@ export function resolveProjectSddVerifySelector(
   if (stackLoad.errors[0] !== undefined) stackConfigError(stackLoad.errors[0]);
   const globalScope = scope.mode === 'all' || scope.files.length === 0 || rootConfigInScope(scope);
   let participating = selected.filter(
-    ({ plugin, detection }) => globalScope || plugin.target?.affectsScope(detection, scope) === true
+    ({ plugin, detection }) =>
+      (plugin.id !== 'anystack' || anystackScopeAllows(stackLoad.config, scope)) &&
+      (globalScope || plugin.target?.affectsScope(detection, scope) === true)
   );
-  if (participating.length === 0 && scope.files.length > 0 && stackLoad.config?.use === undefined) {
+  if (
+    participating.length === 0 &&
+    scope.files.length > 0 &&
+    stackLoad.config?.use === undefined &&
+    anystackScopeAllows(stackLoad.config, scope)
+  ) {
     const fallback = allDetected.find((entry) => entry.plugin.id === anystackPlugin.id);
     if (
       fallback !== undefined &&
@@ -556,13 +581,16 @@ export function resolveMultistackVerifyPlan(
   if (stackLoad.errors[0] !== undefined) stackConfigError(stackLoad.errors[0]);
   const globalScope = rootConfigInScope(scope);
   const initiallyAffected = selected.filter(
-    ({ plugin, detection }) => globalScope || plugin.target?.affectsScope(detection, scope) === true
+    ({ plugin, detection }) =>
+      (plugin.id !== 'anystack' || anystackScopeAllows(stackLoad.config, scope)) &&
+      (globalScope || plugin.target?.affectsScope(detection, scope) === true)
   );
   if (
     initiallyAffected.length === 0 &&
     scope.mode !== 'all' &&
     scope.files.length > 0 &&
-    stackLoad.config?.use === undefined
+    stackLoad.config?.use === undefined &&
+    anystackScopeAllows(stackLoad.config, scope)
   ) {
     const fallback = allDetected.find((entry) => entry.plugin.id === anystackPlugin.id);
     if (
@@ -585,7 +613,8 @@ export function resolveMultistackVerifyPlan(
     selected
       .filter(
         ({ plugin, detection }) =>
-          globalScope || plugin.target?.affectsScope(detection, scope) === true
+          (plugin.id !== 'anystack' || anystackScopeAllows(stackLoad.config, scope)) &&
+          (globalScope || plugin.target?.affectsScope(detection, scope) === true)
       )
       .map((entry) => entry.plugin.id)
   );

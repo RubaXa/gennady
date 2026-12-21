@@ -56,6 +56,7 @@ import {
   validateTicketTargetClaims,
 } from '../../../shared/sdd/audit-group.ts';
 import { hasValidGroupReceipt } from '../../../shared/sdd/group-receipt.ts';
+import { approvalExecutionIssue } from '../../../shared/sdd/delegation.ts';
 import { getChangedFiles } from '../../../shared/common/changed-files.ts';
 import { checkPhaseDependencies } from '../../../shared/sdd/phase-dependencies.ts';
 import { validateCurrentSddPhaseAttempt } from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
@@ -86,6 +87,7 @@ import {
   verificationTableError,
   scopeEvidenceError,
   phaseEvidenceError,
+  approvalNotReadyError,
   ticketCorpusError,
   stackUndetectedError,
   badInvocation,
@@ -498,7 +500,15 @@ async function runCommand(rawArgs: string[], projectRoot: string): Promise<TaskO
           ? parseTicketCoveragePolicy(verification.content)
           : { status: 'legacy' as const };
       coverageGates.push({ taskId: r.taskId ?? '(no-id)', ...coverage });
-      const reviewPaths = validateTicketReviewPaths(defaultRoot, groupTicketContent);
+      const groupOverview = extractSection(groupTicketContent, 'PHASES_OVERVIEW');
+      const groupPhases =
+        groupOverview.status === 'ok' ? parsePhasesOverview(groupOverview.content) : [];
+      const reviewPaths = validateTicketReviewPaths(defaultRoot, groupTicketContent, {
+        phaseIds: groupPhases.map((phase) => phase.id),
+        targetExpectation: 'existing',
+        handoffPhaseIds: [],
+        ticket: relative(defaultRoot, r.file).split('\\').join('/'),
+      });
       if (!reviewPaths.ok)
         return scopeEvidenceError(
           `${relative(defaultRoot, r.file)} declares invalid path \`${reviewPaths.path}\`: ${reviewPaths.detail}`
@@ -669,12 +679,17 @@ async function runCommand(rawArgs: string[], projectRoot: string): Promise<TaskO
     if (!phases.some((phase) => phase.id === phaseId)) {
       return withResolutionLine(phaseNotFound(phaseId, phases), resolutionLine);
     }
+    // Autonomous-mode boundary: dispatch only under a current manual or valid delegated approval.
+    const approvalIssue = approvalExecutionIssue(root, resolved.path);
+    if (approvalIssue !== null)
+      return withResolutionLine(approvalNotReadyError(approvalIssue), resolutionLine);
     const phaseIndex = phases.findIndex((phase) => phase.id === phaseId);
     const phasePaths = validateTicketReviewPaths(root, content, {
       phaseIds: [phaseId],
       targetExpectation: 'dispatch',
       deletedPhaseIds: phases.slice(0, phaseIndex + 1).map((phase) => phase.id),
       handoffPhaseIds: phases.slice(0, phaseIndex).map((phase) => phase.id),
+      ticket: relative(root, resolved.path).split('\\').join('/'),
     });
     if (!phasePaths.ok) {
       return phaseEvidenceError(

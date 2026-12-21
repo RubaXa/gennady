@@ -19,6 +19,8 @@ import { parsePhaseDetail, parsePhasesOverview } from '../ticket.ts';
 import { decisionReferenceIssue, parseDeviationRecords } from '../deviation.ts';
 import { GROUP_RECEIPT_MARKER, isGroupReceipt } from '../group-receipt.ts';
 import { maskTrackerBookkeeping, parseTrackerRows, type TrackerRow } from '../tracker.ts';
+import { parseHandoffPayload } from '../execution-log.ts';
+import { nextMarkdownFence, type MarkdownFence } from '../markdown-fence.ts';
 
 const ATTEMPT_SCHEMA = 'gennady.sdd-verify-attempt.v1';
 const LOCK_SCHEMA = 'gennady.sdd-verify-attempt-lock.v1';
@@ -440,6 +442,171 @@ function specWithoutGroupReceipts(content: Buffer): Buffer {
   return Buffer.from(`${source.replace(/\s*$/, '')}\n`);
 }
 
+/** @purpose Whether a repository path is a V2 SDD ticket filename (`<name>.task.<ID>.md`). */
+function isSddTicketFile(file: string): boolean {
+  return /(?:^|\/)[^/]+\.task\.[^/]+\.md$/.test(file);
+}
+
+/** @purpose Well-formed legacy phase-receipt evidence block (`<!--SDD_PHASE_RECEIPT:P1-->…`). */
+const LEGACY_PHASE_RECEIPT_BLOCK_RE =
+  /^<!--SDD_PHASE_RECEIPT:(P[0-9]+)-->\r?\n```json\r?\n([\s\S]*?)\r?\n```\r?\n<!--\/SDD_PHASE_RECEIPT:\1-->\r?\n?/gm;
+
+/**
+ * @purpose Drop only well-formed verification-owned legacy phase-receipt blocks; malformed evidence stays visible.
+ * @param source Ticket or Execution Log text.
+ * @returns Text without valid receipt blocks, or null when receipt bookkeeping is malformed (fail closed).
+ */
+function stripLegacyPhaseReceiptBlocks(source: string): string | null {
+  const opens = source.split('<!--SDD_PHASE_RECEIPT:').length - 1;
+  const closes = source.split('<!--/SDD_PHASE_RECEIPT:').length - 1;
+  if (opens === 0 && closes === 0) return source;
+  let matched = 0;
+  let valid = true;
+  const stripped = source.replace(
+    LEGACY_PHASE_RECEIPT_BLOCK_RE,
+    (_block: string, phase: string, body: string) => {
+      matched++;
+      try {
+        const parsed = JSON.parse(body) as { schema?: unknown; phase?: unknown };
+        if (parsed.schema !== 1 || parsed.phase !== phase) valid = false;
+      } catch {
+        valid = false;
+      }
+      return '';
+    }
+  );
+  return valid && opens === matched && closes === matched ? stripped : null;
+}
+
+/** @purpose Typed Handoff records are flow bookkeeping (`sdd-log complete` fills the skeleton). */
+const FOREIGN_HANDOFF_PREFIX_RE = /^\*\*Handoff\s*→\*\*\s*/;
+const FOREIGN_ROUND_HEADING_RE = /^###\s+Round\s+\d+\b/;
+const FOREIGN_PHASE_HEADING_RE = /^####\s+P[0-9]+\b/;
+const FOREIGN_ROUND_CLOSE_RE = /^####\s+Round\s+close\b/;
+const FOREIGN_DONE_LINE_RE = /^-\s*\[[ x]\]\s*`[^`]+`\s*DONE\s*$/;
+
+/**
+ * @purpose Normalize the CLI-owned skeleton of another ticket's Execution Log; keep human event lines visible.
+ * @invariant Round/phase/close headings, DONE lines, typed Handoff payloads and legacy receipts are flow
+ *   bookkeeping (`sdd-verify`, `sdd-log round|phase|complete|close|handoff`); event lines and any non-canonical
+ *   text stay identity-bearing. Blank lines outside fences/comments are not semantic.
+ * @param body Extracted EXECUTION_LOG body.
+ * @returns Normalized body text (possibly empty).
+ */
+function normalizedForeignExecutionLog(body: string): string {
+  const withoutReceipts = stripLegacyPhaseReceiptBlocks(body);
+  if (withoutReceipts === null)
+    throw new Error('SDD_VERIFY_ATTEMPT_CORRUPT: malformed legacy phase receipt');
+  const kept: string[] = [];
+  let fence: MarkdownFence | null = null;
+  let comment = false;
+  for (const raw of withoutReceipts.split('\n')) {
+    if (comment) {
+      kept.push(raw);
+      if (raw.includes('-->')) comment = false;
+      continue;
+    }
+    const wasInFence = fence !== null;
+    fence = nextMarkdownFence(raw, fence);
+    if (wasInFence || fence !== null) {
+      kept.push(raw);
+      continue;
+    }
+    if (/^\s*<!--/.test(raw)) {
+      kept.push(raw);
+      if (!raw.includes('-->')) comment = true;
+      continue;
+    }
+    const trimmed = raw.trim();
+    if (trimmed === '') continue;
+    if (
+      FOREIGN_ROUND_HEADING_RE.test(trimmed) ||
+      FOREIGN_PHASE_HEADING_RE.test(trimmed) ||
+      FOREIGN_ROUND_CLOSE_RE.test(trimmed)
+    )
+      continue;
+    if (FOREIGN_DONE_LINE_RE.test(trimmed)) continue;
+    if (FOREIGN_HANDOFF_PREFIX_RE.test(trimmed)) {
+      const payload = trimmed.replace(FOREIGN_HANDOFF_PREFIX_RE, '');
+      // A typed Handoff record is flow bookkeeping: its payload is the phase-close handoff and
+      // changes on `sdd-log complete`; non-canonical handoff-like prose stays visible.
+      if (parseHandoffPayload(payload) !== null) continue;
+    }
+    kept.push(raw);
+  }
+  return kept.join('\n');
+}
+
+/** @purpose Process-history headings whose bodies are append-only audit/review receipts, not product semantics. */
+const FOREIGN_PROCESS_HISTORY_HEADINGS = new Set(['audit rounds', 'review rounds']);
+
+/**
+ * @purpose Drop append-only `## Audit Rounds` / `## Review Rounds` history from another ticket's freshness bytes.
+ * @invariant Only exact level-2 headings outside fences are recognized; an unclosed or malformed section stays visible.
+ * @param source Ticket markdown.
+ * @returns Text without the recognized process-history sections.
+ */
+function stripForeignProcessHistory(source: string): string {
+  const out: string[] = [];
+  let fence: MarkdownFence | null = null;
+  let skippingLevel = 0;
+  for (const raw of source.split('\n')) {
+    const wasInFence = fence !== null;
+    fence = nextMarkdownFence(raw, fence);
+    if (wasInFence || fence !== null) {
+      if (skippingLevel === 0) out.push(raw);
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(raw);
+    if (skippingLevel > 0) {
+      if (!heading || heading[1]!.length > skippingLevel) continue;
+      skippingLevel = 0;
+    }
+    if (
+      heading &&
+      heading[1]!.length === 2 &&
+      FOREIGN_PROCESS_HISTORY_HEADINGS.has(heading[2]!.trim().toLowerCase())
+    ) {
+      skippingLevel = 2;
+      continue;
+    }
+    out.push(raw);
+  }
+  return out.join('\n');
+}
+
+/**
+ * @purpose Exclude verification/process-owned state from another ticket's freshness identity without hiding semantics.
+ * @invariant BDD, TEST_COVERAGE, phase declarations, decisions, META non-status fields, event lines and
+ *   non-canonical text remain identity-bearing; malformed bookkeeping fails closed by returning raw bytes.
+ * @param content Raw foreign ticket bytes.
+ * @returns Bytes that change only when the foreign ticket's semantic content changes.
+ */
+function normalizedForeignTicketForFreshness(content: Buffer): Buffer {
+  try {
+    const withoutJournal = withoutAttemptJournal(content).toString('utf8');
+    let source = stripForeignProcessHistory(withoutJournal);
+    source = normalizedSection(source, 'EXECUTION_LOG', (body) =>
+      normalizedForeignExecutionLog(body)
+    );
+    source = normalizedSection(source, 'PHASES_OVERVIEW', (body) =>
+      body
+        .split('\n')
+        .map((line) =>
+          line.trimStart().startsWith('|') ? line.replace(/\[[ x~]\]/g, '[?]') : line
+        )
+        .join('\n')
+    );
+    source = normalizedSection(source, 'META', (body) =>
+      body.replace(/(\*\*Status:\*\*\s*)\[[^\]]\]\s*[A-Z_]+/g, '$1[?] <STATE>')
+    );
+    return specWithoutGroupReceipts(Buffer.from(source));
+  } catch {
+    // Malformed or ambiguous flow bookkeeping is never silently normalized: raw bytes stay visible.
+    return content;
+  }
+}
+
 /**
  * @purpose Normalize one file's bytes for the phase freshness digest.
  * @param root Canonical project root used for explicit bookkeeping derivation context.
@@ -459,6 +626,7 @@ function freshnessBytes(
   digestPaths: ReadonlySet<string>
 ): Buffer {
   if (file === ticketRelative) return normalizedTicketForFreshness(content, sddPhase);
+  if (isSddTicketFile(file)) return normalizedForeignTicketForFreshness(content);
   const kind = flowBookkeepingKind(file);
   if (kind === 'task-index')
     return normalizedTaskIndexForFreshness(root, file, content, digestPaths);
@@ -550,13 +718,27 @@ function isScratchPayloadPath(file: string): boolean {
 }
 
 /**
+ * @purpose Normalize filesystem mode bits so freshness is reproducible across clones, umasks and `chmod 0600/0644`.
+ * @invariant Only the Git-tracked executable distinction is identity-bearing for regular files; symlinks and
+ *   non-file entries use constants because their lstat permission bits are platform/umask artefacts.
+ * @param entry `lstat` result for one digest path.
+ * @returns Canonical mode integer (`0644`, `0755`, `0777` for symlinks, `0` otherwise).
+ */
+function normalizedDigestMode(entry: fs.Stats): number {
+  if (entry.isSymbolicLink()) return 0o777;
+  if (entry.isFile()) return (entry.mode & 0o111) !== 0 ? 0o755 : 0o644;
+  return 0;
+}
+
+/**
  * @purpose Bind current product/config/rules bytes with the same journal-independent freshness identity used by Verify attempts.
- * @invariant Flow bookkeeping — tracker status/resolved rollup counts written by `sdd-sync` and well-formed group
- *   receipt blocks — does not stale a phase; every other spec, index and ticket byte stays hashed.
+ * @invariant Flow bookkeeping (tracker rollup/status, group receipts, attempt journal, DONE/Handoff skeleton,
+ *   overview/META status, audit/review history) does not stale a phase; semantic spec/index/ticket bytes stay hashed.
+ * @invariant Non-executable mode bits normalize to `0644`/`0755`; `chmod +x` (a tracked Git bit) stays identity-bearing.
  * @param root Canonical repository root.
  * @param ticketPath Exact phase ticket, whose runner journal and owned completion metadata are normalized.
  * @param sddPhase Phase defining the verified scope and downstream exclusions.
- * @returns Canonical sha256 digest independent of Git staging and durable-journal commits.
+ * @returns Canonical sha256 digest independent of Git staging, durable-journal commits and non-exec bits.
  */
 export function currentSddPhaseWorktreeDigest(
   root: string,
@@ -593,7 +775,7 @@ export function currentSddPhaseWorktreeDigest(
       // when that already-verified tombstone is staged and committed.
       continue;
     }
-    hash.update(`path\0${file}\0${entry.mode}\0`);
+    hash.update(`path\0${file}\0${normalizedDigestMode(entry)}\0`);
     if (entry.isSymbolicLink()) hash.update(fs.readlinkSync(absolute));
     else if (entry.isFile()) {
       hash.update(

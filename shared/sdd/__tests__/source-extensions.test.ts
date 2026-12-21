@@ -4,7 +4,12 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isSddSourceFile, isSddTestFile, sourceEvidenceLevel } from '../source-extensions.ts';
+import {
+  isSddDeclaredArtifact,
+  isSddSourceFile,
+  isSddTestFile,
+  sourceEvidenceLevel,
+} from '../source-extensions.ts';
 
 describe('SDD source extensions', () => {
   it('recognizes Swift production and test fixtures through one registry', () => {
@@ -32,6 +37,28 @@ describe('SDD source extensions', () => {
       assert.strictEqual(sourceEvidenceLevel(path), 'approximate', path);
     }
     assert.strictEqual(sourceEvidenceLevel('README.md'), null);
+  });
+
+  it('treats lockfiles, shell scripts, Swift tooling and plain-text fixtures as declaration-only artifacts, never as source', () => {
+    for (const path of [
+      'xtask/tests/fixtures/purity-hardening/forbidden-dep/Cargo.lock',
+      'xtask/tests/fixtures/purity-hardening/controls/crates/behavior-graph/src/data/sample.txt',
+      'scripts/build-app.sh',
+      'crates/shell-contract/scripts/generate-bindings.sh',
+      'tray-app/demo/scripts/generate-bindings.sh',
+      'tray-app/.swiftformat',
+      'tray-app/Generated/WiseHubCore/wisehub_coreFFI.modulemap',
+    ])
+      assert.strictEqual(isSddDeclaredArtifact(path), true, path);
+    assert.strictEqual(isSddDeclaredArtifact('settings.env'), false);
+    assert.strictEqual(isSddDeclaredArtifact('secret.bin'), false);
+    // `.sh` stays declaration-only: it is not part of the source corpus and never requires a header.
+    assert.strictEqual(isSddSourceFile('scripts/build-app.sh'), false);
+    assert.strictEqual(isSddSourceFile('tray-app/.swiftformat'), false);
+    assert.strictEqual(
+      isSddSourceFile('tray-app/Generated/WiseHubCore/wisehub_coreFFI.modulemap'),
+      false
+    );
   });
 
   it('rejects unsupported lookalikes instead of inferring from basename substrings', () => {

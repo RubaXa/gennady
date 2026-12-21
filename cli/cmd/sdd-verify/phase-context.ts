@@ -2,7 +2,6 @@
 // @spec: CLI-SDD-VERIFY
 // @consumers: sdd-verify/index.ts, tests
 
-import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { inspectRepoPath } from '../../../shared/common/repo-path.ts';
@@ -20,6 +19,10 @@ import { loadStackConfig } from '../../../shared/verify/stack-config.ts';
 import { BUILTIN_GATE_IDS } from '../../../shared/verify/stack-registry.ts';
 import type { StackId } from '../../../shared/verify/verify.types.ts';
 import { ticketRef } from '../../../shared/sdd/check.ts';
+import {
+  legitimateForeignDeletions,
+  readDeletedBaseline,
+} from '../../../shared/sdd/deletion-claims.ts';
 import { matchingTestPhaseIds, parseTestCoverage } from '../../../shared/sdd/bdd-coverage.ts';
 import { extractSection } from '../../../shared/sdd/section.ts';
 import {
@@ -258,31 +261,45 @@ export function resolvePhaseContext(
   if (rawTargets.length === 0 && rawDeleted.length === 0)
     return failure(`phase '${phaseId}' has neither Target Files nor Deleted Files`);
   const targets: string[] = [];
+  const deletedFiles: string[] = [];
+  const ticketRelative = relative(projectRoot, taskPath).split('\\').join('/');
+  let foreignDeletions: ReadonlySet<string> | null = null;
+  const foreign = (): ReadonlySet<string> =>
+    (foreignDeletions ??= legitimateForeignDeletions(
+      projectRoot,
+      ticketRelative,
+      new Set([phaseId])
+    ));
   for (const target of rawTargets) {
     const inspected = inspectRepoPath(projectRoot, target, 'file');
     if (!inspected.ok) {
       const missing = inspected.detail === 'path is missing';
+      // D-2: a Target File deleted by a declared deletion of another ticket/phase is a tombstone of
+      // this re-verified phase, not a missing required output; an undeclared disappearance still fails.
+      if (missing) {
+        const lexical = inspectRepoPath(projectRoot, target, 'potential', 'literal-brackets');
+        if (lexical.ok && foreign().has(lexical.relative)) {
+          if (!deletedFiles.includes(lexical.relative)) deletedFiles.push(lexical.relative);
+          continue;
+        }
+      }
       return failure(
         `Target File ${inspected.detail}: ${target}${missing ? ' (declare an intended removal under Deleted Files instead)' : ''}`
       );
     }
     targets.push(inspected.relative);
   }
-  const deletedFiles: string[] = [];
   for (const deleted of rawDeleted) {
     const inspected = inspectRepoPath(projectRoot, deleted, 'missing', 'literal-brackets');
     if (!inspected.ok) return failure(`Deleted File ${inspected.detail}: ${deleted}`);
-    const tracked = spawnSync(
-      'git',
-      ['--literal-pathspecs', 'ls-files', '--with-tree=HEAD', '-z', '--', inspected.relative],
-      {
-        cwd: projectRoot,
-        encoding: 'utf-8',
-      }
-    );
-    if (tracked.status !== 0 || !(tracked.stdout ?? '').split('\0').includes(inspected.relative))
-      return failure(`Deleted File has no tracked VCS baseline: ${deleted}`);
-    deletedFiles.push(inspected.relative);
+    // D-2: baseline may live in HEAD (uncommitted deletion) or in the newest reachable history commit
+    // where the file still existed (after the deletion commit).
+    const baseline = readDeletedBaseline(projectRoot, inspected.relative);
+    if (baseline.status !== 'ok')
+      return failure(
+        `Deleted File has no tracked VCS baseline: ${deleted}${baseline.status === 'error' ? ` (${baseline.detail})` : ''}`
+      );
+    if (!deletedFiles.includes(inspected.relative)) deletedFiles.push(inspected.relative);
   }
   // V-08b: the one shared stack detection (V-05) this phase's gate plan and readiness both resolve
   // against — an invalid `stack:` section degrades to no config (auto-detect, unnarrowed) here

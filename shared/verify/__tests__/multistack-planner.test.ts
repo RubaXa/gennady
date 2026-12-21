@@ -356,6 +356,81 @@ describe('scope-aware multistack target planner', () => {
     );
   });
 
+  it('scopes anystack participation to stack.anystack.scope globs', () => {
+    withRepo(
+      (root, home) => {
+        const nodeOwned = resolve(root, home, ['src/app.ts']);
+        assert.notStrictEqual(
+          nodeOwned.stacks.find((entry) => entry.plugin === 'anystack')?.participation,
+          'affected',
+          'scope: [Sources/**] must keep anystack out of a node-owned target scope'
+        );
+        assert.ok(
+          nodeOwned.plan.steps.every((step) => step.plugin === 'node'),
+          'an unrelated scope must keep only the owning stack steps'
+        );
+        const scoped = resolve(root, home, ['Sources/App.swift']);
+        assert.strictEqual(
+          scoped.stacks.find((entry) => entry.plugin === 'anystack')?.participation,
+          'affected',
+          'a target file matching stack.anystack.scope must include anystack'
+        );
+        const rootConfig = resolve(root, home, ['gennady.yaml']);
+        assert.notStrictEqual(
+          rootConfig.stacks.find((entry) => entry.plugin === 'anystack')?.participation,
+          'affected',
+          'explicit stack.anystack.scope must narrow even a root-config files-scope'
+        );
+        assert.ok(
+          rootConfig.plan.steps.every((step) => step.plugin === 'node'),
+          'a root-config scope excluded by stack.anystack.scope must keep only the owning stack steps'
+        );
+        const rootConfigAndSwift = resolve(root, home, ['gennady.yaml', 'Sources/App.swift']);
+        assert.strictEqual(
+          rootConfigAndSwift.stacks.find((entry) => entry.plugin === 'anystack')?.participation,
+          'affected',
+          'a root-config scope that also matches stack.anystack.scope must include anystack'
+        );
+      },
+      {
+        markers: 'node-go',
+        yaml: 'stack:\n  use: [node, anystack]\n  anystack:\n    scope: ["Sources/**"]\n',
+      }
+    );
+  });
+
+  it('keeps the always-affects anystack behaviour when stack.anystack.scope is unset', () => {
+    withRepo(
+      (root, home) => {
+        const result = resolve(root, home, ['src/app.ts']);
+        assert.strictEqual(
+          result.stacks.find((entry) => entry.plugin === 'anystack')?.participation,
+          'affected'
+        );
+      },
+      { markers: 'node-go', yaml: 'stack:\n  use: [node, anystack]\n' }
+    );
+  });
+
+  it('rejects a malformed stack.anystack.scope', () => {
+    withRepo(
+      (root, home) => {
+        assert.throws(
+          () => resolve(root, home, ['src/app.ts']),
+          (error: unknown) => {
+            assert.ok(error instanceof VerifyConfigError);
+            assert.strictEqual(error.path, 'stack.anystack.scope');
+            return true;
+          }
+        );
+      },
+      {
+        markers: 'node-go',
+        yaml: 'stack:\n  use: [node, anystack]\n  anystack:\n    scope: "Sources/**"\n',
+      }
+    );
+  });
+
   it('keeps one composed DAG so an explicit cross-plugin dependency pulls closure', () => {
     withRepo(
       (root, home) => {

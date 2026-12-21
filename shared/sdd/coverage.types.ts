@@ -66,6 +66,12 @@ export type CoverageInput = {
   readonly observations: readonly CoverageObservation[];
   /** @purpose Parsed phase identities also prove real no-write phases without inventing targets. */
   readonly phaseContexts?: readonly { readonly task: string; readonly phase: string }[];
+  /**
+   * @purpose History-backed paths declared deleted elsewhere; they explain absence in phase/task
+   *   projections (D-2). Only the adapter populates this from exact declarations with tracked
+   *   Git baselines; the pure core never infers it.
+   */
+  readonly declaredDeletions?: ReadonlySet<string>;
 };
 
 /** @purpose Stable diagnostic identity; pending is visible incompleteness, never successful verification. */

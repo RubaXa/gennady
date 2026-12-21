@@ -253,3 +253,99 @@ describe('writer-owned rollup bookkeeping identity', () => {
     );
   });
 });
+
+describe('closure bookkeeping: Reopens column (opt-in)', () => {
+  const INDEX = [
+    '## Tracker',
+    '| Task-ID | Title | Module | Dependencies | Status | Reopens |',
+    '|---------|-------|--------|--------------|--------|---------|',
+    '| `cli-foo` | Do the foo | core | — | [ ] TODO | — |',
+    '| `cli-bar` | Do the bar | core | cli-foo | [~] IN_PROGRESS | 2 |',
+  ].join('\n');
+
+  it('keeps the Reopens cell raw by default (backward compatible)', () => {
+    const reopened = INDEX.replace('| [ ] TODO | — |', '| [x] DONE | 1 |');
+    assert.deepStrictEqual(
+      maskTrackerBookkeeping(INDEX, () => []),
+      maskTrackerBookkeeping(INDEX, () => [])
+    );
+    assert.notEqual(
+      maskTrackerBookkeeping(INDEX, () => []),
+      maskTrackerBookkeeping(reopened, () => [])
+    );
+    assert.match(
+      maskTrackerBookkeeping(reopened, () => []),
+      /\| <STATUS> \| 1 \|/
+    );
+  });
+
+  it('masks Status and Reopens cells together when enabled, for module and scope layouts', () => {
+    const closed = INDEX.replace('| [ ] TODO | — |', '| [x] DONE | 1 |').replace(
+      '| [~] IN_PROGRESS | 2 |',
+      '| [x] DONE | 3 |'
+    );
+    const masked = maskTrackerBookkeeping(closed, () => [], { reopens: true });
+    assert.equal(
+      masked,
+      maskTrackerBookkeeping(INDEX, () => [], { reopens: true })
+    );
+    assert.match(masked, /\| `cli-foo` \| Do the foo \| core \| — \| <STATUS> \| <REOPENS> \|/);
+    assert.match(
+      masked,
+      /\| `cli-bar` \| Do the bar \| core \| cli-foo \| <STATUS> \| <REOPENS> \|/
+    );
+    // Module tracker (no Module column): Status and Reopens are still located by header.
+    const moduleClosed = MODULE_INDEX.replace('| [ ] TODO | — |', '| [x] DONE | 1 |');
+    const moduleMasked = maskTrackerBookkeeping(moduleClosed, () => [], { reopens: true });
+    assert.equal(
+      moduleMasked,
+      maskTrackerBookkeeping(MODULE_INDEX, () => [], { reopens: true })
+    );
+    assert.match(moduleMasked, /\| cli-foo \| Do the foo \| — \| <STATUS> \| <REOPENS> \|/);
+  });
+
+  it('tolerates an index without a Reopens column (no <REOPENS> placeholder, byte-compatible)', () => {
+    const noReopens = [
+      '## Tracker',
+      '| Task-ID | Title | Dependencies | Status |',
+      '|---------|-------|--------------|--------|',
+      '| cli-foo | Do the foo | — | [ ] TODO |',
+    ].join('\n');
+    const closed = noReopens.replace('[ ] TODO', '[x] DONE');
+    const masked = maskTrackerBookkeeping(noReopens, () => [], { reopens: true });
+    assert.equal(
+      masked,
+      maskTrackerBookkeeping(noReopens, () => [])
+    );
+    assert.equal(
+      maskTrackerBookkeeping(closed, () => [], { reopens: true }),
+      masked
+    );
+    assert.doesNotMatch(masked, /<REOPENS>/);
+  });
+
+  it('still masks rollup Tasks/Done counts but leaves semantic tracker cells raw', () => {
+    const withRollup = `${INDEX}\n\n## Scope Tracker\n| Scope | Type | Index | Tasks | Done |\n|---|---|---|---|---|\n| core | library | [3-tasks](./core.3-tasks.md) | 2 | 0/2 |\n`;
+    const closed = withRollup
+      .replace('| [ ] TODO | — |', '| [x] DONE | 1 |')
+      .replace('| 2 | 0/2 |', '| 2 | 1/2 |');
+    assert.equal(
+      maskTrackerBookkeeping(closed, () => [], { reopens: true }),
+      maskTrackerBookkeeping(withRollup, () => [], { reopens: true })
+    );
+    const retitled = withRollup.replace('Do the foo', 'Do the foo and bar');
+    assert.notEqual(
+      maskTrackerBookkeeping(withRollup, () => [], { reopens: true }),
+      maskTrackerBookkeeping(retitled, () => [], { reopens: true })
+    );
+    const redep = withRollup.replace(
+      '| `cli-foo` | Do the foo | core | — | [ ] TODO | — |',
+      '| `cli-foo` | Do the foo | core | cli-bar | [ ] TODO | — |'
+    );
+    assert.notEqual(redep, withRollup);
+    assert.notEqual(
+      maskTrackerBookkeeping(withRollup, () => [], { reopens: true }),
+      maskTrackerBookkeeping(redep, () => [], { reopens: true })
+    );
+  });
+});

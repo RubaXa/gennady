@@ -334,5 +334,15 @@
     {{> "contract/audit/finding-format"}}
 
     {{> "contract/audit/audit-session-summary-format"}}
+    <Contract id="AUDIT_DELEGATED_APPROVAL">
+      A delegated approval (`Operator decision: delegated — <DELEGATION-ID> (...)`) is an operator
+      decision recorded under `specs/DELEGATION.md`; it does not change this audit's mandate. Audit
+      every artifact the same way, return the same verdict and record the same audit receipt: the
+      delegation scope covers the reviewed artifacts, not the audit. When a delegated approval is
+      out of scope, stale, revoked, expired or not backed by a current independent review, report it
+      as a finding and route it to the operator instead of treating the artifact as approved.
+      `sdd-check` validates the delegation reference and marker mechanics; the semantic staleness
+      question remains evidence-based on the diff and Git history.
+    </Contract>
   </OutputContracts>
 </SddAudit>
