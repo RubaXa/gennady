@@ -1832,6 +1832,21 @@ n/a — публичный API не менялся.
     assert.deepStrictEqual(validateDescriptionBody(valid), []);
     const bad = valid + '\n**Состояние:** открыт · проверки: успешно (pipeline 12345)\n';
     assert.ok(validateDescriptionBody(bad).some((e) => /live-UI/.test(e)));
+    for (const liveLine of [
+      'пайплайн #123',
+      'пайплайн — успешно',
+      'апрувы: 2',
+      '3 файла изменено',
+      '2 коммита',
+      '3 теста',
+    ]) {
+      assert.ok(
+        validateDescriptionBody(valid + '\n' + liveLine + '\n').some((e) =>
+          /forbidden live-UI/.test(e)
+        ),
+        liveLine
+      );
+    }
     const missing = '## Суть\n\nКоротко.\n';
     assert.ok(validateDescriptionBody(missing).some((e) => /missing description section/.test(e)));
   });
@@ -2693,6 +2708,12 @@ flowchart LR
     assert.ok(
       validateDescriptionTitle('Кэш сессий (Состояние: готов)', []).some((e) => /live-UI/.test(e))
     );
+    for (const liveTitle of ['PROJ-1: Кэш пайплайн #123', 'PROJ-1: Кэш пайплайн — успешно']) {
+      assert.ok(
+        validateDescriptionTitle(liveTitle, ['PROJ-1']).some((e) => /forbidden live-UI/.test(e)),
+        liveTitle
+      );
+    }
     assert.ok(
       validateDescriptionTitle('Add session cache in cache.ts and session.ts', []).some((e) =>
         /lists files/.test(e)

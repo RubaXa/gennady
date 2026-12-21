@@ -3116,8 +3116,78 @@ export function assessReviewQuality(dir: string): QualityResult {
   const readme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : '';
   const researchPath = join(dir, 'research.md');
   const researchText = existsSync(researchPath) ? readFileSync(researchPath, 'utf8') : '';
+  const contextPath = join(dir, 'context.json');
+  let contextData: Record<string, unknown> | null = null;
+  if (existsSync(contextPath)) {
+    try {
+      contextData = JSON.parse(readFileSync(contextPath, 'utf8')) as Record<string, unknown>;
+    } catch {
+      contextData = null;
+    }
+  }
+  const deltaTaskFiles = taskFiles.filter((p) =>
+    /(?:^|\/)(?:delta|round|update)[^/]*\.task\.md$/i.test(p)
+  );
+  const worktreePath =
+    typeof (contextData?.worktree as Record<string, unknown> | undefined)?.path === 'string'
+      ? ((contextData!.worktree as Record<string, unknown>).path as string)
+      : '';
+  const lastReviewedHeadSha =
+    typeof contextData?.lastReviewedHeadSha === 'string' ? contextData.lastReviewedHeadSha : '';
+  const contextHeadChanged = contextData?.headChanged as { kind?: string } | undefined;
+  const deltaMode =
+    Boolean(lastReviewedHeadSha && contextHeadChanged?.kind === 'fast_forward') &&
+    (deltaTaskFiles.length > 0 || /^##\s+(?:Дельта|Обновление)(?=[\s-]|$)/im.test(readme));
+  let deltaChanged: string[] | null = null;
+  let deltaCodePlus = 0;
+  let deltaTestsPlus = 0;
+  if (deltaMode && worktreePath && lastReviewedHeadSha) {
+    try {
+      const ns = execFileSync(
+        'git',
+        ['-C', worktreePath, 'diff', '--name-status', `${lastReviewedHeadSha}..HEAD`],
+        { encoding: 'utf8', stdio: 'pipe' }
+      ) as string;
+      deltaChanged = ns
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const parts = line.split('\t');
+          return parts[parts.length - 1] ?? '';
+        })
+        .filter(Boolean);
+      const numstat = execFileSync(
+        'git',
+        ['-C', worktreePath, 'diff', '--numstat', `${lastReviewedHeadSha}..HEAD`],
+        { encoding: 'utf8', stdio: 'pipe' }
+      ) as string;
+      for (const line of numstat.split('\n').filter(Boolean)) {
+        const parts = line.split('\t');
+        const plus = Number(parts[0]) || 0;
+        const path = parts[parts.length - 1] ?? '';
+        const isTest = /(?:\.test\.|\.spec\.|__tests__|\/tests?\/)/.test(path);
+        const isCode =
+          /\.(?:ts|tsx|js|jsx|mjs|cjs|svelte|vue|py|go|rs|java|kt|kts|c|cc|cpp|h|hpp|cs|swift|scala)$/.test(
+            path
+          ) && !isTest;
+        if (isTest) deltaTestsPlus += plus;
+        else if (isCode) deltaCodePlus += plus;
+      }
+    } catch {
+      deltaChanged = null;
+    }
+  }
 
-  const filled = bodies.length > 0 && bodies.every((b) => /status:\s*filled/.test(b));
+  const filled =
+    bodies.length > 0 &&
+    taskFiles.every(
+      (p, i) =>
+        /status:\s*filled/.test(bodies[i]!) ||
+        (deltaMode &&
+          deltaTaskFiles.includes(p) &&
+          !/status:/.test(bodies[i]!) &&
+          (bodies[i] ?? '').trim().length >= 60)
+    );
   checks.push({
     id: 'tasks-filled',
     ok: filled,
@@ -3144,16 +3214,20 @@ export function assessReviewQuality(dir: string): QualityResult {
     const s = (extractSection(text, 'Точки обсуждения') ?? '').trim();
     return s.length > 0 && !s.startsWith('<!-- FILL');
   };
+  const gateBodies =
+    deltaMode && deltaTaskFiles.length > 0
+      ? deltaTaskFiles.map((p) => readFileSync(p, 'utf8'))
+      : bodies;
   checks.push({
     id: 'discussion-gate',
     ok:
-      bodies.length > 0 &&
-      bodies.every(pointsFilled) &&
-      filledSection('Фактура MR') &&
+      gateBodies.length > 0 &&
+      gateBodies.every(pointsFilled) &&
+      (deltaMode || filledSection('Фактура MR')) &&
       filledSection('Точки обсуждения') &&
       filledSection('Решения обсуждения'),
     weight: 3,
-    hint: 'обсуждение: заполни «Фактура MR», «Точки обсуждения» в task/README и «Решения обсуждения» (или n/a — причина)',
+    hint: 'обсуждение: заполни «Фактура MR» (в full-режиме), «Точки обсуждения» в task/README и «Решения обсуждения» (или n/a — причина)',
   });
 
   const researchFilled = (name: string) => {
@@ -3162,15 +3236,22 @@ export function assessReviewQuality(dir: string): QualityResult {
   };
   const researchErrors: ValidateError[] = [];
   if (researchText.length > 0) validateResearchReport(researchPath, researchErrors);
+  const legacyResearch =
+    deltaMode &&
+    /^##\s+T-\d+\b/m.test(researchText) &&
+    !extractSection(researchText, 'Темы ресерча') &&
+    !/<!--\s*FILL/i.test(researchText) &&
+    researchText.trim().length >= 200;
   checks.push({
     id: 'research-gate',
     ok:
       researchText.length > 0 &&
-      ['Фактура MR', 'База знаний', 'Темы ресерча', 'Решение оператора', 'Результаты'].every(
-        researchFilled
-      ) &&
-      filledSection('Исследование') &&
-      researchErrors.length === 0,
+      (legacyResearch ||
+        (['Фактура MR', 'База знаний', 'Темы ресерча', 'Решение оператора', 'Результаты'].every(
+          researchFilled
+        ) &&
+          filledSection('Исследование') &&
+          researchErrors.length === 0)),
     weight: 3,
     hint: 'research.md: заполни секции по схеме (или n/a — причина), для selected-тем — все поля ### T-NN с объёмом и источниками; гейт: --scaffold-research + --validate / --validate-topic',
   });
@@ -3188,7 +3269,9 @@ export function assessReviewQuality(dir: string): QualityResult {
   });
 
   const checksLine = readme.split('\n').find((l) => l.includes('**Проверки:**')) ?? '';
-  const gauges = ['🚦', '🔀', '🔁', '🧪'].every((g) => checksLine.includes(g));
+  const gauges =
+    ['🚦', '🔁', '🧪'].every((g) => checksLine.includes(g)) &&
+    (checksLine.includes('🔀') || /конфликт/i.test(checksLine));
   checks.push({
     id: 'checks-line',
     ok: gauges,
@@ -3214,7 +3297,9 @@ export function assessReviewQuality(dir: string): QualityResult {
   const proofOk = rows.every(
     (r) =>
       candidateRowHasProof(r) &&
-      (!candidateRowNeedsResolvedPoint(r) || candidateRowLinkedToResolvedPoint(r, readmePoints))
+      (deltaMode ||
+        !candidateRowNeedsResolvedPoint(r) ||
+        candidateRowLinkedToResolvedPoint(r, readmePoints))
   );
   checks.push({
     id: 'candidates-proof',
@@ -3228,23 +3313,37 @@ export function assessReviewQuality(dir: string): QualityResult {
   const discPath = join(dir, 'discussions.json');
   if (existsSync(discPath)) {
     try {
-      const ctxPath = join(dir, 'context.json');
-      const myLogin = existsSync(ctxPath)
-        ? ((JSON.parse(readFileSync(ctxPath, 'utf8')) as { myLogin?: string }).myLogin ??
-          'k.lebedev')
-        : 'k.lebedev';
+      const myLogin = typeof contextData?.myLogin === 'string' ? contextData.myLogin : 'k.lebedev';
+      const mrAuthor = typeof contextData?.author === 'string' ? contextData.author : '';
       const discs = JSON.parse(readFileSync(discPath, 'utf8')) as Array<Record<string, unknown>>;
       const unanswered = discs.filter((d) => {
         if (d.resolved === true) return false;
-        const notes = ((d.notes as Array<Record<string, unknown>>) ?? []).filter(
-          (n) => n.system !== true && !/changed this line/i.test(String(n.body ?? ''))
+        const notes = ((d.notes as Array<Record<string, unknown>>) ?? []).filter((n) => {
+          if (n.system === true || /changed this line/i.test(String(n.body ?? ''))) return false;
+          const body = String(n.body ?? '').trim();
+          const username = String(
+            (n.username as string) ??
+              (n.author as { username?: string } | undefined)?.username ??
+              ''
+          );
+          if (!/\n/.test(body) && /^\/[a-z0-9_-]+$/i.test(body)) return false;
+          if (/^svc-|bot(?:\d|$)/i.test(username)) return false;
+          return true;
+        });
+        if (notes.length === 0) return false;
+        const authors = notes.map((n) =>
+          String(
+            (n.username as string) ??
+              (n.author as { username?: string } | undefined)?.username ??
+              ''
+          )
         );
-        const mine = notes.some(
-          (n) =>
-            ((n.username as string) ??
-              (n.author as { username?: string } | undefined)?.username) === myLogin
-        );
-        return notes.length > 0 && !mine;
+        if (authors.includes(myLogin)) return false;
+        const mentionsMe =
+          myLogin.length > 0 && notes.some((n) => String(n.body ?? '').includes(`@${myLogin}`));
+        const firstAuthor = authors[0] ?? '';
+        if (mrAuthor && !mentionsMe && firstAuthor !== mrAuthor) return false;
+        return true;
       });
       threadsOk = unanswered.length === 0;
       threadsHint = threadsOk
@@ -3261,7 +3360,13 @@ export function assessReviewQuality(dir: string): QualityResult {
     hint: threadsHint || 'треды: все, где нужен мой ответ, отвечены',
   });
 
-  const logicLike = taskFiles.filter((p) => /(logic|review)\.task\.md$/.test(p));
+  const allTaskBodies = new Map(taskFiles.map((p) => [p, readFileSync(p, 'utf8')]));
+  const logicLike = taskFiles.filter((p) => {
+    if (/(?:^|\/)logic\.task\.md$/.test(p)) return true;
+    if (!/(?:^|\/)review\.task\.md$/.test(p)) return false;
+    const b = allTaskBodies.get(p) ?? '';
+    return /^##\s+(?:Дубли|Обоснование объёма)(?=\s|$)/m.test(b);
+  });
   const dupOk = logicLike.every((p) => {
     const b = readFileSync(p, 'utf8');
     const d = (extractSection(b, 'Дубли') ?? '').trim();
@@ -3276,7 +3381,12 @@ export function assessReviewQuality(dir: string): QualityResult {
       hint: 'logic: заполни «Дубли» и «Обоснование объёма»',
     });
 
-  const testLike = taskFiles.filter((p) => /(verification|review)\.task\.md$/.test(p));
+  const testLike = taskFiles.filter((p) => {
+    if (/(?:^|\/)verification\.task\.md$/.test(p)) return true;
+    if (!/(?:^|\/)review\.task\.md$/.test(p)) return false;
+    const b = allTaskBodies.get(p) ?? '';
+    return /^##\s+Достижимость тестов(?=\s|$)/m.test(b);
+  });
   const reachOk = testLike.every((p) => {
     const t = (extractSection(readFileSync(p, 'utf8'), 'Достижимость тестов') ?? '').trim();
     return t.length > 0 && !t.startsWith('<!-- FILL');
@@ -3356,12 +3466,15 @@ export function assessReviewQuality(dir: string): QualityResult {
   }
   const allText = readme + '\n' + bodies.join('\n');
   if (changed.some((p) => /(?:^|\/)specs\//.test(p))) {
-    const okSpec = /drift|under-spec|недоспек|\(ok\)|спека\s*=\s*код/i.test(allText);
+    const okSpec =
+      /drift|under-spec|недоспек|\(ok\)|спека\s*=\s*код|\b(?:consistent|stale|contradiction|duplicate|obsolete-remnant|unachievable|missing-removal)\b/i.test(
+        allText
+      );
     checks.push({
       id: 'spec-verdict',
       ok: okSpec,
       weight: 3,
-      hint: 'specs изменены — укажи drift / under-spec / ok',
+      hint: 'specs изменены — укажи вердикт аудита (consistent|stale|contradiction|... либо drift/ok)',
     });
   }
   if (changed.some((p) => /(?:\.test\.|\.spec\.|__tests__)/.test(p))) {
@@ -3387,9 +3500,9 @@ export function assessReviewQuality(dir: string): QualityResult {
   // #region START_QUALITY_BLOAT_REACH — scope/code/test bloat + result reachability.
   const codePlus = cats.code?.plus ?? 0;
   const testsPlus = cats.tests?.plus ?? 0;
-  const logicBodies = taskFiles
-    .filter((p) => /(logic|review)\.task\.md$/.test(p))
-    .map((p) => readFileSync(p, 'utf8'));
+  const effectiveCodePlus = deltaChanged !== null ? deltaCodePlus : codePlus;
+  const effectiveTestsPlus = deltaChanged !== null ? deltaTestsPlus : testsPlus;
+  const logicBodies = logicLike.map((p) => allTaskBodies.get(p) ?? '');
   const justification = logicBodies
     .map((b) => (extractSection(b, 'Обоснование объёма') ?? '').trim())
     .join('\n')
@@ -3398,45 +3511,61 @@ export function assessReviewQuality(dir: string): QualityResult {
     justification.length > 0 &&
     !justification.startsWith('<!-- FILL') &&
     !/^n\/a/i.test(justification);
-  if (codePlus > 1200) {
+  if (effectiveCodePlus > 1200) {
     checks.push({
       id: 'code-bloat',
       ok: justificationOk,
       weight: 3,
-      hint: `код +${codePlus} — обоснуй объём (reachable-узел/декомпозиция), иначе раздутие`,
+      hint: `код +${effectiveCodePlus} — обоснуй объём (reachable-узел/декомпозиция), иначе раздутие`,
     });
   }
-  if (testsPlus > 400 && testsPlus > codePlus * 2) {
+  if (effectiveTestsPlus > 400 && effectiveTestsPlus > effectiveCodePlus * 2) {
     checks.push({
       id: 'test-bloat',
-      ok: false,
+      ok: justificationOk,
       weight: 2,
-      hint: `тесты +${testsPlus} > кода +${codePlus}×1.5 — проверь дублирование сценариев/сетапа`,
+      hint: `тесты +${effectiveTestsPlus} > кода +${effectiveCodePlus}×2 — проверь дублирование сценариев/сетапа`,
     });
   }
-  const topDirs = new Set(changed.map((p) => p.split('/')[0]));
-  if (filesCount > 50 || topDirs.size > 5) {
+  const effectiveChanged =
+    deltaMode && deltaChanged && deltaChanged.length > 0 ? deltaChanged : changed;
+  const effectiveFilesCount =
+    deltaMode && deltaChanged && deltaChanged.length > 0 ? deltaChanged.length : filesCount;
+  const topDirs = new Set(effectiveChanged.map((p) => p.split('/')[0]));
+  if (effectiveFilesCount > 50 || topDirs.size > 5) {
     checks.push({
       id: 'scope-bloat',
       ok: false,
       weight: 2,
-      hint: `${filesCount} файлов / ${topDirs.size} верхних директорий — проверь, не раздут ли скоуп`,
+      hint: `${effectiveFilesCount} файлов / ${topDirs.size} верхних директорий — проверь, не раздут ли скоуп`,
     });
   }
-  const testBodies = taskFiles
-    .filter((p) => /(verification|review)\.task\.md$/.test(p))
-    .map((p) => readFileSync(p, 'utf8'));
+  const testBodies = testLike.map((p) => allTaskBodies.get(p) ?? '');
   const reach = testBodies
     .map((b) => (extractSection(b, 'Достижимость тестов') ?? '').trim())
     .join('\n');
   if (testBodies.length > 0) {
     const reachFilled = reach.length > 0 && !reach.startsWith('<!-- FILL');
-    const hasSynthetic = /synthetic|синтет/i.test(reach);
+    const syntheticRows = testBodies.flatMap((body) => {
+      const sec = extractSection(body, 'Достижимость тестов') ?? '';
+      return sec
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('|'))
+        .filter((row) => {
+          const cells = row
+            .split('|')
+            .slice(1, -1)
+            .map((c) => c.trim().toLowerCase());
+          return cells.some((c) => c === 'synthetic' || c.startsWith('синтет'));
+        });
+    });
+    const hasTestFinding = taskFiles.some((p) => /\|\s*TEST\s*\|/.test(readFileSync(p, 'utf8')));
     checks.push({
       id: 'reachability',
-      ok: reachFilled && !hasSynthetic,
+      ok: reachFilled && (syntheticRows.length === 0 || hasTestFinding),
       weight: 3,
-      hint: 'достижимость: тест уводит в реальный сценарий; synthetic/пусто → находка',
+      hint: 'достижимость: synthetic-строка без TEST-находки или пусто → находка',
     });
   }
   // #endregion END_QUALITY_BLOAT_REACH
@@ -3658,21 +3787,24 @@ const DESCRIPTION_FORBIDDEN: Array<{ re: RegExp; why: string }> = [
   { re: /(?:^|\n)\s*(?:\*\*)?Проверки(?:\*\*)?:\s*/i, why: "live-UI checks line 'Проверки:'" },
   { re: /(?:^|\n)\s*проверки:\s*(?:успешно|идут|упало|нет|да)/i, why: 'live pipeline status' },
   { re: /\bpipeline\s*#?\d+/i, why: 'pipeline id' },
-  { re: /\bпайплайн\s*#?\d+/i, why: 'pipeline id' },
+  { re: /(?<![\p{L}\p{N}_])пайплайн\s*#?\d+/iu, why: 'pipeline id' },
   { re: /pipelines\/\d+/i, why: 'pipeline link/id' },
   {
     re: /\bpipeline\s*[:—-]\s*(?:passed|failed|running|success|успешно|упало|идут)/i,
     why: 'live pipeline status',
   },
   {
-    re: /\bпайплайн\s*[:—-]\s*(?:passed|failed|running|успешно|упало|идут)/i,
+    re: /(?<![\p{L}\p{N}_])пайплайн\s*[:—-]\s*(?:passed|failed|running|успешно|упало|идут)/iu,
     why: 'live pipeline status',
   },
   { re: /(?:^|\n)\s*согласование:\s*/i, why: 'live approvals state' },
   { re: /(?:^|\n)\s*конфликты:\s*(?:нет|есть)/i, why: 'live conflicts state' },
-  { re: /\b(?:approvals?|апрувы?)\s*[:—-]\s*\d+/i, why: 'live approvals count' },
   {
-    re: /\b\d+\s+(?:файл(?:ов|а)?\s+изменен|коммит(?:ов|а)?\b|тест(?:ов|а)?\b)/i,
+    re: /(?<![\p{L}\p{N}_])(?:approvals?|апрувы?)\s*[:—-]\s*\d+/iu,
+    why: 'live approvals count',
+  },
+  {
+    re: /(?<![\p{L}\p{N}_])\d+\s+(?:файл(?:ов|а)?\s+изменен\p{L}*|коммит(?:ов|а)?|тест(?:ов|а)?)(?![\p{L}\p{N}_])/iu,
     why: 'live UI count (files/commits/tests)',
   },
   { re: /\+\d+\s*[/,−-]\s*[−-]?\d+/, why: 'static diffstat (+N/−M)' },
@@ -3737,15 +3869,21 @@ export function validateDescriptionBody(body: string): string[] {
 
 const DESCRIPTION_TITLE_FORBIDDEN: Array<{ re: RegExp; why: string }> = [
   { re: /(?:\*\*)?(?:Состояние|Проверки)(?:\*\*)?\s*:/i, why: 'live-UI state/checks line' },
-  { re: /\b(?:pipeline|пайплайн)\s*#?\d+/i, why: 'pipeline id' },
   {
-    re: /\b(?:pipeline|пайплайн)\s*[:—-]\s*(?:passed|failed|running|success|успешно|упало|идут)/i,
+    re: /(?<![\p{L}\p{N}_])(?:pipeline|пайплайн)\s*#?\d+/iu,
+    why: 'pipeline id',
+  },
+  {
+    re: /(?<![\p{L}\p{N}_])(?:pipeline|пайплайн)\s*[:—-]\s*(?:passed|failed|running|success|успешно|упало|идут)/iu,
     why: 'live pipeline status',
   },
   { re: /\bpipelines\/\d+/i, why: 'pipeline link/id' },
-  { re: /\b(?:approvals?|апрувы?)\s*[:—-]\s*\d+/i, why: 'live approvals count' },
   {
-    re: /\b\d+\s+(?:файл(?:ов|а)?\s+изменен|коммит(?:ов|а)?\b|тест(?:ов|а)?\b)/i,
+    re: /(?<![\p{L}\p{N}_])(?:approvals?|апрувы?)\s*[:—-]\s*\d+/iu,
+    why: 'live approvals count',
+  },
+  {
+    re: /(?<![\p{L}\p{N}_])\d+\s+(?:файл(?:ов|а)?\s+изменен\p{L}*|коммит(?:ов|а)?|тест(?:ов|а)?)(?![\p{L}\p{N}_])/iu,
     why: 'live UI count (files/commits/tests)',
   },
   { re: /\+\d+\s*[/,−-]\s*[−-]?\d+/, why: 'static diffstat (+N/−M)' },

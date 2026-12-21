@@ -206,3 +206,144 @@ test('quality — unresolved YAGNI verdict and abstract without finding are flag
   );
   assert.ok(!assessReviewQuality(dir).missing.some((m) => m.startsWith('yagni')));
 });
+
+test('quality — delta mode tolerates legacy research/tasks and legacy plausible candidates', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'tasks', 'delta-2026-12-21.task.md'),
+    '## Контекст\nдельта\n\n## Точки обсуждения\nn/a — точек сверх дельты нет.\n'
+  );
+  writeFileSync(
+    join(dir, 'research.md'),
+    '# Research\n\n## T-01 — старый формат\n\n' +
+      'Подробный факт из старого research с достаточным объёмом текста, ссылками и выводами для проверки legacy-формата. '.repeat(
+        4
+      )
+  );
+  const readme = readFileSync(join(dir, 'README.md'), 'utf8')
+    .replace('## Фактура MR\nфакты\n\n', '')
+    .replace(
+      '## Кандидаты\n',
+      '## Кандидаты\n| ID | Файл | Строка | Проблема | Ось | Вид | Важность | Разбор | Локус | Доказательство |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| C1 | a.ts | 1 | old | NAT | new-line-comment | major | arch-suspect | src/a.ts | plausible |\n'
+    );
+  writeFileSync(join(dir, 'README.md'), readme);
+  writeFileSync(
+    join(dir, 'context.json'),
+    JSON.stringify({
+      myLogin: 'me',
+      author: 'author',
+      lastReviewedHeadSha: 'base',
+      headChanged: { kind: 'fast_forward', newCommitCount: 1 },
+    })
+  );
+  const r = assessReviewQuality(dir);
+  for (const id of ['tasks-filled', 'discussion-gate', 'research-gate', 'candidates-proof']) {
+    assert.ok(!r.missing.some((m) => m.startsWith(id)), `${id} in ${JSON.stringify(r.missing)}`);
+  }
+});
+
+test('quality — peer/service threads are skipped, author-started unresolved thread fails', () => {
+  const dir = fixture('filled');
+  writeFileSync(join(dir, 'context.json'), JSON.stringify({ myLogin: 'me', author: 'mr-author' }));
+  const discussions = [
+    {
+      resolved: false,
+      notes: [
+        { author: 'peer', username: 'peer', body: 'peer finding' },
+        { author: 'mr-author', username: 'mr-author', body: 'peer replied' },
+      ],
+    },
+    {
+      resolved: false,
+      notes: [{ author: 'mr-author', username: 'mr-author', body: '/sg-start-ai-scan' }],
+    },
+  ];
+  writeFileSync(join(dir, 'discussions.json'), JSON.stringify(discussions));
+  assert.ok(!assessReviewQuality(dir).missing.some((m) => m.startsWith('threads-answered')));
+
+  discussions.push({
+    resolved: false,
+    notes: [{ author: 'mr-author', username: 'mr-author', body: 'please check this' }],
+  });
+  writeFileSync(join(dir, 'discussions.json'), JSON.stringify(discussions));
+  assert.ok(assessReviewQuality(dir).missing.some((m) => m.startsWith('threads-answered')));
+
+  discussions[discussions.length - 1] = {
+    resolved: false,
+    notes: [{ author: 'mr-author', username: 'mr-author', body: '/please check this thread' }],
+  };
+  writeFileSync(join(dir, 'discussions.json'), JSON.stringify(discussions));
+  assert.ok(
+    assessReviewQuality(dir).missing.some((m) => m.startsWith('threads-answered')),
+    'slash-prefixed prose must still require an answer'
+  );
+});
+
+test('quality — synthetic reachability row passes only with a TEST finding', () => {
+  const dir = fixture('filled');
+  const verification = (withFinding: boolean) =>
+    `---\nstatus: filled\n---\n\n## Контекст\nx\n\n## Кандидаты\n${withFinding ? '| V1 | a.ts | 1 | x | TEST | new-line-comment | minor | point-fix | — | proven |\n' : ''}\n\n## Достижимость тестов\n\n| Тест | Узел графа | Класс входа | Сценарий и подготовка | Наблюдаемый результат | Вердикт |\n| --- | --- | --- | --- | --- | --- |\n| t1 | — | synthetic | synthetic setup | synthetic result | synthetic |\n`;
+  writeFileSync(join(dir, 'tasks', 'verification.task.md'), verification(true));
+  assert.ok(!assessReviewQuality(dir).missing.some((m) => m.startsWith('reachability')));
+  writeFileSync(join(dir, 'tasks', 'verification.task.md'), verification(false));
+  assert.ok(assessReviewQuality(dir).missing.some((m) => m.startsWith('reachability')));
+});
+
+test('quality — spec-verdict accepts new spec-audit vocabulary', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'context.json'),
+    JSON.stringify({ changeset: { files: [{ path: 'specs/x.md' }] } })
+  );
+  const readme =
+    readFileSync(join(dir, 'README.md'), 'utf8') + '\n## Аудит спецификаций\nconsistent\n';
+  writeFileSync(join(dir, 'README.md'), readme);
+  assert.ok(!assessReviewQuality(dir).missing.some((m) => m.startsWith('spec-verdict')));
+});
+
+test('quality — README delta heading activates delta mode with verified context', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'context.json'),
+    JSON.stringify({
+      myLogin: 'me',
+      author: 'author',
+      lastReviewedHeadSha: 'base',
+      headChanged: { kind: 'fast_forward', newCommitCount: 1 },
+    })
+  );
+  const readme = readFileSync(join(dir, 'README.md'), 'utf8') + '\n## Дельта-обновление\nдельта\n';
+  writeFileSync(join(dir, 'README.md'), readme);
+  writeFileSync(
+    join(dir, 'research.md'),
+    '# Research\n\n## T-01 — старый формат\n\n' +
+      'Подробный факт из старого research с достаточным объёмом текста, ссылками и выводами для проверки legacy-формата. '.repeat(
+        4
+      )
+  );
+  const r = assessReviewQuality(dir);
+  assert.ok(!r.missing.some((m) => m.startsWith('research-gate')), JSON.stringify(r.missing));
+});
+
+test('quality — inline review.task.md with sections is checked as logic/test task', () => {
+  const dir = fixture('filled');
+  writeFileSync(
+    join(dir, 'tasks', 'review.task.md'),
+    '---\nstatus: filled\n---\n\n## Дубли\nn/a\n\n## Обоснование объёма\nn/a\n\n## Достижимость тестов\n\n| Тест | Узел графа | Класс входа | Сценарий и подготовка | Наблюдаемый результат | Вердикт |\n| --- | --- | --- | --- | --- | --- |\n| t1 | — | app | real | ok | reachable |\n'
+  );
+  const r = assessReviewQuality(dir);
+  assert.ok(!r.missing.some((m) => m.startsWith('tests-reachability')), JSON.stringify(r.missing));
+  writeFileSync(
+    join(dir, 'tasks', 'review.task.md'),
+    '---\nstatus: filled\n---\n\n## Дубли\n\n## Обоснование объёма\n\n## Достижимость тестов\n'
+  );
+  const r2 = assessReviewQuality(dir);
+  assert.ok(
+    r2.missing.some((m) => m.startsWith('dup-sloc')),
+    JSON.stringify(r2.missing)
+  );
+  assert.ok(
+    r2.missing.some((m) => m.startsWith('tests-reachability')),
+    JSON.stringify(r2.missing)
+  );
+});

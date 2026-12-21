@@ -241,6 +241,19 @@
       carry provenance (`mr`, `report`, `topic`, sources). If the base is unavailable or empty,
       record `n/a — <причина>` and proceed honestly.
     </Axiom>
+    <Axiom id="AX_GATE_INTEGRITY">
+      Deterministic gates (`--validate`, `--quality`, `--validate-topic`) are sensors, not targets to
+      game. NEVER edit findings/verdicts/statuses, test terminology (`synthetic`/verdict cells),
+      candidate/H-Q tables, timestamps or research content; NEVER invent dummy task/section rows or
+      rewrite legacy artifacts just to turn a gate green. If a gate fails because of a legacy report
+      schema, a delta/round mode mismatch, or a suspected heuristic false positive: STOP finalization,
+      record the exact gate output and suspected tool conflict in `HISTORY.md`/README, show remaining
+      `missing[]` to the operator, and wait for a decision/migration/waiver. Do not read validator
+      source to reverse-engineer checks; use documented flags and actionable errors. After posting
+      actions/reactions run `vcs-discussions --url <webUrl> --all --json-file` before `--quality` so
+      thread-coverage uses fresh state. The final answer must state `--quality` score and any
+      remaining `missing[]` honestly.
+    </Axiom>
     <Axiom id="AX_CODE_VS_SPEC_AUTHORITY">
       The cross-check of contracts, code and specs must decide WHICH side is stale — the newest
       touched artifact wins. If spec/graph files changed in this MR → the spec is the intended
@@ -748,7 +761,7 @@
     | Tool | Command | When |
     |---|---|---|
     | List | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox [--json] [--all] [--reset]` | start; `--all` removes the filter |
-    | **MR context** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-context --url <webUrl> --json-file [--skip-worktree] [--skip-threads]` | ONE call, compact stdout. `--json-file` writes the full context to `<reportsDir>/context.json` and prints a compact summary (`{"file","ref","title","webUrl","myRole","stage","author","headChanged","changeset","reviewPlanRequired"}`) — avoids pipe buffer truncation. Read the file with `Read(offset, limit)` when deeper fields are needed (worktree, newCommits, changeset.files). `--json` (no file, full dump to stdout) is available but deprecated for agent use. `reviewPlanRequired: true` → `inbox-review-plan` needed. |
+    | **MR context** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-context --url <webUrl> --json-file [--skip-worktree] [--skip-threads]` | ONE call, compact stdout. `--json-file` writes full context to `<reportsDir>/context.json` and prints compact summary (`file`, `ref`, `myRole`, `stage`, `headChanged`, `changeset`, `reviewPlanRequired`, `route` = `{intent, reviewBaseSha, directives[], nextCommands[]}` and `paths` = absolute report/context/README/HISTORY/discussions/research). Follow `route.nextCommands`; load only `route.directives` first; no `~` in read tools. `--json` (no file) is deprecated for agent use. `reviewPlanRequired: true` → `inbox-review-plan` needed. |
     | **Review plan** | `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --path <worktree.path> --base <sha> [--scaffold --ref <ref>] [--validate <dir> [--stage enriched\|filled] [--require-spec]] [--scaffold-research <dir>] [--validate-topic <dir> --topic <T-NN>] [--quality <dir>] [--validate-description <file>]` |
     | **Readability** | `npx tsx ~/Developer/gennady/cli/gennady.ts readability --surface gitlab\|chat --text <text> \| --file <path>` | Checks human readability of a comment/chat draft; `vcs-reply` runs the GitLab check automatically before POST. | Whenever `reviewPlanRequired == true`. No flags — `ReviewPlan { mode, tracks[] }` (dispatch plan). `--scaffold` materializes task files → orchestrator enriches Context → workers fill them: `spec` barrier first, then groups A/B/C in parallel (fixed order inside a group) → `--validate` (document pipeline; details below, "Review pipeline"). The agent does not think, it executes. |
     | Working copy | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-worktree --url <webUrl>` · `--cleanup <path>` (manual, not in flow) | read-only code + `diff_refs`. Reused across sessions, auto-GC by TTL (7 days from last `inbox-context`). The agent NEVER removes a worktree explicitly. |
@@ -922,13 +935,16 @@
            + Other. Validate: non-empty.
        - Then `inbox config --set reposBase=<path> --set vcsHost=<host>`, retry `inbox --json`.
        - Already `"configured": true` → straight to step 2.
-    2. **Inbox.** `inbox --json` → widget/dashboard (list is already actionable).
+    2. **Inbox.** `inbox --json` → widget/dashboard (list is already actionable). If the operator
+       already named a single MR URL/ref, SKIP steps 2–3 and go straight to step 4.
     3. **Task choice — ONLY if I did not name it.** I said "take the first/this one" (or gave it via
        tick) → skip Ask, take it, go to step 4. Otherwise: show ≤5 tasks visually with context
        (`ref`/stage/`title`/author/age/`openQuestions`) and the native Ask tool (`AX_ASK_NATIVE`, multi-select, ≤4 + Other; >4 → top-4 by urgency, `[reply]` over `[review]`). One at a time.
     4. **Context in one call.** `inbox-context --url <webUrl> --json-file [--vcs-host=<host>]` → compact stdout
-        (`file` path + key fields). Read `context.json` with `Read(offset, limit)` for deeper sections
-        (changeset, worktree, newCommits). Right after: `ls <worktreePath>` — one permission prompt for the
+        (`file` path + key fields + `route.intent`/`route.reviewBaseSha`/`route.directives`/`route.nextCommands` + `paths`).
+        Follow `route.nextCommands` in order; load ONLY `route.directives` first; use `paths` (absolute;
+        never `~` in read tools). Read `context.json` with `Read(offset, limit)` only for deeper sections
+        actually needed (changeset, worktree, newCommits). Right after: `ls <worktreePath>` — one permission prompt for the
         whole dir, then reads inside go without repeats.
     5. **Analysis.** The single-MR document pipeline (scaffold → enrich Context → dispatch by task
        files → validate → synthesize) — full procedure below, "Review pipeline".
@@ -1246,7 +1262,7 @@
     | 9 | Coverage | threads | `answered == touched` | не покрыто → Ask «ответить/отказаться», не «готово» |
     | 10 | Discussion | README/tasks + MR | **обязательный этап в обеих ролях до любых действий:** компактный блок `Фактура MR` + находки + `Точки обсуждения` + темы углубить (причина в неизменённых узлах, универсальность/второй экземпляр, вопросы автору); Ask `multiSelect` темы + «к действиям»; ВСЕ выбранные темы → в очередь и последовательно по одной карточке в тот же общий MR-воркер ресерча/углубления (сессия переиспользуется между темами и раундами; не по воркеру на тему/раунд и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`) → обновить точки/находки/артефакты после каждой темы; повторять Ask до выбора «к действиям»; решения и статусы записать в `## Решения обсуждения` и HISTORY | без явного «к действиям» и записи решений действия запрещены; даже чистый approve — короткий стоп/подтверждение |
     | 11 | Actions/DM/approve/state | posting-rules + README | **после Discussion — отдельный Actions Ask** (approve/пост подтверждённых находок/issues/patches/ресерч-кластер/handoff/descriptions); ThreadDecisionGraph + ReplyTypes; кластеры = root summary + replies; ресерч — отдельным кластером по чекбоксу; **DM-шлюз (`AX_DM_GATE`)**: видимый блок «📨 Сводка в личку» с точным текстом → Ask отправить/отредактировать/пропустить либо явная строка пропуска; approve/revoke — только после DM-шлюза; затем один канонический `AX_REVIEW_COMPLETION_STATE` + `AX_MESSAGE_STATUS_BAR` последней строкой | Actions Ask только после Discussion; публикация и DM только после ✅; approve не раньше DM-шлюза; без явного статуса/статус-бара не закрывать |
-    | 12 | Quality gate | report dir | `inbox-review-plan --quality <dir>` → `{score, missing[]}` | score < 80 или `missing[]` не пуст → НЕ завершать, устрани |
+    | 12 | Quality gate | report dir | `npx tsx ~/Developer/gennady/cli/gennady.ts vcs-discussions --url <webUrl> --all --json-file` после постинга → `inbox-review-plan --quality <dir>` → `{score, missing[]}` | score < 80 или `missing[]` не пуст → НЕ завершать; legacy/delta-конфликт или ложный heuristic → не подгонять артефакты, зафиксировать и показать оператору (`AX_GATE_INTEGRITY`) |
 
     ## Research gate (Step 5b — after spec barrier, before parallel groups)
     Runs after the spec barrier/`--validate --stage enriched --require-spec` and BEFORE group workers,
@@ -1334,7 +1350,7 @@
     - **Финальное состояние (`AX_REVIEW_COMPLETION_STATE`):** в конце один однозначный токен: `✅ ГОТОВО` / `⏳ ЖДЁМ РЕВЬЮЕРА` / `⏳ ЖДЁМ АВТОРА` / `⏳ ЖДЁМ АГЕНТА РАЗРАБОТКИ` / `🚀 ГОТОВ К МЕРЖУ` / `🔴 ОСТАЛОСЬ`; кратко (одна строка + ≤5 строк/таблица только при остатке); роль-специфично; в `author` при готовности — уведомление всем ревьюерам через DM-шлюз; при `🚀 ГОТОВ К МЕРЖУ` — ссылка на мерж, агент сам не мержит; «готов» запрещено при открытых находках/красном пайплайне/конфликтах; `**DONE:**` в README — тот же явный статус.
     - **Статус-бар (`AX_MESSAGE_STATUS_BAR`):** последняя строка каждого операторского сообщения по MR — одна компактная строка, первым элементом кликабельная ссылка на MR, далее роль, найдено/закрыто/открыто, пайплайн/конфликты/DM, финальный статус; не прозаический футер.
     - **Удалённые/изменённые тесты (`AX_TEST_CHANGE_RED_FLAG`):** любой `DYN-TEST-*` (удалён тестовый файл/кейс, изменены/удалены ассерты, удалён значимый тестовый код) — красный флаг: заполнить «## Удалённые и изменённые тесты», проследить покрытый функционал/сценарий из base+спеки, проверить причину; без объяснения/потери покрытия — восстановить или эквивалентный тест; даже при обосновании — явное согласование оператора в Actions Ask после обсуждения; без решения оператора и при `lost-coverage` без эквивалента approve не предлагать.
-    - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>`; score < 80 или непустой `missing[]` → не «готово», а устрани и перепроверь. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
+    - **QUALITY:** в конце ОБЯЗАТЕЛЬНО `inbox-review-plan --quality <dir>` (после постинга — сначала обновить `vcs-discussions --all --json-file`); score < 80 или непустой `missing[]` → не «готово». Если гейт падает из-за legacy-схемы/delta-режима/ложной эвристики — не подгонять артефакты и не переписывать вердикты (`AX_GATE_INTEGRITY`): записать точный вывод и конфликт в HISTORY/README, показать остаток оператору и остановиться. Проверяет: tasks/DYN/лестницу/Проверки/DONE/proof/треды/dup-SLOC/достижимость + `head-sha` (README называет reviewed head) + `code-anchor` (у кандидата путь+строка) + `blocker-proven` (blocker без proven = hard fail, score 0).
     - **Author self-review:** конфликты → `AX_AUTHOR_CONFLICT_ANALYSIS` (author-handoff `<ConflictAnalysis>`); reviewer только фиксирует наличие.
     - **Один вывод для author и reviewer:** анализ, task-файлы, README/HISTORY, канонический чат-отчёт и его скелет ИДЕНТИЧНЫ; различается только финализация — reviewer постит находки в GitLab (устаревшее/несогласованное описание или заголовок, отсутствующий связанный Jira key → строкой в DM автору, не находкой/тредом), author передаёт результаты разработчику и применяет описания+заголовки (`--validate-description`, `--title`+`--description` вместе).
     - **AI/DX и примеры:** при изменении/добавлении API/DX обязательны реальные примеры вызова «было/стало» с `file:line` и `api-dx-diff`; находка про API/поведение/состояние/контракт несёт реальный пример вызова + схему (`visual-vocabulary <CodeTiedVisuals>`); `--validate` проверяет это детерминированно.
@@ -1411,7 +1427,7 @@
     | header/footer `[ref](webUrl)`; Артефакты; только pushed head | □ |
     | статус-бар (`AX_MESSAGE_STATUS_BAR`): последняя строка сообщения; первым элементом кликабельная ссылка на MR, далее роль/найдено/закрыто/открыто/пайплайн/конфликты/DM/финальный статус; не прозаический футер | □ |
     | нет неотвеченных `[DYN-*]` (каждый → ✅/❗/➖) | □ |
-    | `--quality` ≥ 80 и `missing[]` пуст | □ |
+    | `--quality` ≥ 80 и `missing[]` пуст; после постинга `discussions.json` обновлён; при legacy/delta-конфликте гейта артефакты не подгонялись, конфликт и остаток `missing[]` показаны оператору (`AX_GATE_INTEGRITY`) | □ |
     Any □ empty → go back (H_NO_REVIEW_PLAN, если task files не материализованы).
   </ReviewPipeline>
 </InboxFlow>

@@ -36,6 +36,7 @@ import {
 import type { VcsActionableRole } from '../../../services/vcs-client/entities/vcs-actionable-mr.type.ts';
 import { resolveVcsContext, type VcsCliArgs } from '../_shared/vcs-context-resolver.ts';
 import { createVcsClient } from '../_shared/create-vcs-client.ts';
+import { resolveInboxRoute } from './inbox-context-route.logic.ts';
 import {
   prepareMrWorktree,
   resolveBaseSha,
@@ -270,7 +271,7 @@ async function run(): Promise<number> {
 
     const missing = checkResult.missing.filter((k) => !covered.has(k));
     if (missing.length > 0) {
-      if (argv.includes('--json')) {
+      if (argv.includes('--json') || argv.includes('--json-file')) {
         console.info(JSON.stringify({ configured: false, missing }));
       } else {
         console.info(
@@ -576,8 +577,37 @@ async function run(): Promise<number> {
     }
     // #endregion END_HEAD_CHANGED
 
+    const fullRef = `${project}!${iid}`;
+    const reportDir = mrReportsDir(stateDir, fullRef);
+    const paths = {
+      reportDir,
+      context: join(reportDir, 'context.json'),
+      plan: join(reportDir, 'PLAN.md'),
+      readme: join(reportDir, 'README.md'),
+      history: join(reportDir, 'HISTORY.md'),
+      discussions: join(reportDir, 'discussions.json'),
+      research: join(reportDir, 'research.md'),
+    };
+    const reviewPlanRequired =
+      worktree !== null &&
+      (stage === 'review_needed' ||
+        (stage === null && myRole === 'reviewer') ||
+        myRole === 'author' ||
+        headChanged?.kind === 'fast_forward');
+    const route = resolveInboxRoute({
+      myRole,
+      stage,
+      headChanged,
+      reviewPlanRequired,
+      lastReviewedHeadSha: lastReviewedHeadSha ?? null,
+      worktreePath: worktree?.path,
+      worktreeBase: worktree?.base,
+      webUrl,
+      ref: fullRef,
+    });
+
     const result: Record<string, unknown> = {
-      ref: `${project}!${iid}`,
+      ref: fullRef,
       title,
       webUrl,
       sourceBranch,
@@ -596,12 +626,9 @@ async function run(): Promise<number> {
       lastReviewedHeadSha: lastReviewedHeadSha ?? null,
       lastApprovedHeadSha: lastApprovedHeadSha ?? null,
       myApprovalReset,
-      reviewPlanRequired:
-        worktree !== null &&
-        (stage === 'review_needed' ||
-          (stage === null && myRole === 'reviewer') ||
-          myRole === 'author' ||
-          headChanged?.kind === 'fast_forward'),
+      reviewPlanRequired,
+      route,
+      paths,
       worktree,
       changeset,
       stage,
@@ -611,14 +638,11 @@ async function run(): Promise<number> {
     };
 
     if (argv.includes('--json-file')) {
-      const fullRef = `${project}!${iid}`;
-      const reportsDir = mrReportsDir(stateDir, fullRef);
-      mkdirSync(reportsDir, { recursive: true });
-      const filePath = join(reportsDir, 'context.json');
-      writeFileSync(filePath, JSON.stringify(result, null, 2), 'utf-8');
+      mkdirSync(reportDir, { recursive: true });
+      writeFileSync(paths.context, JSON.stringify(result, null, 2), 'utf-8');
       console.info(
         JSON.stringify({
-          file: filePath,
+          file: paths.context,
           ref: result.ref,
           title: result.title,
           webUrl: result.webUrl,
@@ -628,6 +652,8 @@ async function run(): Promise<number> {
           headChanged: result.headChanged,
           changeset: (result.changeset as Changeset | null | undefined)?.totals ?? null,
           reviewPlanRequired: result.reviewPlanRequired,
+          route,
+          paths,
         })
       );
     } else {

@@ -33,12 +33,20 @@ compatibility: opencode
 
   <ExecutionPlan>
     <Step id="GATHER">
-      Read in full `ai/directives/agent-inbox/inbox-flow.directive.xml` — the whole working process:
-      session invariants, intents, inbox presentation, hard rules, VCS tools, action map, the
-      single-MR review pipeline, and finalization. You EMBODY this directive.
+      When the operator passes an explicit MR URL/ref: do NOT preload the whole `inbox-flow`
+      directive or run `inbox --json` first. The startup map is the compact `inbox-context`
+      output (`route.intent`, `route.reviewBaseSha`, `route.directives`, `route.nextCommands`,
+      `paths`): read only `route.directives` first and read `inbox-flow` pipeline sections only
+      when that route actually enters the full review phase. For `list`/`tick`/`loop`/`outdate`
+      (no single MR): read in full `ai/directives/agent-inbox/inbox-flow.directive.xml` — the whole
+      working process: session invariants, intents, inbox presentation, hard rules, VCS tools,
+      action map, the single-MR review pipeline, and finalization. You EMBODY this directive.
     </Step>
     <Step id="PREFLIGHT">
-      Run `npx tsx ~/Developer/gennady/cli/gennady.ts inbox --json`. Response has
+      For an explicit MR URL/ref: call
+      `npx tsx ~/Developer/gennady/cli/gennady.ts inbox-context --url <url> --json-file` directly
+      (it already checks config). For `list`/`tick`/`loop`/`outdate`: run
+      `npx tsx ~/Developer/gennady/cli/gennady.ts inbox --json`. Response has
       `"configured": false` → do NOT exit: run the setup flow from inbox-flow (two native Ask calls (`AX_ASK_NATIVE`)
       — `reposBase`, then `vcsHost` → `inbox config --set` → retry). `"configured": true` → EMBODY.
       Not inside a repo → pass `--vcs-host=<host>` on every call. Token: `GITLAB_PERSONAL_TOKEN` or
@@ -49,8 +57,9 @@ compatibility: opencode
       interactive review) · `tick` (one silent pass, delta) · `loop` (scheduler repeats tick) ·
       `reset` (`inbox --reset`) · `outdate` (the single word: re-read the delta and the threads of the
       MR in this conversation, record new points/factura and show «ждут обсуждения»; no posting, no
-      dev handoff, no Ask). Single-MR analysis, posting, and self-review — inbox-flow loads
-      their rules on the way (`posting-rules`, `arch-interrogation`, `visual-vocabulary`,
+      dev handoff, no Ask). For a single MR URL follow `route.nextCommands` in order and `paths`
+      (absolute; never `~` in read tools). Single-MR analysis, posting, and self-review — inbox-flow
+      loads their rules on the way (`posting-rules`, `arch-interrogation`, `visual-vocabulary`,
       `update-review`). Hold the session invariants to the end, even after context compression.
     </Step>
   </ExecutionPlan>

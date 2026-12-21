@@ -124,12 +124,13 @@ describe('inbox-context result shape — flat format (AI-16)', () => {
 
   it('reviewPlanRequired covers author self-review (AuthorMode = full pipeline, AI-29/AI-34)', () => {
     const resultBlock = CMD_SRC.slice(CMD_SRC.indexOf('const result:'));
-    const clause = resultBlock.slice(
-      resultBlock.indexOf('reviewPlanRequired:'),
-      resultBlock.indexOf('worktree,')
+    const routeBlock = CMD_SRC.slice(
+      CMD_SRC.indexOf('const reviewPlanRequired'),
+      CMD_SRC.indexOf('const route =')
     );
+    assert.ok(resultBlock.includes('reviewPlanRequired,'), 'reviewPlanRequired at root');
     assert.ok(
-      clause.includes("myRole === 'author'"),
+      routeBlock.includes("myRole === 'author'"),
       'author must require a review plan — same document pipeline as reviewer'
     );
   });
