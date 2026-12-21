@@ -2,7 +2,7 @@
 // @consumers: CI
 // @spec: CLI-SDD-VERIFY
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -22,6 +22,7 @@ import { BUILTIN_RULE_SOURCES } from '../../../../shared/rules/builtin-rule-sour
 import { resolveSddRuleSnapshot } from '../../../../shared/rules/sdd-rule-snapshot.ts';
 import type { RemotePipelineObserver } from '../../../../shared/verify/execution/remote-watcher.ts';
 import { runSddVerifyFacade } from '../sdd-verify.facade.ts';
+import { runSddVerifyBatch } from '../sdd-verify-batch.ts';
 import { runCli } from '../../../__tests__/tool-behavior/run-cli.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..', '..');
@@ -191,6 +192,132 @@ function fixture(ruleSource = 'ai/directives/coding/typescript-rules.xml'): {
 }
 
 describe('runSddVerifyFacade RuleSnapshot integration', () => {
+  it('interrupts the batch with SIGTERM and does not confirm the remaining phase', async () => {
+    const { root, ticket, cleanup } = fixture();
+    try {
+      const config = join(root, 'gennady.yaml');
+      writeFileSync(
+        config,
+        readFileSync(config, 'utf8').replace(
+          'process.exit(0)',
+          'setTimeout(() => process.exit(0), 10000)'
+        )
+      );
+      const task = 'specs/app/app.task.APP-rules.md';
+      const child = spawn(
+        process.execPath,
+        [
+          '--import',
+          join(REPO_ROOT, 'node_modules/tsx/dist/loader.mjs'),
+          join(REPO_ROOT, 'cli/gennady.ts'),
+          'sdd-verify',
+          '--batch',
+          JSON.stringify([
+            { task, phase: 'P1' },
+            { task, phase: 'P1' },
+          ]),
+        ],
+        { cwd: root, stdio: 'ignore' }
+      );
+      const finished = new Promise<number | null>((resolveExit, reject) => {
+        child.once('error', reject);
+        child.once('exit', (code) => resolveExit(code));
+      });
+      let started = false;
+      for (let i = 0; i < 200; i++) {
+        if (attempts(readFileSync(ticket, 'utf8')).some((record) => record.state === 'RUNNING')) {
+          started = true;
+          break;
+        }
+        await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+      }
+      if (!started) child.kill('SIGTERM');
+      assert.equal(started, true, 'the first phase must open a real journal attempt');
+      child.kill('SIGTERM');
+      assert.equal(await finished, 143);
+      const records = attempts(readFileSync(ticket, 'utf8'));
+      assert.equal(records.length, 1);
+      assert.notEqual(records[0]!.state, 'PASS');
+    } finally {
+      cleanup();
+    }
+  });
+  it('runs two phases in order with separate real attempts and fails when a phase is missing', async () => {
+    const { root, ticket, cleanup } = fixture();
+    try {
+      const original = readFileSync(ticket, 'utf8');
+      const section = original.match(
+        /<!--SECTION:PHASE_P1-->[\s\S]*?<!--\/SECTION:PHASE_P1-->/
+      )![0];
+      writeFileSync(
+        ticket,
+        original
+          .replace(
+            '| P1 | ReleaseCandidate | — | [ ] |',
+            '| P1 | ReleaseCandidate | — | [ ] |\n| P2 | ReleaseCandidate | — | [ ] |'
+          )
+          .replace(section, `${section}\n${section.replaceAll('PHASE_P1', 'PHASE_P2')}`)
+      );
+      const task = 'specs/app/app.task.APP-rules.md';
+      const result = runCli(
+        [
+          'sdd-verify',
+          '--batch',
+          JSON.stringify([
+            { task, phase: 'P1' },
+            { task, phase: 'P2' },
+          ]),
+        ],
+        root
+      );
+      assert.equal(result.exitCode, 0, result.stderr || result.stdout);
+      const summary = JSON.parse(result.stdout.match(/batch-summary (\{[^\n]+\})/)![1]!);
+      assert.equal(summary.requested, 2);
+      assert.equal(summary.confirmed, 2);
+      assert.equal(summary.processes, 2);
+      const records = attempts(readFileSync(ticket, 'utf8'));
+      assert.deepEqual(
+        records.map((record) => [record.sddPhase, record.state]),
+        [
+          ['P1', 'PASS'],
+          ['P2', 'PASS'],
+        ]
+      );
+      assert.notEqual(records[0]!.runId, records[1]!.runId);
+      const failed = await runSddVerifyBatch(
+        root,
+        [
+          { task, phase: 'P1' },
+          { task, phase: 'missing' },
+          { task, phase: 'P2' },
+        ],
+        { homeDirectory: root }
+      );
+      assert.notEqual(failed.exitCode, 0);
+      assert.deepEqual(
+        attempts(readFileSync(ticket, 'utf8')).map((record) => record.sddPhase),
+        ['P1', 'P2', 'P1', 'P2']
+      );
+      for (const [signal, code] of [
+        ['SIGINT', 130],
+        ['SIGTERM', 143],
+      ] as const) {
+        const abort = new AbortController();
+        abort.abort(signal);
+        assert.equal(
+          (
+            await runSddVerifyBatch(root, [{ task, phase: 'P1' }], {
+              signal: abort.signal,
+              homeDirectory: root,
+            })
+          ).exitCode,
+          code
+        );
+      }
+    } finally {
+      cleanup();
+    }
+  });
   it('passes the exact pre-dispatch digest and prompt body through the universal report', async () => {
     const { root, ticket, cleanup } = fixture();
     try {

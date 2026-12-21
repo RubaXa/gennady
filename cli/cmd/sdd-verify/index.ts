@@ -5,6 +5,7 @@
 import { resolve } from 'node:path';
 import { parseSddVerifyInvocation } from './sdd-verify-invocation.ts';
 import { runSddVerifyFacade } from './sdd-verify.facade.ts';
+import { runSddVerifyBatch } from './sdd-verify-batch.ts';
 
 const parsed = parseSddVerifyInvocation(process.argv);
 if (!parsed.ok) {
@@ -24,16 +25,17 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   handlers.set(signal, handler);
   process.once(signal, handler);
 }
-const result = await runSddVerifyFacade(
-  projectRoot,
-  parsed.invocation.task,
-  parsed.invocation.phase,
-  {
-    signal: abort.signal,
-    ...(cancellationSignal === undefined ? {} : { cancellationSignal }),
-  }
-);
+const result =
+  'batch' in parsed.invocation
+    ? await runSddVerifyBatch(projectRoot, parsed.invocation.batch, {
+        signal: abort.signal,
+        recheck: parsed.invocation.recheck,
+      })
+    : await runSddVerifyFacade(projectRoot, parsed.invocation.task, parsed.invocation.phase, {
+        signal: abort.signal,
+        ...(cancellationSignal === undefined ? {} : { cancellationSignal }),
+      });
 for (const [signal, handler] of handlers) process.off(signal, handler);
 if (result.stdout !== '') process.stdout.write(result.stdout);
 if (result.stderr !== '') process.stderr.write(result.stderr);
-process.exit(result.exitCode);
+process.exitCode = result.exitCode;

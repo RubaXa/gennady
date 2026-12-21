@@ -197,6 +197,17 @@ walked.
 
 ## Acceptance
 
+### Opt-in completed-phase recheck
+
+`sdd-verify --batch ... --recheck` is a separate, explicitly selected mode for DONE phases with
+historical evidence of a successful full built-in Rust plan. It must run the built-in `fmt --check`,
+`check`, strict `clippy -D warnings` and selected tests with their original scope and flags. Its
+receipt identifies `recheck` and records only processes actually executed; historical evidence is
+an eligibility prerequisite, never the new PASS. A custom, missing or uncertain plan falls back
+to normal repair-first Verify. A failed recheck remains recorded and triggers a full Verify; the
+batch still reports failure. Ordinary code/unit selectors, staged-candidate policy and hooks retain
+their existing contracts.
+
 - A root `Cargo.toml` workspace with `cargo`, `rustfmt` and `cargo-clippy` on `PATH` plans `code`,
   `unit` and `full` without YAML; nothing is executed during planning.
 - `Cargo.toml` + script-less `package.json` + `stack.use: [rust]` resolves readiness, the phase

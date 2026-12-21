@@ -3,6 +3,7 @@
 // @consumers: sdd-verify/index.ts
 
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { relative } from 'node:path';
 import { validateTicketReviewPaths } from '../../../shared/sdd/audit-group.ts';
 import { approvalExecutionIssue } from '../../../shared/sdd/delegation.ts';
@@ -11,10 +12,18 @@ import { extractSection } from '../../../shared/sdd/section.ts';
 import { parsePhaseDetail, parsePhasesOverview } from '../../../shared/sdd/ticket.ts';
 import { resolveTicketArg } from '../../../shared/sdd/ticket-resolve.ts';
 import { resolveSddRuleSnapshot } from '../../../shared/rules/sdd-rule-snapshot.ts';
-import { runWithSddAttemptJournal } from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
+import {
+  hasHistoricalFullRustAttempt,
+  inspectSddPhaseAttempt,
+  currentSddRecheckWorktreeDigest,
+  failedSddAttemptIdentity,
+  runWithSddAttemptJournal,
+} from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
 import { resolveProjectSddVerifySelector } from '../../../shared/verify/planning/resolve-multistack.ts';
 import type { RemotePipelineObserver } from '../../../shared/verify/execution/remote-watcher.ts';
-import { runVerifyCommand } from '../verify/verify.cmd.ts';
+import { projectRustRecheckPlan, runVerifyCommand } from '../verify/verify.cmd.ts';
+import { isBuiltinRustPlan } from './sdd-verify-wave.ts';
+import type { VerifyPlan } from '../../../shared/verify/model/verify-report.type.ts';
 import { resolveRemotePipelineObserver } from '../verify/remote-provider.ts';
 
 type SddFacadeOutcome = Awaited<ReturnType<typeof runVerifyCommand>>;
@@ -48,6 +57,12 @@ export async function runSddVerifyFacade(
     /** @purpose Injectable exact-SHA observer used by deterministic facade contract tests. */
     readonly remoteObserver?: RemotePipelineObserver;
     readonly resolveRemoteObserver?: typeof resolveRemotePipelineObserver;
+    /** @internal Read-only phase preparation for a journal-owned wave. */
+    readonly internalPlanOnly?: boolean;
+    readonly recheck?: boolean;
+    readonly expectedFallbackTicket?: string;
+    readonly expectedFallbackDigest?: string;
+    readonly expectedFallbackHead?: string;
   } = {}
 ): Promise<SddFacadeOutcome> {
   let canonicalRoot: string;
@@ -64,6 +79,11 @@ export async function runSddVerifyFacade(
     const detail = 'detail' in resolved ? resolved.detail : resolved.reason;
     return failure(`cannot resolve ticket ${JSON.stringify(task)}: ${detail}`);
   }
+  if (
+    options.expectedFallbackTicket !== undefined &&
+    resolved.content !== options.expectedFallbackTicket
+  )
+    return failure('fallback context changed after the recheck');
   const overview = extractSection(resolved.content, 'PHASES_OVERVIEW');
   if (overview.status !== 'ok') return failure('ticket has no readable PHASES_OVERVIEW');
   const phases = parsePhasesOverview(overview.content);
@@ -88,100 +108,179 @@ export async function runSddVerifyFacade(
     return failure(`approval gate: ${approvalIssue}`);
   }
 
+  const execute = async (
+    planOnly = options.internalPlanOnly === true,
+    recheckPlan?: VerifyPlan
+  ): Promise<SddFacadeOutcome> => {
+    if (
+      options.expectedFallbackDigest !== undefined &&
+      currentSddRecheckWorktreeDigest(canonicalRoot, resolved.path, phase.id) !==
+        options.expectedFallbackDigest
+    )
+      return failure('fallback worktree changed after the recheck');
+    if (
+      options.expectedFallbackHead !== undefined &&
+      execFileSync('git', ['-C', canonicalRoot, 'rev-parse', '--verify', 'HEAD'], {
+        encoding: 'utf8',
+      }).trim() !== options.expectedFallbackHead
+    )
+      return failure('fallback HEAD changed after the recheck');
+    const coverageIssue = sddCoverageIssue(
+      canonicalRoot,
+      { kind: 'phase', task: resolved.identity.relative, phase: phase.id },
+      'preflight'
+    );
+    if (coverageIssue) return failure(coverageIssue);
+    const paths = validateTicketReviewPaths(canonicalRoot, resolved.content, {
+      phaseIds: [phase.id],
+      targetExpectation: 'existing',
+      deletedPhaseIds: phases.slice(0, phaseIndex + 1).map((candidate) => candidate.id),
+      handoffPhaseIds: [],
+      ticket: relative(canonicalRoot, resolved.path).split('\\').join('/'),
+    });
+    if (!paths.ok) {
+      return failure(
+        `${relative(canonicalRoot, resolved.path)} declares invalid path ${JSON.stringify(paths.path)}: ${paths.detail}`
+      );
+    }
+    const deletedFiles = [...paths.paths.deleted].sort((left, right) => left.localeCompare(right));
+    const scope = {
+      mode: 'files' as const,
+      files: [...new Set([...paths.paths.targets, ...deletedFiles])].sort((left, right) =>
+        left.localeCompare(right)
+      ),
+    };
+    let ruleDispatch: ReturnType<typeof resolveSddRuleSnapshot>;
+    try {
+      const detail = parsePhaseDetail(phaseSection.content);
+      const ticketPath = relative(canonicalRoot, fs.realpathSync(resolved.path))
+        .split('\\')
+        .join('/');
+      ruleDispatch = resolveSddRuleSnapshot({
+        root: canonicalRoot,
+        declaredSources: detail.rules,
+        declarationFile: ticketPath,
+        declarationProvenance: `${ticketPath}#PHASE_${phase.id}.Rules`,
+        targetFiles: paths.paths.targets,
+        plannedFiles: paths.paths.targets,
+        tombstoneFiles: deletedFiles,
+        intents: [phase.kind],
+      });
+    } catch (cause) {
+      return failure(
+        `phase ${JSON.stringify(phase.id)} RuleSnapshot cannot be resolved before Verify: ${cause instanceof Error ? cause.message : String(cause)}`
+      );
+    }
+
+    let selection: ReturnType<typeof resolveProjectSddVerifySelector>;
+    try {
+      selection = resolveProjectSddVerifySelector(canonicalRoot, phase.kind, {
+        scope,
+        ...(options.homeDirectory === undefined ? {} : { homeDirectory: options.homeDirectory }),
+      });
+    } catch (cause) {
+      return failure(
+        `phase ${JSON.stringify(phase.id)} Verify selector cannot be resolved: ${cause instanceof Error ? cause.message : String(cause)}`
+      );
+    }
+
+    return runVerifyCommand(
+      canonicalRoot,
+      { phase: selection.selector, planOnly, format: 'text' },
+      {
+        ...options,
+        ...(recheckPlan === undefined ? {} : { expectedPlan: recheckPlan, rustRecheck: true }),
+        request: {
+          scope,
+          knownDeletedFiles: deletedFiles,
+          rules: ruleDispatch.snapshot,
+          workflow: {
+            task: relative(canonicalRoot, resolved.path).split('\\').join('/'),
+            phase: phase.id,
+          },
+        },
+      }
+    );
+  };
+  if (options.internalPlanOnly) return execute();
+  let admittedPlan: VerifyPlan | undefined;
+  if (options.recheck) {
+    const prepared = await execute(true);
+    if (
+      prepared.exitCode === 0 &&
+      prepared.report !== undefined &&
+      isBuiltinRustPlan(canonicalRoot, prepared.report) &&
+      projectRustRecheckPlan(prepared.report.plan) !== null &&
+      hasHistoricalFullRustAttempt(canonicalRoot, resolved.content, phase.id, prepared.report.plan)
+    ) {
+      admittedPlan = prepared.report.plan;
+    }
+  }
   try {
-    return await runWithSddAttemptJournal({
+    const outcome = await runWithSddAttemptJournal({
       root: canonicalRoot,
       ticketPath: resolved.path,
       sddPhase: phase.id,
-      expectedTicketContent: resolved.content,
+      ...(admittedPlan === undefined ? {} : { mode: 'recheck' as const }),
+      expectedTicketContent: options.expectedFallbackTicket ?? resolved.content,
       terminalIssue: () =>
         sddCoverageIssue(
           canonicalRoot,
           { kind: 'phase', task: resolved.identity.relative, phase: phase.id },
           'phase-exit'
         ),
-      run: async () => {
-        const coverageIssue = sddCoverageIssue(
-          canonicalRoot,
-          { kind: 'phase', task: resolved.identity.relative, phase: phase.id },
-          'preflight'
-        );
-        if (coverageIssue) return failure(coverageIssue);
-        const paths = validateTicketReviewPaths(canonicalRoot, resolved.content, {
-          phaseIds: [phase.id],
-          targetExpectation: 'existing',
-          deletedPhaseIds: phases.slice(0, phaseIndex + 1).map((candidate) => candidate.id),
-          handoffPhaseIds: [],
-          ticket: relative(canonicalRoot, resolved.path).split('\\').join('/'),
-        });
-        if (!paths.ok) {
-          return failure(
-            `${relative(canonicalRoot, resolved.path)} declares invalid path ${JSON.stringify(paths.path)}: ${paths.detail}`
-          );
-        }
-        const deletedFiles = [...paths.paths.deleted].sort((left, right) =>
-          left.localeCompare(right)
-        );
-        const scope = {
-          mode: 'files' as const,
-          files: [...new Set([...paths.paths.targets, ...deletedFiles])].sort((left, right) =>
-            left.localeCompare(right)
-          ),
-        };
-        let ruleDispatch: ReturnType<typeof resolveSddRuleSnapshot>;
-        try {
-          const detail = parsePhaseDetail(phaseSection.content);
-          const ticketPath = relative(canonicalRoot, fs.realpathSync(resolved.path))
-            .split('\\')
-            .join('/');
-          ruleDispatch = resolveSddRuleSnapshot({
-            root: canonicalRoot,
-            declaredSources: detail.rules,
-            declarationFile: ticketPath,
-            declarationProvenance: `${ticketPath}#PHASE_${phase.id}.Rules`,
-            targetFiles: paths.paths.targets,
-            plannedFiles: paths.paths.targets,
-            tombstoneFiles: deletedFiles,
-            intents: [phase.kind],
-          });
-        } catch (cause) {
-          return failure(
-            `phase ${JSON.stringify(phase.id)} RuleSnapshot cannot be resolved before Verify: ${cause instanceof Error ? cause.message : String(cause)}`
-          );
-        }
-
-        let selection: ReturnType<typeof resolveProjectSddVerifySelector>;
-        try {
-          selection = resolveProjectSddVerifySelector(canonicalRoot, phase.kind, {
-            scope,
-            ...(options.homeDirectory === undefined
-              ? {}
-              : { homeDirectory: options.homeDirectory }),
-          });
-        } catch (cause) {
-          return failure(
-            `phase ${JSON.stringify(phase.id)} Verify selector cannot be resolved: ${cause instanceof Error ? cause.message : String(cause)}`
-          );
-        }
-
-        return runVerifyCommand(
-          canonicalRoot,
-          { phase: selection.selector, planOnly: false, format: 'text' },
-          {
-            ...options,
-            request: {
-              scope,
-              knownDeletedFiles: deletedFiles,
-              rules: ruleDispatch.snapshot,
-              workflow: {
-                task: relative(canonicalRoot, resolved.path).split('\\').join('/'),
-                phase: phase.id,
-              },
-            },
-          }
-        );
-      },
+      run: () => execute(false, admittedPlan),
     });
+    const terminalTicket =
+      admittedPlan === undefined ? undefined : fs.readFileSync(resolved.path, 'utf8');
+    const terminal =
+      terminalTicket === undefined ? null : inspectSddPhaseAttempt(terminalTicket, phase.id);
+    const failedIdentity =
+      terminalTicket === undefined ? null : failedSddAttemptIdentity(terminalTicket, phase.id);
+    if (
+      admittedPlan !== undefined &&
+      outcome.exitCode !== 0 &&
+      outcome.report?.verdict === 'fail' &&
+      terminal?.ok &&
+      terminal.state === 'FAIL' &&
+      failedIdentity !== null &&
+      currentSddRecheckWorktreeDigest(canonicalRoot, resolved.path, phase.id) ===
+        failedIdentity.worktreeDigest &&
+      !options.signal?.aborted
+    ) {
+      const fallback = await runSddVerifyFacade(root, task, phaseId, {
+        ...options,
+        recheck: false,
+        expectedFallbackTicket: terminalTicket!,
+        expectedFallbackDigest: failedIdentity.worktreeDigest,
+        expectedFallbackHead: failedIdentity.headSha,
+      });
+      return {
+        ...fallback,
+        exitCode: 1,
+        stdout: `${outcome.stdout}${fallback.stdout}`,
+        stderr: `${outcome.stderr}[sdd-verify] recheck failed; full Verify fallback was requested\n${fallback.stderr}`,
+        ...(outcome.report && fallback.report
+          ? {
+              report: {
+                ...fallback.report,
+                results: [...outcome.report.results, ...fallback.report.results],
+              },
+            }
+          : {}),
+      };
+    }
+    if (options.recheck && admittedPlan === undefined)
+      return {
+        ...outcome,
+        stderr: `[sdd-verify] recheck not eligible; ran full Verify\n${outcome.stderr}`,
+      };
+    if (admittedPlan !== undefined && outcome.exitCode !== 0)
+      return {
+        ...outcome,
+        stderr: `${outcome.stderr}[sdd-verify] full Verify not started: failed recheck context or ownership is unproven, or execution was interrupted\n`,
+      };
+    return outcome;
   } catch (cause) {
     return failure(cause instanceof Error ? cause.message : String(cause));
   }

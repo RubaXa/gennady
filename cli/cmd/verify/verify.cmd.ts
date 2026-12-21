@@ -8,7 +8,10 @@ import { runLocalVerifyPlan } from '../../../shared/verify/execution/repair-loop
 import type { RemotePipelineObserver } from '../../../shared/verify/execution/remote-watcher.ts';
 import type { VerifyScope } from '../../../shared/verify/model/verify-context.type.ts';
 import type { VerifyRuleSnapshot } from '../../../shared/verify/model/verify-context.type.ts';
-import type { VerifyRunReport } from '../../../shared/verify/model/verify-report.type.ts';
+import type {
+  VerifyPlan,
+  VerifyRunReport,
+} from '../../../shared/verify/model/verify-report.type.ts';
 import { resolveMultistackVerifyPlan } from '../../../shared/verify/planning/resolve-multistack.ts';
 import { buildVerifyRunReport } from '../../../shared/verify/reporting/build-report.ts';
 import { renderVerifyJson } from '../../../shared/verify/reporting/json-reporter.ts';
@@ -51,6 +54,93 @@ function errorMessage(cause: unknown): string {
 }
 
 /**
+ * @purpose Derive the strict read-only Rust recheck DAG from an already validated full plan.
+ * @param plan Full selected Rust plan.
+ * @returns Read-only plan, or null if any required command is incompatible.
+ */
+export function projectRustRecheckPlan(plan: VerifyPlan): VerifyPlan | null {
+  const ids = ['rust:clippy-fix', 'rust:format-fix', 'rust:fmt', 'rust:check', 'rust:clippy'];
+  if (plan.phase === 'unit') ids.push('rust:test');
+  if (
+    !['code', 'unit'].includes(plan.phase) ||
+    plan.trust.level !== 'local-runner' ||
+    plan.trust.source !== `builtin:rust.phases.${plan.phase}` ||
+    plan.steps.length !== ids.length ||
+    plan.steps.some(
+      (step, index) =>
+        step.id !== ids[index] || step.executor !== 'local' || step.command === undefined
+    )
+  )
+    return null;
+  const [repair, format, fmt, check, clippy, test] = plan.steps;
+  if (
+    repair!.effect !== 'repair' ||
+    format!.effect !== 'repair' ||
+    plan.steps.slice(2).some((step) => step.effect !== 'observe')
+  )
+    return null;
+  const cargo = check!.command!.argv[0];
+  const checkArgv = check!.command!.argv;
+  if (
+    !cargo ||
+    checkArgv[1] !== 'check' ||
+    checkArgv.at(-2) !== '--all-targets' ||
+    checkArgv.at(-1) !== '--locked'
+  )
+    return null;
+  const scope = checkArgv.slice(2, -2);
+  const validScope =
+    (scope.length === 1 && scope[0] === '--workspace') ||
+    (scope.length > 0 &&
+      scope.length % 2 === 0 &&
+      scope.every((token, index) =>
+        index % 2 === 0 ? token === '-p' : !!token && !token.startsWith('-')
+      ));
+  if (!validScope) return null;
+  const fmtScope = scope[0] === '--workspace' ? ['--all'] : scope;
+  const same = (actual: readonly string[], expected: readonly string[]) =>
+    JSON.stringify(actual) === JSON.stringify(expected);
+  if (
+    !same(fmt!.command!.argv, [cargo, 'fmt', ...fmtScope, '--', '--check']) ||
+    !same(clippy!.command!.argv, [
+      cargo,
+      'clippy',
+      ...scope,
+      '--all-targets',
+      '--locked',
+      '--',
+      '-D',
+      'warnings',
+    ]) ||
+    !same(repair!.command!.argv, [
+      cargo,
+      'clippy',
+      '--fix',
+      '--allow-dirty',
+      '--allow-staged',
+      '--allow-no-vcs',
+      ...scope,
+      '--all-targets',
+    ]) ||
+    !same(format!.command!.argv, [cargo, 'fmt', ...fmtScope])
+  )
+    return null;
+  if (
+    test &&
+    !same(test.command!.argv, [cargo, 'test', ...scope, '--locked']) &&
+    !same(test.command!.argv, [cargo, 'nextest', 'run', ...scope, '--locked'])
+  )
+    return null;
+  const selected = new Set(plan.steps.slice(2).map((step) => step.id));
+  return {
+    ...plan,
+    steps: plan.steps
+      .slice(2)
+      .map((step) => ({ ...step, needs: step.needs.filter((need) => selected.has(need)) })),
+  };
+}
+
+/**
  * @purpose Resolve, optionally execute, and project one target VerifyRunReport.
  * @param root Repository root selected by the process cwd.
  * @param invocation Strict normalized CLI invocation.
@@ -72,6 +162,10 @@ export async function runVerifyCommand(
     readonly resolveRemoteObserver?: typeof resolveRemotePipelineObserver;
     /** @purpose Optional scope already resolved by a trusted caller such as the SDD facade. */
     readonly request?: VerifyCommandRequest;
+    /** @internal A wave must not spawn if its prepared plan changed. */
+    readonly expectedPlan?: VerifyPlan;
+    /** @internal Full plan already admitted by the SDD journal. */
+    readonly rustRecheck?: boolean;
   } = {}
 ): Promise<{
   /** @purpose Deterministic process exit status. */
@@ -93,8 +187,34 @@ export async function runVerifyCommand(
         : { knownDeletedFiles: request.knownDeletedFiles }),
       ...(options.homeDirectory === undefined ? {} : { homeDirectory: options.homeDirectory }),
     });
+    if (
+      options.expectedPlan !== undefined &&
+      JSON.stringify(planning.plan) !== JSON.stringify(options.expectedPlan)
+    ) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: '[verify] prepared wave plan changed before execution\n',
+      };
+    }
     const plannedHeadSha = headSha(canonicalRoot);
     let executionPlanning = planning;
+    if (options.rustRecheck) {
+      if (options.expectedPlan === undefined || invocation.planOnly)
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: '[verify] recheck requires an admitted full plan\n',
+        };
+      const projected = projectRustRecheckPlan(planning.plan);
+      if (projected === null)
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: '[verify] recheck requires the strict built-in Rust plan\n',
+        };
+      executionPlanning = { ...planning, plan: projected };
+    }
     const remoteRequired = executionPlanning.plan.trust.level === 'remote-provider';
     const remoteResolution = remoteRequired
       ? options.remoteObserver === undefined

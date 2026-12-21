@@ -642,6 +642,16 @@ layer that now owns each invariant; UV-14 migrates project-level full coverage t
 
 <!--SECTION:OPEN_RISKS-->
 
+## Completed-phase batch recheck
+
+An explicit `--recheck` option for a batch selects a separate read-only Rust plan only for a
+DONE phase with a historical successful full built-in run. The new attempt must identify its mode,
+preserve the phase, scope, rules and coverage checks, and record only processes actually executed.
+An old PASS only establishes eligibility and cannot be copied as current evidence. A missing,
+custom or unproven plan falls back to ordinary Verify; failures remain in the journal and trigger a
+full Verify while the batch reports failure. No change is made to ordinary Verify, hooks or historical
+receipt validation.
+
 ## 8. Open Risks
 
 - **Детектор фиктивных скриптов — эвристика без реального парсера shell.** `isVacuousScript` ловит: no-op-класс (`echo …`, `true`, `:`, `exit 0`, пустой `node -e ""`, чистый `npm run`-переход); маскировку кода возврата no-op-фолбэком через `||`/`;` (после которого реальных команд не осталось, с учётом `set -e`); реальную команду в нефинальной ступени пайпа (`tsc | cat`, если нет `set -o pipefail`); сабшелл/brace-group фолбэк (`|| (echo x && true)`). Разбор учитывает кавычки и вложенность скобок, стрипает `#`-комментарии (закрыто `# --write`/`# gennady`), различает точный флаг (`--fix` мутирует, `--fix-dry-run` нет), требует `gennady` в позиции команды (не в `echo`/комментарии) и идёт по `npm`/`pnpm`/`yarn run`. Остаточные пропуски (осознанно, направление «пропустить экзотику» безопаснее «заблокировать честный проект»): написанная вручную всегда-успешная программа (`node -e "process.exit(0)"`), подстановки `$(...)`, `eval`, маскировка через индирекцию (`cmd || npm run fallback`). Ложное срабатывание опаснее (честный проект → `provisional` навсегда без override), поэтому правила консервативны. **Предложенное усиление:** waiver-механизм на уровне readiness (явная строка «скрипт настоящий, вот почему») для обхода ложного срабатывания без правки детектора.

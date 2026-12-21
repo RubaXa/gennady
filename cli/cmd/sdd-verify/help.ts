@@ -8,6 +8,17 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info('  npx gennady sdd-verify --task <ticket-path> --phase <PhaseID>');
+  console.info('  npx gennady sdd-verify --batch \'[{"task":"path","phase":"P1"}]\'');
+  console.info('  npx gennady sdd-verify --batch \'[{"task":"path","phase":"P1"}]\' --recheck');
+  console.info(
+    '  Recheck uses strict Rust observations for eligible DONE phases; otherwise it runs full Verify.'
+  );
+  console.info(
+    '  A failed recheck can trigger full Verify with repairs; the batch still reports failure.'
+  );
+  console.info(
+    '  Batch phases run in order; each gets its own attempt and any failure fails the batch.'
+  );
   console.info('');
   console.info('Phase mode:');
   console.info(

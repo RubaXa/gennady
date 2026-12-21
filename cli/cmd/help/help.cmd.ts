@@ -44,7 +44,7 @@ console.info('  sdd-state         Report deterministic project SDD state and rea
 console.info('  sdd-check         Check SDD artifacts; --coverage diagnoses declared ownership');
 console.info('  sdd-extract       Extract one anchored section from an SDD artifact');
 console.info('  sdd-new           Scaffold one SDD v2 artifact');
-console.info('  sdd-verify        Thin SDD task/phase facade over universal Verify');
+console.info('  sdd-verify        SDD task/phase and ordered batch over universal Verify');
 console.info('  verify            Run one unified Verify phase; text or stable JSON report');
 console.info(
   '  rules             Read-only embedded rule inventory, detail, and scoped resolution'

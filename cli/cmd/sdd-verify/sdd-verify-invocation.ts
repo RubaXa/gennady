@@ -12,6 +12,7 @@ function badInvocationMessage(detail: string): string {
     `[sdd-verify] ${ERR_CLI_SDD_VERIFY_BAD_INVOCATION}: ${detail}`,
     '  Phase verification reads kind, Target Files, and owning spec from the ticket.',
     '  usage: npx gennady sdd-verify --task <ticket-path> --phase <PhaseID>',
+    '  batch: npx gennady sdd-verify --batch <JSON-array-of-task-phase-pairs>',
     '  Whole-project verification: npx gennady verify --phase full',
   ].join('\n');
 }
@@ -24,10 +25,15 @@ function badInvocationMessage(detail: string): string {
 export function parseSddVerifyInvocation(argv: string[]):
   | {
       readonly ok: true;
-      readonly invocation: {
-        readonly task: string;
-        readonly phase: string;
-      };
+      readonly invocation:
+        | {
+            readonly task: string;
+            readonly phase: string;
+          }
+        | {
+            readonly batch: readonly { readonly task: string; readonly phase: string }[];
+            readonly recheck?: true;
+          };
     }
   | { readonly ok: false; readonly message: string } {
   let parsed: Record<string, unknown> & { _: string[] };
@@ -37,6 +43,8 @@ export function parseSddVerifyInvocation(argv: string[]):
       {
         task: { aliases: ['task'], takesValue: true },
         phase: { aliases: ['phase'], takesValue: true },
+        batch: { aliases: ['batch'], takesValue: true },
+        recheck: { aliases: ['recheck'], takesValue: false },
       },
       { strict: true }
     );
@@ -54,6 +62,54 @@ export function parseSddVerifyInvocation(argv: string[]):
       message: badInvocationMessage(`unexpected path argument(s): ${positional.join(' ')}`),
     };
   }
+  if (parsed.batch !== undefined) {
+    if (
+      parsed.task !== undefined ||
+      parsed.phase !== undefined ||
+      typeof parsed.batch !== 'string' ||
+      (parsed.recheck !== undefined && parsed.recheck !== true)
+    ) {
+      return {
+        ok: false,
+        message: badInvocationMessage('--batch cannot be combined with --task or --phase'),
+      };
+    }
+    try {
+      const pairs: unknown = JSON.parse(parsed.batch);
+      if (
+        !Array.isArray(pairs) ||
+        pairs.length === 0 ||
+        !pairs.every(
+          (pair: unknown) =>
+            pair !== null &&
+            typeof pair === 'object' &&
+            !Array.isArray(pair) &&
+            Object.keys(pair).length === 2 &&
+            typeof (pair as { task?: unknown }).task === 'string' &&
+            (pair as { task: string }).task.trim() !== '' &&
+            typeof (pair as { phase?: unknown }).phase === 'string' &&
+            (pair as { phase: string }).phase.trim() !== ''
+        )
+      )
+        throw new Error('expected a nonempty array of {task, phase} objects');
+      return {
+        ok: true,
+        invocation: {
+          batch: pairs as { task: string; phase: string }[],
+          ...(parsed.recheck === true ? { recheck: true as const } : {}),
+        },
+      };
+    } catch {
+      return {
+        ok: false,
+        message: badInvocationMessage(
+          '--batch requires a nonempty JSON array of {task, phase} objects'
+        ),
+      };
+    }
+  }
+  if (parsed.recheck !== undefined)
+    return { ok: false, message: badInvocationMessage('--recheck requires --batch') };
   const scalar = (
     key: 'task' | 'phase'
   ):
