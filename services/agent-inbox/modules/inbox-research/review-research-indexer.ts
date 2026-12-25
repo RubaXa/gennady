@@ -22,6 +22,8 @@ import {
   tokenizeResearchText,
   trigramSimilarity,
 } from './review-research-text.ts';
+import { assessNoteFreshness } from './review-research-freshness.ts';
+import type { ReviewResearchFreshness } from './review-research-freshness.ts';
 import type {
   ReviewResearchBrief,
   ReviewResearchCluster,
@@ -825,6 +827,8 @@ function runSearch(
       matchedFields: match.matchedFields,
       why: `matched ${match.matchedTerms.join(', ') || parsed.phrase || 'filter'} in ${match.matchedFields.join(', ') || 'fields'}`,
       sourcesCount: note.sources.length,
+      ...(note.researched ? { researched: note.researched } : {}),
+      ...(note.verified ? { verified: note.verified } : {}),
     });
   }
   hits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
@@ -1006,6 +1010,13 @@ export function neighborsOf(
   );
 }
 
+const FRESHNESS_LABEL: Record<string, string> = {
+  fresh: 'свежо',
+  verify: 'проверить',
+  stale: 'устарело',
+  unknown: 'нет даты',
+};
+
 /**
  * @purpose Build a compact bounded brief for the orchestrator.
  * @param root Research vault root.
@@ -1016,7 +1027,11 @@ export function neighborsOf(
 export function briefResearch(
   root: string,
   query: string,
-  opts: ReviewResearchSearchOptions & { budget?: number } = {}
+  opts: ReviewResearchSearchOptions & {
+    budget?: number;
+    now?: string;
+    checkRepo?: boolean;
+  } = {}
 ): ReviewResearchBrief {
   const index = ensureResearchIndex(root);
   const budget = Math.max(250, opts.budget ?? 1500);
@@ -1031,8 +1046,12 @@ export function briefResearch(
   let chars = 0;
   for (const hit of search.hits) {
     const claim = hit.gist.length > 260 ? `${hit.gist.slice(0, 259).trimEnd()}…` : hit.gist;
-    const entryChars = hit.id.length + hit.title.length + claim.length + 120;
+    const entryChars = hit.id.length + hit.title.length + claim.length + 150;
     if (summary.length > 0 && chars + entryChars > maxChars * 0.72) break;
+    const note = index.notes[hit.id];
+    const freshness = note
+      ? assessNoteFreshness(note, { now: opts.now, checkRepo: opts.checkRepo })
+      : undefined;
     summary.push({
       id: hit.id,
       title: hit.title,
@@ -1043,6 +1062,14 @@ export function briefResearch(
       sources: hit.sourcesCount,
       score: hit.score,
       path: hit.path,
+      ...(hit.researched ? { researched: hit.researched } : {}),
+      ...(freshness
+        ? {
+            freshness: freshness.state,
+            ageDays: freshness.ageDays,
+            freshnessReasons: freshness.reasons,
+          }
+        : {}),
     });
     chars += entryChars;
   }
@@ -1105,6 +1132,19 @@ export function briefResearch(
     );
   }
   if (staleIds.length > 0) suggested.push(`Перепроверить/обогатить узлы: ${staleIds.join(', ')}`);
+  const actuality = summary.filter(
+    (entry) => entry.freshness === 'verify' || entry.freshness === 'stale'
+  );
+  if (actuality.length > 0) {
+    suggested.push(
+      `Проверить актуальность перед использованием (не блокер): ${actuality
+        .map(
+          (entry) =>
+            `${entry.id} (${entry.freshness}, ресерч ${entry.researched?.slice(0, 10) ?? 'n/a'})`
+        )
+        .join('; ')}`
+    );
+  }
 
   const prefix = 'npx tsx ~/Developer/gennady/cli/gennady.ts research';
   const howToGet: ReviewResearchBrief['howToGet'] = [
@@ -1113,6 +1153,7 @@ export function briefResearch(
       cmd: `${prefix} search "${query.replace(/"/g, '\\"')}" --json`,
     },
     { what: 'динамические кластеры', cmd: `${prefix} clusters --json` },
+    { what: 'актуальность базы', cmd: `${prefix} freshness --json` },
   ];
   for (const item of summary.slice(0, 3)) {
     howToGet.push({
@@ -1143,7 +1184,11 @@ export function briefResearch(
     ...(summary.length > 0
       ? summary.map(
           (s) =>
-            `- [${s.id}] ${s.title} — ${s.claim} (${s.confidence}, ${s.status}, источников: ${s.sources})`
+            `- [${s.id}] ${s.title} — ${s.claim} (${s.confidence}, ${s.status}, источников: ${s.sources}${
+              s.freshness
+                ? `, ресерч: ${s.researched?.slice(0, 10) ?? 'n/a'} (${FRESHNESS_LABEL[s.freshness] ?? s.freshness})`
+                : ''
+            })`
         )
       : ['- В базе нет релевантных знаний.']),
     ...(precedents.length > 0
@@ -1167,6 +1212,11 @@ export function briefResearch(
       ...(summary.length > 0
         ? [`- ${summary[0]!.id}: ${summary[0]!.title} — ${summary[0]!.claim}`]
         : ['- совпадений нет']),
+      ...(summary[0]?.freshness
+        ? [
+            `Актуальность: ${summary[0]!.freshness}, ресерч: ${summary[0]!.researched?.slice(0, 10) ?? 'n/a'}`,
+          ]
+        : []),
       `Детали: \`${prefix} show ${summary[0]?.id ?? '<ID>'} --json\``,
     ];
     summaryText = compact.join('\n');
@@ -1206,6 +1256,7 @@ export function showResearchNote(
 ): {
   ok: boolean;
   note?: ReviewResearchNote;
+  freshness?: ReviewResearchFreshness;
   markdown?: string;
   absPath?: string;
   neighbors?: ReviewResearchNeighbor[];
@@ -1217,6 +1268,7 @@ export function showResearchNote(
   return {
     ok: true,
     note,
+    freshness: assessNoteFreshness(note),
     markdown: existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined,
     absPath,
     neighbors: neighborsOf(index, id, 1),

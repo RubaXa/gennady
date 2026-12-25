@@ -308,6 +308,8 @@ export function parseResearchNodeContent(content: string, relPath: string): Revi
     origin: toOrigin(data.origin),
     created: data.created ? String(data.created) : undefined,
     updated: data.updated ? String(data.updated) : undefined,
+    researched: data.researched ? String(data.researched) : undefined,
+    verified: data.verified ? String(data.verified) : undefined,
   };
   const headings = extractHeadings(normalized);
   return {
@@ -384,7 +386,7 @@ function toOrigin(value: unknown): ReviewResearchFrontmatter['origin'] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const item = value as Record<string, unknown>;
   const origin: ReviewResearchFrontmatter['origin'] = {};
-  for (const key of ['mr', 'report', 'topic', 'run', 'worker'] as const) {
+  for (const key of ['mr', 'report', 'topic', 'run', 'worker', 'repo', 'commit'] as const) {
     if (item[key]) origin[key] = String(item[key]);
   }
   return origin;
@@ -410,6 +412,8 @@ export function serializeResearchNode(note: ReviewResearchNote): string {
     origin: note.origin,
     created: note.created,
     updated: note.updated,
+    researched: note.researched,
+    verified: note.verified,
   };
   for (const key of Object.keys(frontmatter) as Array<keyof typeof frontmatter>) {
     if (frontmatter[key] === undefined) delete frontmatter[key];
@@ -610,9 +614,16 @@ npx gennady research links PAT-0001 --depth 2 --json
 npx gennady research add --type pattern --title "..." --summary "..."
 npx gennady research upsert --json
 npx gennady research ingest <research.md> --report <dir> --ref <ref>
+npx gennady research freshness
+npx gennady research verify <ID>
 npx gennady research repair
 npx gennady research validate
 \`\`\`
+
+Research nodes carry a mandatory \`researched\` date (and optional \`verified\`); freshness is
+non-aggressive by default: \`verify\` after 30 days, \`stale\` after 90 days, plus changed repository
+anchors for code-grounded nodes. \`research brief\` surfaces freshness markers and suggested
+actuality checks; \`research verify <ID>\` records a manual actuality re-check.
 
 Search is deterministic: normalization (NFKC, lowercase, ё→е), aliases, field-weighted BM25-like
 ranking, graph neighbors, and explicit retrieval commands. AI works on top of \`brief\`; the base

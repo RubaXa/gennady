@@ -24,9 +24,11 @@ import {
   ingestResearchFile,
   linkResearchNodes,
   upsertResearchNode,
+  verifyResearchNode,
 } from '../../../services/agent-inbox/modules/inbox-research/review-research-writer.ts';
 import { validateResearchVault } from '../../../services/agent-inbox/modules/inbox-research/review-research-validator.ts';
 import { repairResearchVault } from '../../../services/agent-inbox/modules/inbox-research/review-research-maintenance.ts';
+import { buildResearchFreshnessReport } from '../../../services/agent-inbox/modules/inbox-research/review-research-freshness.ts';
 import type { ReviewResearchNodeInput } from '../../../services/agent-inbox/modules/inbox-research/types/review-research-node.type.ts';
 import { printResearchHelp } from './help.ts';
 
@@ -43,6 +45,7 @@ const BOOLEAN_FLAGS = new Set([
   'keep-sources',
   'keep-legacy',
   'keep-placeholders',
+  'no-repo',
 ]);
 const VALUE_FLAGS = new Set([
   'root',
@@ -73,6 +76,13 @@ const VALUE_FLAGS = new Set([
   'content',
   'path',
   'scope',
+  'repo',
+  'commit',
+  'researched',
+  'now',
+  'verify-days',
+  'stale-days',
+  'date',
 ]);
 const REPEATABLE_FLAGS = new Set([
   'tag',
@@ -350,12 +360,54 @@ export async function run(argv: string[] = process.argv): Promise<number> {
           root,
           absPath: result.absPath,
           note: result.note,
+          freshness: result.freshness,
           neighbors: result.neighbors ?? [],
           howToGet: [
             `npx tsx ~/Developer/gennady/cli/gennady.ts research links ${id} --depth 2 --json`,
             result.absPath,
           ],
         });
+        return 0;
+      }
+      case 'freshness': {
+        const report = buildResearchFreshnessReport(root, {
+          scope: resolveScope(flags),
+          now: flagString(flags, 'now'),
+          verifyAfterDays: flagNumber(flags, 'verify-days'),
+          staleAfterDays: flagNumber(flags, 'stale-days'),
+          checkRepo: flags['no-repo'] !== true,
+        });
+        if (flagString(flags, 'format') === 'markdown' || flagString(flags, 'format') === 'md') {
+          console.info(
+            `# Актуальность research (${report.generatedAt}) · пороги: verify ${report.thresholds.verifyAfterDays}д, stale ${report.thresholds.staleAfterDays}д`
+          );
+          console.info(
+            `Итого: fresh ${report.counts.fresh} · verify ${report.counts.verify} · stale ${report.counts.stale} · unknown ${report.counts.unknown}`
+          );
+          for (const item of report.items) {
+            if (item.state === 'fresh' && item.repo.changedAnchors.length === 0) continue;
+            const repo =
+              item.repo.changedAnchors.length > 0
+                ? ` · repo changed: ${item.repo.changedAnchors.slice(0, 5).join(', ')}`
+                : '';
+            console.info(
+              `- [${item.id}] ${item.state} · ресерч ${item.researched?.slice(0, 10) ?? 'n/a'} · ${item.ageDays ?? '?'}д · ${item.reasons.join(', ')}${repo}`
+            );
+          }
+          return 0;
+        }
+        print(report);
+        return 0;
+      }
+      case 'verify': {
+        const id = flagString(flags, 'id') ?? positional[0];
+        if (!id) {
+          print({ ok: false, error: 'INVALID_ARGS: provide node ID' });
+          return 1;
+        }
+        const result = verifyResearchNode(root, id, { date: flagString(flags, 'date') });
+        const shown = showResearchNote(root, id);
+        print({ ...result, root, freshness: shown.freshness });
         return 0;
       }
       case 'links': {
@@ -405,6 +457,9 @@ export async function run(argv: string[] = process.argv): Promise<number> {
           ref: flagString(flags, 'ref', 'mr'),
           reportDir: flagString(flags, 'report'),
           createSources: flags['with-sources'] === true,
+          repo: flagString(flags, 'repo'),
+          commit: flagString(flags, 'commit'),
+          researched: flagString(flags, 'researched'),
         });
         print(result);
         return 0;

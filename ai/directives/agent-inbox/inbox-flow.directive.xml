@@ -238,8 +238,15 @@
       (`research show <ID> --json`, artifact path); they enrich the shared base with
       `research ingest <reportsDir>/research.md --report <reportsDir> --ref <ref>` (or `add`/`link`
       for targeted edits). The base persists across MRs and is NOT wiped by `inbox --reset`; nodes
-      carry provenance (`mr`, `report`, `topic`, sources). If the base is unavailable or empty,
-      record `n/a — <причина>` and proceed honestly.
+      carry provenance (`mr`, `report`, `topic`, `sources`), a mandatory research date
+      (`researched`), and optional `verified` (latest actuality re-check via `research verify <ID>`).
+      Freshness is non-aggressive (`research freshness`): use results as-is while fresh; for
+      `verify`/`stale` (age past the review window or repository anchor changes) say in chat that
+      actuality should be confirmed before relying on them — do not discard the node aggressively
+      and do not block review; after checking actuality, record `research verify <ID>` (or refresh
+      with a new research run). For repository-grounded knowledge compare the recorded repository
+      anchors/commit via `research freshness`. If the base is unavailable or empty, record
+      `n/a — <причина>` and proceed honestly.
     </Axiom>
     <Axiom id="AX_GATE_INTEGRITY">
       Deterministic gates (`--validate`, `--quality`, `--validate-topic`) are sensors, not targets to
@@ -742,7 +749,9 @@
     13. **Research base first.** `AX_RESEARCH_BASE` — query `gennady research brief` before proposing
         research topics, show compressed base conclusion + node IDs + commands, and have research
         workers enrich `~/.gennady/review-research` via `research ingest` and record `## База знаний`
-        (used/added IDs, summary, how to get details) in `research.md`.
+        (used/added IDs, summary, how to get details) in `research.md`; respect freshness markers
+        (`research freshness`): `verify`/`stale` are non-blocking but require an actuality note or
+        re-check (`research verify <ID>` after verification).
     14. **Specs are hypotheses; comments must add signal.** `AX_SPEC_INTEGRITY` + `AX_COMMENT_ADDS_INFO`
         — never trust a spec without a freshness/coherence audit; every changed/linked spec is checked
         whole for conflicts, stale/obsolete conditions, reachability/achievability, duplication and

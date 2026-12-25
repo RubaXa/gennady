@@ -10,6 +10,7 @@ import {
   isResearchIndexFresh,
 } from './review-research-indexer.ts';
 import { isMeaningfulResearchTag, isPlaceholderResearchValue } from './review-research-text.ts';
+import { repoMetadataFromReport, resolveRepoFromMrRef } from './review-research-freshness.ts';
 import {
   listResearchMarkdownFiles,
   parseResearchNodeAt,
@@ -79,6 +80,10 @@ export type ReviewResearchRepairResult = {
     dedupedSections: number;
     /** @purpose Non-meaningful tags removed. */
     cleanedTags: number;
+    /** @purpose Active nodes that received a researched date backfill. */
+    datedNodes: number;
+    /** @purpose Active nodes that received origin.repo/commit backfill from report context. */
+    repoBackfilled: number;
   };
 };
 
@@ -217,6 +222,8 @@ export function repairResearchVault(
     removedRelations: 0,
     dedupedSections: 0,
     cleanedTags: 0,
+    datedNodes: 0,
+    repoBackfilled: 0,
   };
   const now = new Date().toISOString();
 
@@ -228,7 +235,42 @@ export function repairResearchVault(
       changes: [...new Set([...(prev?.changes ?? []), change])],
     });
   };
+  const originOverrides = new Map<string, ReviewResearchOrigin>();
   const activeNotes = notes.filter((note) => !archivedIds.has(note.id));
+  const researchedOverrides = new Map<string, string>();
+  for (const note of activeNotes) {
+    const validDate = (value?: string): number | null => {
+      if (!value) return null;
+      const ms = Date.parse(value);
+      return Number.isFinite(ms) ? ms : null;
+    };
+    if (!note.researched && note.type !== 'map') {
+      const fallbackMs = validDate(note.origin.run) ?? validDate(note.created) ?? Date.now();
+      researchedOverrides.set(note.id, new Date(fallbackMs).toISOString());
+      addOverride(note, overrides.get(note.id)?.body ?? note.body, 'researched-filled');
+      counts.datedNodes++;
+    }
+    if (note.origin.report || note.origin.mr) {
+      const meta = note.origin.report ? repoMetadataFromReport(note.origin.report) : {};
+      const repo = meta.repo ?? resolveRepoFromMrRef(note.origin.mr) ?? undefined;
+      const current = originOverrides.get(note.id) ?? note.origin;
+      const patch: ReviewResearchOrigin = { ...current };
+      let changed = false;
+      if (!current.repo && repo) {
+        patch.repo = repo;
+        changed = true;
+      }
+      if (!current.commit && meta.commit) {
+        patch.commit = meta.commit;
+        changed = true;
+      }
+      if (changed) {
+        originOverrides.set(note.id, patch);
+        addOverride(note, overrides.get(note.id)?.body ?? note.body, 'repo-provenance');
+        counts.repoBackfilled++;
+      }
+    }
+  }
   const casesByKnowledge = new Map<string, ReviewResearchNote[]>();
   for (const candidate of activeNotes) {
     if (candidate.type !== 'case') continue;
@@ -239,7 +281,6 @@ export function repairResearchVault(
       casesByKnowledge.set(relation.to, list);
     }
   }
-  const originOverrides = new Map<string, ReviewResearchOrigin>();
   for (const note of activeNotes) {
     if (!isKnowledgeNodeType(note.type)) continue;
     const linkedCases = (casesByKnowledge.get(note.id) ?? [])
@@ -256,7 +297,10 @@ export function repairResearchVault(
         }
       }
       if (filledAny) {
-        originOverrides.set(note.id, filled);
+        originOverrides.set(note.id, {
+          ...(originOverrides.get(note.id) ?? note.origin),
+          ...filled,
+        });
         addOverride(note, overrides.get(note.id)?.body ?? note.body, 'provenance-filled');
       }
     }
@@ -343,6 +387,7 @@ export function repairResearchVault(
       relations,
       tags,
       origin: originOverrides.get(note.id) ?? note.origin,
+      researched: researchedOverrides.get(note.id) ?? note.researched ?? note.created ?? now,
       body: body.trim(),
       updated: now,
       contentHash: '',

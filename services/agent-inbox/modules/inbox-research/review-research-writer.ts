@@ -26,6 +26,7 @@ import {
   normalizeResearchKey,
   stripResearchHtmlComments,
 } from './review-research-text.ts';
+import { repoMetadataFromReport, resolveGitRepoRoot } from './review-research-freshness.ts';
 import type { ReviewResearchMutationResult } from './types/review-research-index.type.ts';
 import type {
   ReviewResearchConfidence,
@@ -86,6 +87,8 @@ function normalizeInput(input: ReviewResearchNodeInput): {
   relations: ReviewResearchRelation[];
   sources: ReviewResearchSource[];
   origin: ReviewResearchOrigin;
+  researched?: string;
+  verified?: string;
   summary: string;
   sections: Record<string, string>;
   body?: string;
@@ -105,7 +108,7 @@ function normalizeInput(input: ReviewResearchNodeInput): {
   const relations = uniqueRelations(input.relations ?? []);
   const sources = uniqueSources(input.sources ?? []);
   const origin: ReviewResearchOrigin = {};
-  for (const key of ['mr', 'report', 'topic', 'run', 'worker'] as const) {
+  for (const key of ['mr', 'report', 'topic', 'run', 'worker', 'repo', 'commit'] as const) {
     const value = input.origin?.[key];
     if (value) origin[key] = String(value);
   }
@@ -123,6 +126,8 @@ function normalizeInput(input: ReviewResearchNodeInput): {
     relations,
     sources,
     origin,
+    researched: input.researched ? String(input.researched).trim() : undefined,
+    verified: input.verified ? String(input.verified).trim() : undefined,
     summary: String(input.summary ?? '').trim(),
     sections,
     body: input.body,
@@ -161,7 +166,7 @@ function mergeOrigin(
   input: ReviewResearchOrigin
 ): ReviewResearchOrigin {
   const merged: ReviewResearchOrigin = { ...existing };
-  for (const key of ['mr', 'report', 'topic', 'run', 'worker'] as const) {
+  for (const key of ['mr', 'report', 'topic', 'run', 'worker', 'repo', 'commit'] as const) {
     if (!merged[key] && input[key]) merged[key] = input[key];
   }
   return merged;
@@ -187,6 +192,8 @@ function mergeNote(
     summary: input.summary || existing.summary,
     created: existing.created ?? now,
     updated: now,
+    researched: input.researched || existing.researched || existing.created || now,
+    verified: input.verified ?? existing.verified,
     path: existing.path,
     body: existing.body,
     contentHash: '',
@@ -310,6 +317,8 @@ function comparableNote(note: ReviewResearchNote): string {
     ),
     summary: note.summary,
     created: note.created,
+    researched: note.researched,
+    verified: note.verified,
     path: note.path,
     body: note.body,
     headings: note.headings,
@@ -370,6 +379,8 @@ function buildCreatedNote(
     origin: normalized.origin,
     created: now,
     updated: now,
+    researched: normalized.researched ?? now,
+    verified: normalized.verified,
     path,
     body,
     contentHash: '',
@@ -821,7 +832,14 @@ function depersonalizeTitle(title: string): string {
 export function ingestResearchFile(
   root: string,
   researchMdPath: string,
-  opts: { ref?: string; reportDir?: string; createSources?: boolean } = {}
+  opts: {
+    ref?: string;
+    reportDir?: string;
+    createSources?: boolean;
+    repo?: string;
+    commit?: string;
+    researched?: string;
+  } = {}
 ): ReviewResearchMutationResult {
   initResearchVault(root);
   const absResearch = resolve(researchMdPath);
@@ -844,6 +862,20 @@ export function ingestResearchFile(
   const ref = opts.ref ?? '';
   const report = opts.reportDir ? resolve(opts.reportDir) : resolve(absResearch, '..');
   const createSources = opts.createSources === true;
+  const researchDate = (() => {
+    const explicit = opts.researched ? Date.parse(opts.researched) : NaN;
+    if (Number.isFinite(explicit)) return new Date(explicit).toISOString();
+    try {
+      return statSync(absResearch).mtime.toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  })();
+  const contextMeta = repoMetadataFromReport(report);
+  const repoRoot = opts.repo
+    ? (resolveGitRepoRoot(opts.repo) ?? resolve(opts.repo))
+    : contextMeta.repo;
+  const repoCommit = opts.commit ?? contextMeta.commit;
   const existingNotes = allNotes(root);
   const sourceOrigins = new Map<string, ReviewResearchOrigin>();
   if (createSources) {
@@ -886,6 +918,8 @@ export function ingestResearchFile(
       report,
       topic: block.id,
       run: existingCase?.origin.run ?? now,
+      ...(repoRoot ? { repo: repoRoot } : {}),
+      ...(repoCommit ? { commit: repoCommit } : {}),
     };
     const createdSourceIds = new Set<string>();
     const sourceResults: ReviewResearchMutationResult[] = [];
@@ -916,6 +950,7 @@ export function ingestResearchFile(
           confidence: 'medium',
           sources: [{ url, title: host }],
           origin: sourceOrigin,
+          researched: researchDate,
           summary: `Внешний источник: ${url}.`,
           sections: {
             Суть: `Внешний источник: ${url}.`,
@@ -945,6 +980,8 @@ export function ingestResearchFile(
       topic: block.id,
       run: existingCase?.origin.run ?? now,
       worker: 'research-ingest',
+      ...(repoRoot ? { repo: repoRoot } : {}),
+      ...(repoCommit ? { commit: repoCommit } : {}),
     };
     const existingByOrigin = existingNotes.find(
       (n) =>
@@ -981,6 +1018,7 @@ export function ingestResearchFile(
             urls.length >= 2 || existingKnowledge.confidence === 'high' ? 'high' : 'medium',
           sources: urls.map((url) => ({ url })),
           origin: knowledgeOrigin,
+          researched: researchDate,
           summary: summaryText,
           sections: knowledgeSections,
           ...(createSources && createdSourceIds.size > 0
@@ -1003,6 +1041,7 @@ export function ingestResearchFile(
         confidence: urls.length >= 2 ? 'high' : 'medium',
         sources: urls.map((url) => ({ url })),
         origin: knowledgeOrigin,
+        researched: researchDate,
         summary: summaryText,
         sections: knowledgeSections,
         relations: [...createdSourceIds].sort().map((id) => ({ rel: 'supported_by', to: id })),
@@ -1028,6 +1067,7 @@ export function ingestResearchFile(
       confidence: 'medium',
       sources: urls.map((url) => ({ url })),
       origin: caseOrigin,
+      researched: researchDate,
       summary: summaryText,
       sections: {
         Суть: summaryText || `Прецедент исследования по теме «${knowledgeTitle}».`,
@@ -1076,6 +1116,56 @@ export function ingestResearchFile(
     },
     changed
   );
+}
+
+/**
+ * @purpose Record a manual actuality verification timestamp on an existing node.
+ * @param root Research vault root.
+ * @param id Stable node ID.
+ * @param [opts] Optional explicit verification date (defaults to now).
+ * @returns Mutation result with updated node/path and freshness metadata.
+ */
+export function verifyResearchNode(
+  root: string,
+  id: string,
+  opts: { date?: string } = {}
+): ReviewResearchMutationResult & { verified: string } {
+  initResearchVault(root);
+  const notes = allNotes(root);
+  const note = notes.find((n) => n.id === id);
+  if (!note) throw new Error(`node not found: ${id}`);
+  const rawDate = opts.date ?? new Date().toISOString();
+  const parsed = Date.parse(rawDate);
+  if (!Number.isFinite(parsed)) throw new Error(`invalid verification date: ${rawDate}`);
+  const verified = new Date(parsed).toISOString();
+  if (note.verified === verified) {
+    return {
+      ...finalizeResult(
+        root,
+        'unchanged',
+        [id],
+        [note.path],
+        {
+          nodes: [{ id, action: 'unchanged', title: note.title, path: note.path }],
+        },
+        false
+      ),
+      verified,
+    };
+  }
+  const merged: ReviewResearchNote = {
+    ...note,
+    verified,
+    updated: new Date().toISOString(),
+    contentHash: '',
+  };
+  writeNode(root, merged);
+  return {
+    ...finalizeResult(root, 'updated', [id], [note.path], {
+      nodes: [{ id, action: 'verified', title: note.title, path: note.path }],
+    }),
+    verified,
+  };
 }
 
 /**
@@ -1161,6 +1251,7 @@ export function importResearchPath(
       confidence: 'medium',
       sources,
       origin,
+      researched: new Date(statSync(file).mtime).toISOString(),
       summary: summary || title,
       body,
     });

@@ -213,6 +213,31 @@ export function validateResearchVault(
         message: '## Суть is empty or a placeholder',
       });
     }
+    if (note.status === 'active' && note.type !== 'map') {
+      if (!note.researched || note.researched.trim() === '') {
+        issues.push({
+          severity: 'error',
+          code: 'MISSING_RESEARCH_DATE',
+          path: relPath,
+          message: 'active research node must have frontmatter researched date',
+        });
+      } else if (!Number.isFinite(Date.parse(note.researched))) {
+        issues.push({
+          severity: 'error',
+          code: 'INVALID_RESEARCH_DATE',
+          path: relPath,
+          message: `invalid researched date: ${note.researched}`,
+        });
+      }
+    }
+    if (note.verified && !Number.isFinite(Date.parse(note.verified))) {
+      issues.push({
+        severity: 'error',
+        code: 'INVALID_VERIFY_DATE',
+        path: relPath,
+        message: `invalid verified date: ${note.verified}`,
+      });
+    }
     const sectionBodies = new Map<string, string>();
     for (const section of noteSections(note.body)) {
       const normalized = section.text.replace(/\s+/g, ' ').trim();

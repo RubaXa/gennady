@@ -220,6 +220,10 @@ npx gennady research links PAT-0001 --depth 2
 # (placeholder/FILL-блоки пропускаются; URL хранятся в knowledge/case, source-заглушки не плодятся)
 npx gennady research ingest <report>/research.md --report <report> --ref group/proj!1
 npx gennady research add --type pattern --title "..." --summary "..."
+# Актуальность: дата ресерча обязательна; пороги неагрессивные (verify >30д, stale >90д),
+# плюс проверка изменившихся файлов-якорей репозитория (git diff/log по origin.repo/commit)
+npx gennady research freshness --json
+npx gennady research verify PAT-0001 --date 2026-12-25T00:00:00.000Z
 # Обслуживание: архив source/placeholder/legacy-узлов, чистка связей/дублей/тегов
 npx gennady research repair --dry-run
 npx gennady research validate

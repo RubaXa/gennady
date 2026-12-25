@@ -51,6 +51,10 @@ export type ReviewResearchOrigin = {
   run?: string;
   /** @purpose Worker identity when supplied. */
   worker?: string;
+  /** @purpose Local repository root used while researching (for stale-code checks). */
+  repo?: string;
+  /** @purpose Repository commit SHA observed while researching. */
+  commit?: string;
 };
 
 /** @purpose Parsed frontmatter of a markdown node. */
@@ -81,6 +85,10 @@ export type ReviewResearchFrontmatter = {
   created?: string;
   /** @purpose Last update timestamp. */
   updated?: string;
+  /** @purpose Date/time when the research content was produced or last materially changed. */
+  researched?: string;
+  /** @purpose Date/time when freshness/actuality was last verified without rewriting content. */
+  verified?: string;
 };
 
 /** @purpose In-memory representation of one parsed markdown node. */
@@ -119,6 +127,10 @@ export type ReviewResearchNodeInput = {
   sources?: ReviewResearchSource[];
   /** @purpose Provenance metadata. */
   origin?: ReviewResearchOrigin;
+  /** @purpose Explicit research date/time (ISO). */
+  researched?: string;
+  /** @purpose Explicit verification date/time (ISO). */
+  verified?: string;
   /** @purpose Short summary for the summary section. */
   summary?: string;
   /** @purpose Section overrides keyed by heading text (without `## `). */

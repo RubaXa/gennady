@@ -155,6 +155,10 @@ export type ReviewResearchSearchHit = {
   why: string;
   /** @purpose Number of attached external sources. */
   sourcesCount: number;
+  /** @purpose Research content date when tracked. */
+  researched?: string;
+  /** @purpose Last verification date when tracked. */
+  verified?: string;
 };
 
 /** @purpose Search options accepted by the core search API. */
@@ -240,15 +244,32 @@ export type ReviewResearchBrief = {
   };
   /** @purpose Compressed matched claims under the token budget. */
   summary: Array<{
+    /** @purpose Stable node ID. */
     id: string;
+    /** @purpose Node title. */
     title: string;
+    /** @purpose Node type. */
     type: string;
+    /** @purpose Compressed claim text. */
     claim: string;
+    /** @purpose Confidence level. */
     confidence: string;
+    /** @purpose Lifecycle status. */
     status: string;
+    /** @purpose Attached source count. */
     sources: number;
+    /** @purpose Search relevance score. */
     score: number;
+    /** @purpose Relative markdown path. */
     path: string;
+    /** @purpose Research date used for freshness. */
+    researched?: string;
+    /** @purpose Non-aggressive freshness verdict. */
+    freshness?: 'fresh' | 'verify' | 'stale' | 'unknown';
+    /** @purpose Age in days used for freshness. */
+    ageDays?: number | null;
+    /** @purpose Machine-readable freshness reasons. */
+    freshnessReasons?: string[];
   }>;
   /** @purpose Neighbor nodes around top hits. */
   neighbors: ReviewResearchNeighbor[];

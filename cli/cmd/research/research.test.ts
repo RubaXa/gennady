@@ -91,6 +91,24 @@ describe('gennady research CLI', () => {
       const validate = runCli(['validate', '--root', root]);
       assert.equal(validate.status, 0, validate.stdout);
 
+      const freshness = runCli(['freshness', '--root', root, '--json']);
+      assert.equal(freshness.status, 0, freshness.stderr);
+      const freshnessResult = JSON.parse(freshness.stdout.trim());
+      assert.equal(freshnessResult.ok, true);
+      assert.equal(freshnessResult.items.length, 2);
+      const verify = runCli([
+        'verify',
+        '--root',
+        root,
+        'PAT-0001',
+        '--date',
+        '2026-12-24T00:00:00.000Z',
+      ]);
+      assert.equal(verify.status, 0, verify.stderr);
+      const verifyResult = JSON.parse(verify.stdout.trim());
+      assert.equal(verifyResult.verified, '2026-12-24T00:00:00.000Z');
+      assert.ok(verifyResult.freshness);
+
       const help = runCli(['--help']);
       assert.equal(help.status, 0, help.stderr);
       assert.match(help.stdout, /gennady research/);
