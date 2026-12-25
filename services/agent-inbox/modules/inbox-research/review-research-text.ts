@@ -96,6 +96,156 @@ export function researchTokensOf(value: string): string[] {
   return [...new Set(tokenizeResearchText(value))];
 }
 
+const TAG_STOP_WORDS = new Set([
+  'каков',
+  'какова',
+  'каковы',
+  'какой',
+  'какая',
+  'какое',
+  'какие',
+  'зачем',
+  'почему',
+  'когда',
+  'где',
+  'куда',
+  'откуда',
+  'сколько',
+  'кто',
+  'проверить',
+  'углубить',
+  'добавлено',
+  'оператором',
+  'оператор',
+  'есть',
+  'ли',
+  'может',
+  'можно',
+  'нужно',
+  'надо',
+  'следует',
+  'заменяет',
+  'гарантирует',
+  'существуют',
+  'существует',
+  'работает',
+  'делает',
+  'сделать',
+  'получить',
+  'получать',
+  'использовать',
+  'наших',
+  'наши',
+  'наш',
+  'его',
+  'ее',
+  'их',
+  'она',
+  'они',
+  'оно',
+  'этот',
+  'эта',
+  'эти',
+  'тот',
+  'все',
+  'вся',
+  'весь',
+  'через',
+  'после',
+  'только',
+  'также',
+  'против',
+  'между',
+  'перед',
+  'из',
+  'от',
+  'до',
+  'по',
+  'на',
+  'не',
+  'ни',
+  'но',
+  'да',
+  'нет',
+  'happens',
+  'does',
+  'have',
+  'has',
+  'with',
+  'from',
+  'that',
+  'this',
+  'which',
+  'what',
+  'when',
+  'where',
+  'why',
+  'how',
+  'vs',
+  'etc',
+  'and',
+  'the',
+  'for',
+  'are',
+  'was',
+  'were',
+  'will',
+  'can',
+  'should',
+  'could',
+  'would',
+  'not',
+]);
+
+/**
+ * @purpose Decide whether a token is meaningful as a search tag (drops question words and bare numbers).
+ * @param value Raw or normalized tag.
+ * @returns True when the tag carries topical meaning.
+ */
+export function isMeaningfulResearchTag(value: string): boolean {
+  const tag = normalizeResearchKey(value);
+  if (!tag || tag.length < 2) return false;
+  if (/^\p{N}+$/u.test(tag)) return false;
+  if (TAG_STOP_WORDS.has(tag)) return false;
+  return true;
+}
+
+/**
+ * @purpose Derive deterministic topical tags from a title, filtering filler/question words.
+ * @param title Node title.
+ * @param [limit] Max tags (default 4).
+ * @returns Normalized meaningful tags.
+ */
+export function deriveResearchTags(title: string, limit = 4): string[] {
+  return researchTokensOf(title).filter(isMeaningfulResearchTag).slice(0, limit);
+}
+
+/**
+ * @purpose Remove HTML comments so scaffold markers do not count as content.
+ * @param text Raw markdown/text.
+ * @returns Text with comments replaced by spaces.
+ */
+export function stripResearchHtmlComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, ' ');
+}
+
+/**
+ * @purpose Detect placeholder/scaffold values such as FILL/TODO/n/a/ellipsis.
+ * @param text Candidate field or section value.
+ * @returns True when the value has no real content yet.
+ */
+export function isPlaceholderResearchValue(text: string): boolean {
+  if (/<!--\s*(?:FILL|TODO)\b/i.test(text) || /\bFILL:\s*research worker\b/i.test(text)) {
+    return true;
+  }
+  const clean = stripResearchHtmlComments(text).replace(/\s+/g, ' ').trim();
+  if (!clean) return true;
+  if (/^(?:n\/a\b|todo\b|tbd\b|fill\b|заполни(?:ть)?\b)/i.test(clean)) return true;
+  if (/^[-—–]\s*$/.test(clean)) return true;
+  if (/^(?:\.{2,}|…)$/.test(clean)) return true;
+  return false;
+}
+
 /** @purpose Parsed deterministic query with filters and phrases. */
 type ResearchParsedQuery = {
   raw: string;

@@ -242,9 +242,10 @@ function buildLinksIndex(
         kind: 'relation',
       });
     }
+    const mentionBody = note.body.replace(/^## Связи\s*$[\s\S]*?(?=^## |\Z)/m, '');
     const mentionRe = /\[\[([A-Z]{3,4}-\d{4})(?:\|[^\]]+)?\]\]/g;
     let m: RegExpExecArray | null;
-    while ((m = mentionRe.exec(note.body)) !== null) {
+    while ((m = mentionRe.exec(mentionBody)) !== null) {
       addEdge({ from: note.id, to: m[1]!, rel: 'mentions', kind: 'mention' });
     }
   }
@@ -284,6 +285,9 @@ function sortEdgeMap(
 
 const CLUSTER_STOP_WORDS = new Set([
   'research',
+  'source',
+  'precedent',
+  'imported',
   'mr',
   'зависит',
   'зачем',
@@ -362,12 +366,6 @@ function buildDynamicClusters(
     add(note.aliases.join(' '), 3);
     add(note.tags.join(' '), 3);
     add(note.summary, 2);
-    const cleanBody = note.body
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/https?:\/\/\S+/g, ' ')
-      .replace(/\/Users\/\S+/g, ' ')
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
-    add(cleanBody.slice(0, 12000), 1);
     return { id: note.id, note, counts };
   });
   const df = new Map<string, number>();
@@ -408,7 +406,7 @@ function buildDynamicClusters(
       if (shared.length === 0) continue;
       const sharedWeight = shared.reduce((sum, token) => sum + idf(token), 0);
       const overlap = sharedWeight / Math.min(a.weight, b.weight);
-      if (shared.length >= 2 && overlap >= 0.06) union(a.id, b.id);
+      if (shared.length >= 2 && overlap >= 0.12) union(a.id, b.id);
     }
   }
   const groups = new Map<string, typeof docs>();
@@ -1057,6 +1055,8 @@ export function briefResearch(
   for (const entry of summary.slice(0, 3)) {
     for (const n of neighborsOf(index, entry.id, 1)) {
       if (summaryIds.has(n.id)) continue;
+      const neighborNote = index.notes[n.id];
+      if (!neighborNote || !isKnowledgeNodeType(neighborNote.type)) continue;
       if (!neighborsMap.has(n.id)) neighborsMap.set(n.id, n);
     }
   }
@@ -1065,16 +1065,19 @@ export function briefResearch(
     cluster.knowledgeIds.some((id) => summaryIds.has(id))
   );
   const clusters = touchedClusters.slice(0, 5);
-  const precedentMap = new Map<string, ReviewResearchNeighbor['id']>();
-  for (const entry of summary) {
+  const precedentCounts = new Map<string, number>();
+  for (const entry of summary.slice(0, 3)) {
     for (const edge of index.links.backlinks[entry.id] ?? []) {
       const from = index.notes[edge.from];
-      if (from?.type === 'case') precedentMap.set(from.id, from.id);
+      if (from?.type === 'case') {
+        precedentCounts.set(from.id, (precedentCounts.get(from.id) ?? 0) + 1);
+      }
     }
   }
-  const precedents = [...precedentMap.keys()]
-    .sort()
-    .map((id) => {
+  const precedents = [...precedentCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([id]) => {
       const note = index.notes[id]!;
       return {
         id,
@@ -1083,8 +1086,7 @@ export function briefResearch(
         topic: note.origin.topic,
         path: note.path,
       };
-    })
-    .slice(0, 12);
+    });
   const staleIds = summary
     .filter((x) => x.status === 'needs-review' || x.confidence === 'low')
     .map((x) => x.id);

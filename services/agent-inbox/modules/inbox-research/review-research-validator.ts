@@ -9,9 +9,14 @@ import {
   parseResearchFrontmatter,
   parseResearchNodeAt,
   readResearchText,
+  researchSection,
   researchTypeOfId,
 } from './review-research-vault.ts';
-import { normalizeResearchKey, tokenizeResearchText } from './review-research-text.ts';
+import {
+  isPlaceholderResearchValue,
+  normalizeResearchKey,
+  tokenizeResearchText,
+} from './review-research-text.ts';
 import type {
   ReviewResearchIssue,
   ReviewResearchStats,
@@ -34,8 +39,38 @@ const NODE_TYPES: ReviewResearchNodeType[] = [
 ];
 const STATUSES = new Set(['active', 'needs-review', 'deprecated']);
 const CONFIDENCES = new Set(['high', 'medium', 'low']);
+const RELATION_TYPES = new Set([
+  'supports',
+  'supported_by',
+  'contradicts',
+  'depends_on',
+  'applies_to',
+  'mitigates',
+  'causes',
+  'supersedes',
+  'refines',
+  'example_of',
+  'related',
+  'informs',
+  'informed_by',
+  'cites',
+  'covers',
+]);
 const ID_RE = /^[A-Z]{3,4}-\d{4}$/;
 const WIKILINK_RE = /\[\[([A-Z]{3,4}-\d{4})(?:\|[^\]]+)?\]\]/g;
+const PLACEHOLDER_MARKER_RE = /(?:<!--\s*(?:FILL|TODO)\b|\bFILL:\s*research worker\b)/i;
+
+function noteSections(body: string): Array<{ heading: string; text: string }> {
+  const out: Array<{ heading: string; text: string }> = [];
+  for (const match of body.matchAll(/^##\s+(.+)$/gm)) {
+    const heading = match[1]!.trim();
+    const start = (match.index ?? 0) + match[0].length;
+    const rest = body.slice(start);
+    const next = rest.search(/^##\s+/m);
+    out.push({ heading, text: (next === -1 ? rest : rest.slice(0, next)).trim() });
+  }
+  return out;
+}
 
 /**
  * @purpose Validate schema, links, provenance and duplicates in the research vault.
@@ -162,6 +197,38 @@ export function validateResearchVault(
         message: '## Суть is empty',
       });
     }
+    if (PLACEHOLDER_MARKER_RE.test(note.body)) {
+      issues.push({
+        severity: 'error',
+        code: 'PLACEHOLDER_CONTENT',
+        path: relPath,
+        message: 'node contains FILL/TODO scaffold placeholders',
+      });
+    }
+    if (isPlaceholderResearchValue(researchSection(note.body, 'Суть'))) {
+      issues.push({
+        severity: 'error',
+        code: 'PLACEHOLDER_SECTION',
+        path: relPath,
+        message: '## Суть is empty or a placeholder',
+      });
+    }
+    const sectionBodies = new Map<string, string>();
+    for (const section of noteSections(note.body)) {
+      const normalized = section.text.replace(/\s+/g, ' ').trim();
+      if (isPlaceholderResearchValue(normalized) || normalized.length < 80) continue;
+      const previous = sectionBodies.get(normalized);
+      if (previous) {
+        issues.push({
+          severity: 'error',
+          code: 'DUPLICATE_SECTION_CONTENT',
+          path: relPath,
+          message: `## ${section.heading} duplicates ## ${previous}`,
+        });
+      } else {
+        sectionBodies.set(normalized, section.heading);
+      }
+    }
     if (opts.lint) {
       for (const heading of [
         'Границы применимости',
@@ -222,6 +289,14 @@ export function validateResearchVault(
 
   for (const note of notes) {
     for (const relation of note.relations) {
+      if (!RELATION_TYPES.has(relation.rel)) {
+        issues.push({
+          severity: 'error',
+          code: 'UNKNOWN_RELATION',
+          path: note.path,
+          message: `relation type ${relation.rel} is not in taxonomy.md`,
+        });
+      }
       if (!seenIds.has(relation.to)) {
         issues.push({
           severity: 'error',

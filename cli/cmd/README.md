@@ -217,8 +217,11 @@ npx gennady research show PAT-0001 --json
 npx gennady research links PAT-0001 --depth 2
 
 # Обогатить базу из research.md или добавить/связать узел
+# (placeholder/FILL-блоки пропускаются; URL хранятся в knowledge/case, source-заглушки не плодятся)
 npx gennady research ingest <report>/research.md --report <report> --ref group/proj!1
 npx gennady research add --type pattern --title "..." --summary "..."
+# Обслуживание: архив source/placeholder/legacy-узлов, чистка связей/дублей/тегов
+npx gennady research repair --dry-run
 npx gennady research validate
 ```
 
@@ -226,44 +229,44 @@ npx gennady research validate
 
 ## Все команды
 
-| Команда             | Назначение                                                                                                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `commit`            | Генерация commit message из staged-изменений через AI                                                                                                                   |
-| `cat`               | Вывод файлов в XML/Markdown для AI-контекста                                                                                                                            |
-| `review`            | AI-ревью staged изменений                                                                                                                                               |
-| `review-verify`     | Сборка промпта для верификации MR/PR discussions                                                                                                                        |
-| `review-issues`     | XML-артефакт issues из MR/PR                                                                                                                                            |
-| `vcs-reply`         | Постинг ответов в GitLab MR discussions                                                                                                                                 |
-| `readability`       | Проверка читаемости текста для чата/GitLab (длина, пути, жаргон, цепочки)                                                                                               |
-| `research`          | Markdown-граф базы ресерча: знания + прецеденты, динамические кластеры: init/reindex/search/brief/clusters/show/links/add/upsert/link/ingest/import/validate/lint/stats |
-| `vcs-draft-note`    | Управление черновиками (draft notes) в GitLab MR                                                                                                                        |
-| `vcs-approve`       | Approve / отзыв approve GitLab MR через API                                                                                                                             |
-| `vcs-diff`          | Список изменённых файлов или содержимое файла в MR                                                                                                                      |
-| `vcs-mr-view`       | Базовая информация о MR: title, description, reviewers, approvers, labels, state                                                                                        |
-| `vcs-todo`          | Закрытие pending-todo GitLab (финализация MR)                                                                                                                           |
-| `vcs-pipeline`      | Пайплайн MR/ветки: метаданные (sha, iid, время, url), джобы, логи, `--list`, `--watch`                                                                                  |
-| `vcs-job`           | Управление джобой (status/play/cancel/retry)                                                                                                                            |
-| `vcs-job-log`       | Сырой или фильтрованный лог джобы пайплайна (`--test` для одного упавшего теста)                                                                                        |
-| `vcs-worktree`      | Подготовка read-only git worktree для MR review                                                                                                                         |
-| `inbox`             | Интерактивный разбор входящих GitLab MR                                                                                                                                 |
-| `inbox-context`     | Атомарный сбор контекста MR (worktree+changeset+threads)                                                                                                                |
-| `inbox-review-plan` | План ревью, `--validate` (структура/диаграммы/примеры), `--scaffold-research`/`--validate-topic` (секции и гейт тем ресёрча), `--validate-description`                  |
-| `dup-check`         | Дубли (jscpd) + прирост SLOC в изменённых файлах MR                                                                                                                     |
-| `run`               | Запуск задания через AI-движок (opencode)                                                                                                                               |
-| `resolve-conflicts` | Промпт для AI-разрешения merge-конфликтов                                                                                                                               |
-| `remote-console`    | Зеркалирование браузерной консоли в stdout                                                                                                                              |
-| `lint`              | Валидация .ts файлов: headers, anchors, DbC, invariants                                                                                                                 |
-| `mr-stats`          | Статистика по GitLab MR: категории, строки, сущности                                                                                                                    |
-| `alt-opinion`       | Мульти-модельные мнения с синтезом                                                                                                                                      |
-| `sync`              | Синхронизация `ai/directives/` из npm-пакета                                                                                                                            |
-| `sync-skills`       | Синхронизация SDD-навыков в `.claude/skills/`                                                                                                                           |
-| `agent-mon`         | Интерактивный дашборд мониторинга AI-агентов                                                                                                                            |
-| `orient`            | Навигация по file-header и DBC-контрактам                                                                                                                               |
-| `agents-rules`      | Инструкция по orient для AI-агентов                                                                                                                                     |
-| `testcov`           | Визуальное дерево покрытия (vitest/jest/node:test)                                                                                                                      |
-| `verify`            | Стек-агностичные гейты из `gennady.yaml`                                                                                                                                |
-| `fix`               | Мутирующие fixer-команды для рабочего дерева                                                                                                                            |
-| `peer`              | Агентские сессии: list/read/init/send/ask (Claude.app/OpenCode/Codex)                                                                                                   |
+| Команда             | Назначение                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `commit`            | Генерация commit message из staged-изменений через AI                                                                                                                          |
+| `cat`               | Вывод файлов в XML/Markdown для AI-контекста                                                                                                                                   |
+| `review`            | AI-ревью staged изменений                                                                                                                                                      |
+| `review-verify`     | Сборка промпта для верификации MR/PR discussions                                                                                                                               |
+| `review-issues`     | XML-артефакт issues из MR/PR                                                                                                                                                   |
+| `vcs-reply`         | Постинг ответов в GitLab MR discussions                                                                                                                                        |
+| `readability`       | Проверка читаемости текста для чата/GitLab (длина, пути, жаргон, цепочки)                                                                                                      |
+| `research`          | Markdown-граф базы ресерча: знания + прецеденты, динамические кластеры: init/reindex/search/brief/clusters/show/links/add/upsert/link/ingest/repair/import/validate/lint/stats |
+| `vcs-draft-note`    | Управление черновиками (draft notes) в GitLab MR                                                                                                                               |
+| `vcs-approve`       | Approve / отзыв approve GitLab MR через API                                                                                                                                    |
+| `vcs-diff`          | Список изменённых файлов или содержимое файла в MR                                                                                                                             |
+| `vcs-mr-view`       | Базовая информация о MR: title, description, reviewers, approvers, labels, state                                                                                               |
+| `vcs-todo`          | Закрытие pending-todo GitLab (финализация MR)                                                                                                                                  |
+| `vcs-pipeline`      | Пайплайн MR/ветки: метаданные (sha, iid, время, url), джобы, логи, `--list`, `--watch`                                                                                         |
+| `vcs-job`           | Управление джобой (status/play/cancel/retry)                                                                                                                                   |
+| `vcs-job-log`       | Сырой или фильтрованный лог джобы пайплайна (`--test` для одного упавшего теста)                                                                                               |
+| `vcs-worktree`      | Подготовка read-only git worktree для MR review                                                                                                                                |
+| `inbox`             | Интерактивный разбор входящих GitLab MR                                                                                                                                        |
+| `inbox-context`     | Атомарный сбор контекста MR (worktree+changeset+threads)                                                                                                                       |
+| `inbox-review-plan` | План ревью, `--validate` (структура/диаграммы/примеры), `--scaffold-research`/`--validate-topic` (секции и гейт тем ресёрча), `--validate-description`                         |
+| `dup-check`         | Дубли (jscpd) + прирост SLOC в изменённых файлах MR                                                                                                                            |
+| `run`               | Запуск задания через AI-движок (opencode)                                                                                                                                      |
+| `resolve-conflicts` | Промпт для AI-разрешения merge-конфликтов                                                                                                                                      |
+| `remote-console`    | Зеркалирование браузерной консоли в stdout                                                                                                                                     |
+| `lint`              | Валидация .ts файлов: headers, anchors, DbC, invariants                                                                                                                        |
+| `mr-stats`          | Статистика по GitLab MR: категории, строки, сущности                                                                                                                           |
+| `alt-opinion`       | Мульти-модельные мнения с синтезом                                                                                                                                             |
+| `sync`              | Синхронизация `ai/directives/` из npm-пакета                                                                                                                                   |
+| `sync-skills`       | Синхронизация SDD-навыков в `.claude/skills/`                                                                                                                                  |
+| `agent-mon`         | Интерактивный дашборд мониторинга AI-агентов                                                                                                                                   |
+| `orient`            | Навигация по file-header и DBC-контрактам                                                                                                                                      |
+| `agents-rules`      | Инструкция по orient для AI-агентов                                                                                                                                            |
+| `testcov`           | Визуальное дерево покрытия (vitest/jest/node:test)                                                                                                                             |
+| `verify`            | Стек-агностичные гейты из `gennady.yaml`                                                                                                                                       |
+| `fix`               | Мутирующие fixer-команды для рабочего дерева                                                                                                                                   |
+| `peer`              | Агентские сессии: list/read/init/send/ask (Claude.app/OpenCode/Codex)                                                                                                          |
 
 ---
 

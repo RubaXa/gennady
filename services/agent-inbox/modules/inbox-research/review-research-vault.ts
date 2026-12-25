@@ -610,6 +610,7 @@ npx gennady research links PAT-0001 --depth 2 --json
 npx gennady research add --type pattern --title "..." --summary "..."
 npx gennady research upsert --json
 npx gennady research ingest <research.md> --report <dir> --ref <ref>
+npx gennady research repair
 npx gennady research validate
 \`\`\`
 
@@ -643,7 +644,7 @@ export const DEFAULT_RESEARCH_TAXONOMY = `# Research Base Taxonomy
 
 ## Типы связей
 
-\`supports\`, \`contradicts\`, \`depends_on\`, \`applies_to\`, \`mitigates\`, \`causes\`, \`supersedes\`, \`refines\`,
+\`supports\`, \`supported_by\`, \`contradicts\`, \`depends_on\`, \`applies_to\`, \`mitigates\`, \`causes\`, \`supersedes\`, \`refines\`,
 \`example_of\`, \`related\`, \`informs\`, \`informed_by\`, \`cites\`, \`covers\`
 
 ## Синонимы

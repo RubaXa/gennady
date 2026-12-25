@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -22,6 +22,7 @@ import {
   linkResearchNodes,
   upsertResearchNode,
 } from '../review-research-writer.ts';
+import { repairResearchVault } from '../review-research-maintenance.ts';
 import { validateResearchVault } from '../review-research-validator.ts';
 import { initResearchVault, resolveReviewResearchRoot } from '../review-research-vault.ts';
 
@@ -407,7 +408,9 @@ describe('review-research vault and index', () => {
         });
         assert.equal(first.action, 'ingested');
         assert.ok(first.ids.includes('CASE-0001'));
-        assert.ok(first.ids.includes('SRC-0001'));
+        assert.ok(first.ids.includes('PAT-0001'));
+        assert.ok(!first.ids.some((id) => id.startsWith('SRC-')));
+        assert.deepEqual(first.skippedTopics, []);
         assert.equal(first.sources, 1);
         const second = ingestResearchFile(root, researchPath, {
           ref: 'group/project!1',
@@ -479,13 +482,13 @@ ${baseLine}
           reportDir,
         });
         assert.equal(validateResearchVault(root).ok, true);
-        assert.equal(first.ids.length, 3);
+        assert.equal(first.ids.length, 2);
         writeResearch('Использованы PAT-0099, CASE-0001 и SRC-0001.');
         const second = ingestResearchFile(root, researchPath, {
           ref: 'group/project!3',
           reportDir,
         });
-        assert.equal(second.ids.length, 3);
+        assert.equal(second.ids.length, 2);
         assert.equal(validateResearchVault(root).ok, true);
         const caseNote = showResearchNote(root, 'CASE-0001').note!;
         assert.ok(
@@ -529,19 +532,18 @@ ${baseLine}
         });
         assert.equal(result.action, 'ingested');
         assert.equal(result.sources, 3);
-        assert.equal(result.ids.length, 7);
+        assert.equal(result.ids.length, 4);
+        assert.ok(!result.ids.some((id) => id.startsWith('SRC-')));
         assert.equal(validateResearchVault(root).ok, true);
         const case1 = showResearchNote(root, 'CASE-0001').note!;
         assert.equal(case1.title, 'Прецедент: Надёжность кэша');
         assert.ok(case1.summary.includes('Инкрементальный кэш'));
         assert.ok(case1.summary !== '####');
-        const sourceTitles = result.ids
-          .filter((id) => id.startsWith('SRC-'))
-          .map((id) => showResearchNote(root, id).note!.title);
-        assert.equal(new Set(sourceTitles).size, 3);
-        const sourceMarkdown = showResearchNote(root, 'SRC-0001').markdown!;
-        assert.ok(!sourceMarkdown.includes('Инкрементальный кэш ломается'));
-        assert.equal(case1.relations.filter((r) => r.rel === 'cites').length, 2);
+        assert.deepEqual(case1.sources.map((s) => s.url).sort(), [
+          'https://github.com/org/repo-one',
+          'https://github.com/org/repo-two',
+        ]);
+        assert.equal(case1.relations.filter((r) => r.rel === 'cites').length, 0);
         const knowledgeId = case1.relations.find((r) => r.rel === 'informed_by')!.to;
         const knowledge = showResearchNote(root, knowledgeId).note!;
         assert.equal(knowledge.title, 'Надёжность кэша');
@@ -552,7 +554,7 @@ ${baseLine}
     });
   });
 
-  it('reuses a shared source node across reports without rewriting provenance or bloating content', () => {
+  it('reuses shared knowledge and attaches URLs to nodes without source-node bloat', () => {
     withRoot((root) => {
       const reportDir = mkdtempSync(join(tmpdir(), 'review-research-reuse-'));
       try {
@@ -562,7 +564,7 @@ ${baseLine}
             file,
             `## T-01 — Общая тема
 
-- Что нашли: Вывод — ${url}.
+- Что нашли: ${ref === 'group/project!10' ? 'Первый вывод' : 'Второй вывод'} — ${url}.
 - Применимость к MR: Проверить.
 `
           );
@@ -573,30 +575,210 @@ ${baseLine}
           ref: 'group/project!10',
           reportDir,
         });
-        const sourceId = first.ids.find((id) => id.startsWith('SRC-'))!;
-        const before = showResearchNote(root, sourceId).note!;
+        assert.ok(!first.ids.some((id) => id.startsWith('SRC-')));
+        const knowledgeId = first.ids.find(
+          (id) => !id.startsWith('CASE-') && !id.startsWith('SRC-')
+        )!;
+        const before = showResearchNote(root, knowledgeId).note!;
+        assert.equal(before.origin.mr, 'group/project!10');
         const second = ingestResearchFile(
           root,
           writeReport('b.md', 'group/project!11', sharedUrl),
           { ref: 'group/project!11', reportDir }
         );
-        const sourceIds = second.ids.filter((id) => id.startsWith('SRC-'));
-        assert.deepEqual(sourceIds, [sourceId]);
-        const after = showResearchNote(root, sourceId).note!;
-        assert.deepEqual(after.origin, before.origin);
-        assert.equal(after.relations.filter((r) => r.rel === 'informs').length, 2);
-        assert.ok(!after.body.includes('Вывод —'));
+        assert.ok(!second.ids.some((id) => id.startsWith('SRC-')));
         const caseIds = second.ids.filter((id) => id.startsWith('CASE-'));
         assert.deepEqual(caseIds, ['CASE-0002']);
-        assert.equal(showResearchNote(root, 'CASE-0001').note!.title, 'Прецедент: Общая тема');
-        assert.equal(showResearchNote(root, 'CASE-0002').note!.title, 'Прецедент: Общая тема');
-        const knowledgeIds = second.ids.filter(
-          (id) => !id.startsWith('CASE-') && !id.startsWith('SRC-')
-        );
-        assert.equal(knowledgeIds.length, 1);
-        const knowledge = showResearchNote(root, knowledgeIds[0]!).note!;
-        assert.ok(!knowledge.title.includes('group/project'));
+        const after = showResearchNote(root, knowledgeId).note!;
+        assert.equal(after.origin.mr, 'group/project!10');
+        assert.ok(after.summary.includes('Первый вывод'));
+        assert.ok(!after.body.includes('Второй вывод'));
+        const case2 = showResearchNote(root, 'CASE-0002').note!;
+        assert.ok(case2.sources.some((s) => s.url === sharedUrl));
+        assert.ok(case2.relations.some((r) => r.rel === 'informed_by' && r.to === knowledgeId));
         assert.equal(validateResearchVault(root).ok, true);
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('skips placeholder scaffold topics and ingests only filled blocks', () => {
+    withRoot((root) => {
+      const reportDir = mkdtempSync(join(tmpdir(), 'review-research-placeholder-'));
+      try {
+        const researchPath = join(reportDir, 'research.md');
+        writeFileSync(
+          researchPath,
+          `# Исследование — group/project!7
+
+## Результаты
+
+### T-01 — Заполненная тема
+
+- Зачем (что в MR зависит): зависит от логики.
+- Что нашли: Ключ стабилен — https://example.org/key (2026).
+- Применимость к MR: Проверить пути повтора.
+- Альтернативы и риски: Риск дубля при гонке.
+- Открытые вопросы: нет.
+
+### T-02 — Незаполненная тема
+
+- Зачем (что в MR зависит): <!-- FILL: research worker -->
+- Что нашли: <!-- FILL: research worker -->
+- Применимость к MR: <!-- FILL: research worker -->
+- Альтернативы и риски: <!-- FILL: research worker -->
+- Открытые вопросы: <!-- FILL: research worker -->
+`
+        );
+        const result = ingestResearchFile(root, researchPath, {
+          ref: 'group/project!7',
+          reportDir,
+        });
+        assert.deepEqual(result.skippedTopics, ['T-02']);
+        assert.equal(result.ids.length, 2);
+        assert.ok(result.nodes!.every((n) => n.title !== 'Прецедент: Незаполненная тема'));
+        assert.equal(validateResearchVault(root).ok, true);
+        const all = result.ids.map((id) => showResearchNote(root, id).note!);
+        assert.ok(all.every((n) => !n.body.includes('FILL')));
+
+        const onlyPlaceholder = join(reportDir, 'placeholder.md');
+        writeFileSync(
+          onlyPlaceholder,
+          `## Результаты
+
+### T-03 — Ещё пустая
+
+- Что нашли: <!-- FILL: research worker -->
+- Открытые вопросы: TODO
+`
+        );
+        const skipped = ingestResearchFile(root, onlyPlaceholder, {
+          ref: 'group/project!8',
+          reportDir,
+        });
+        assert.equal(skipped.action, 'unchanged');
+        assert.deepEqual(skipped.ids, []);
+        assert.deepEqual(skipped.skippedTopics, ['T-03']);
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('updates existing topic knowledge on re-ingest even when the case already cites base IDs', () => {
+    withRoot((root) => {
+      addResearchNode(root, {
+        type: 'pattern',
+        title: 'Базовый контракт',
+        summary: 'Существующий базовый узел с контрактом.',
+        tags: ['contract'],
+        sources: [{ url: 'https://example.org/base' }],
+      });
+      const reportDir = mkdtempSync(join(tmpdir(), 'review-research-reingest-'));
+      try {
+        const researchPath = join(reportDir, 'research.md');
+        const writeResearch = (finding: string): void =>
+          writeFileSync(
+            researchPath,
+            `# Исследование — group/project!9
+
+## База знаний
+
+Использован PAT-0001 — базовый контракт.
+
+## Темы ресерча
+
+| Тема | Из каких фактов / узлов следует | Что ищем | Зачем | Решение оператора |
+| --- | --- | --- | --- | --- |
+| T-01 — Контракт повторов | PAT-0001 | практики | надёжность | selected |
+
+## Результаты
+
+### T-01 — Контракт повторов
+
+- Что нашли: ${finding} — https://example.org/key (2026).
+- Применимость к MR: Проверить пути повтора.
+- Альтернативы и риски: Риск дубля при гонке.
+`
+          );
+        writeResearch('Первая находка о контракте повторов');
+        const first = ingestResearchFile(root, researchPath, {
+          ref: 'group/project!9',
+          reportDir,
+        });
+        assert.equal(validateResearchVault(root).ok, true);
+        const knowledgeId = first.ids.find((id) => id.startsWith('PAT-') && id !== 'PAT-0001')!;
+        writeResearch('Вторая заполненная находка о контракте повторов');
+        const second = ingestResearchFile(root, researchPath, {
+          ref: 'group/project!9',
+          reportDir,
+        });
+        assert.ok(second.ids.includes(knowledgeId));
+        const knowledge = showResearchNote(root, knowledgeId).note!;
+        assert.ok(knowledge.summary.includes('Вторая заполненная находка'));
+        assert.ok(!knowledge.body.includes('Первая находка'));
+        assert.equal(knowledge.origin.mr, 'group/project!9');
+        assert.equal(knowledge.origin.topic, 'T-01');
+        const caseNote = showResearchNote(root, 'CASE-0001').note!;
+        assert.ok(caseNote.relations.some((r) => r.rel === 'informed_by' && r.to === 'PAT-0001'));
+        assert.ok(caseNote.relations.some((r) => r.rel === 'informed_by' && r.to === knowledgeId));
+        assert.equal(validateResearchVault(root).ok, true);
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('maps research fields without duplicating sections and records knowledge provenance', () => {
+    withRoot((root) => {
+      const reportDir = mkdtempSync(join(tmpdir(), 'review-research-fields-'));
+      try {
+        const researchPath = join(reportDir, 'research.md');
+        writeFileSync(
+          researchPath,
+          `## Результаты
+
+### T-01 — Каков контракт group/subscribe T-01?
+
+- Зачем (что в MR зависит): зависит от A.
+- Что нашли: Контракт subscription подтверждается серверной документацией — https://example.org/contract (2026).
+- Применимость к MR: Применимо к B.
+- Альтернативы и риски: Риск C при дублировании запроса.
+- Открытые вопросы: Вопрос D остаётся открытым.
+`
+        );
+        const result = ingestResearchFile(root, researchPath, {
+          ref: 'group/project!12',
+          reportDir,
+        });
+        assert.equal(validateResearchVault(root).ok, true);
+        const knowledgeId = result.ids.find((id) => id.startsWith('PAT-'))!;
+        const knowledge = showResearchNote(root, knowledgeId).note!;
+        assert.equal(knowledge.origin.mr, 'group/project!12');
+        assert.equal(knowledge.origin.topic, 'T-01');
+        assert.equal(knowledge.origin.report, reportDir);
+        assert.equal(knowledge.origin.worker, 'research-ingest');
+        const section = (note: typeof knowledge, name: string): string =>
+          new RegExp(`^## ${name}\\s*\\n([\\s\\S]*?)(?=^## |$)`, 'm')
+            .exec(note.body)?.[1]
+            ?.trim() ?? '';
+        assert.equal(section(knowledge, 'Практика / решение').startsWith('n/a'), true);
+        assert.ok(section(knowledge, 'Риски и компромиссы').includes('Риск C'));
+        assert.notEqual(
+          section(knowledge, 'Практика / решение'),
+          section(knowledge, 'Риски и компромиссы')
+        );
+        assert.equal(section(knowledge, 'Признаки').startsWith('n/a'), true);
+        assert.equal(section(knowledge, 'Границы применимости').startsWith('n/a'), true);
+        assert.equal(section(knowledge, 'Как проверить').startsWith('n/a'), true);
+        assert.ok(knowledge.tags.includes('research'));
+        assert.ok(!knowledge.tags.includes('каков'));
+        assert.ok(!knowledge.tags.some((tag) => /^\d+$/.test(tag)));
+        const caseNote = showResearchNote(root, 'CASE-0001').note!;
+        assert.ok(section(caseNote, 'Границы применимости').includes('Применимо к B'));
+        assert.ok(section(caseNote, 'Границы применимости').includes('зависит от A'));
+        assert.ok(section(caseNote, 'Открытые вопросы').includes('Вопрос D'));
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
       }
@@ -669,6 +851,117 @@ ${baseLine}
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    });
+  });
+
+  it('flags placeholders, duplicated section bodies and non-taxonomy relations', () => {
+    withRoot((root) => {
+      const long =
+        'Достаточно длинный текст риска и альтернативы, повторённый в двух секциях одного узла для проверки валидатора.';
+      addResearchNode(root, {
+        type: 'pattern',
+        title: 'Дубликат секций',
+        summary: 'Нормальная суть узла про контракт повторов.',
+        tags: ['contract'],
+        sections: { 'Практика / решение': long, 'Риски и компромиссы': long },
+      });
+      addResearchNode(root, {
+        type: 'pitfall',
+        title: 'Заглушка',
+        summary: '<!-- FILL: research worker -->',
+      });
+      addResearchNode(root, {
+        type: 'concept',
+        title: 'Неверная связь',
+        summary: 'Узел со связью вне словаря таксономии.',
+        relations: [{ rel: 'custom_rel', to: 'PAT-0001' }],
+      });
+      const codes = new Set(validateResearchVault(root).issues.map((issue) => issue.code));
+      assert.ok(codes.has('DUPLICATE_SECTION_CONTENT'));
+      assert.ok(codes.has('PLACEHOLDER_SECTION'));
+      assert.ok(codes.has('UNKNOWN_RELATION'));
+    });
+  });
+
+  it('repairs vault: archives junk nodes, prunes links, dedupes sections and cleans tags', () => {
+    withRoot((root) => {
+      const long =
+        'Достаточно длинный текст риска и альтернативы, повторённый в двух секциях одного узла для проверки ремонта.';
+      addResearchNode(root, {
+        type: 'source',
+        title: 'example.org — https://example.org/src',
+        summary: 'Внешний источник: https://example.org/src.',
+        tags: ['research', 'source'],
+        sources: [{ url: 'https://example.org/src' }],
+      });
+      addResearchNode(root, {
+        type: 'pattern',
+        title: 'Узел со связью на источник',
+        summary: 'Нормальная суть узла со связью на source-заглушку.',
+        tags: ['research', '0001', 'каков'],
+        sources: [{ url: 'https://example.org/src' }],
+        origin: { worker: 'research-ingest' },
+        relations: [{ rel: 'supported_by', to: 'SRC-0001' }],
+        sections: {
+          Признаки: 'Зачем из старой карточки: зависит от потока.',
+          'Границы применимости': 'Применимость к MR в старом формате.',
+          'Практика / решение': long,
+          'Риски и компромиссы': long,
+        },
+      });
+      addResearchNode(root, {
+        type: 'case',
+        title: 'Прецедент: Узел со связью',
+        summary: 'Прецедент с внешней связью на source-узел.',
+        tags: ['precedent'],
+        origin: { mr: 'group/project!1', topic: 'T-01' },
+        relations: [
+          { rel: 'cites', to: 'SRC-0001' },
+          { rel: 'informed_by', to: 'PAT-0001' },
+        ],
+      });
+      addResearchNode(root, {
+        type: 'case',
+        title: 'Old analysis',
+        summary: 'Импортированный legacy-документ без связей.',
+        tags: ['imported'],
+        origin: { mr: 'legacy/old', topic: 'import' },
+      });
+      addResearchNode(root, {
+        type: 'pitfall',
+        title: 'Пустая заготовка',
+        summary: '<!-- FILL: research worker -->',
+      });
+      assert.equal(validateResearchVault(root).ok, false);
+      const result = repairResearchVault(root);
+      assert.equal(result.counts.archivedSources, 1);
+      assert.equal(result.counts.archivedLegacy, 1);
+      assert.equal(result.counts.archivedPlaceholders, 1);
+      assert.equal(result.counts.removedRelations, 2);
+      assert.equal(result.counts.dedupedSections, 1);
+      assert.equal(result.counts.cleanedTags, 2);
+      for (const entry of result.archived) {
+        assert.ok(existsSync(join(root, entry.to)), entry.to);
+      }
+      assert.equal(showResearchNote(root, 'SRC-0001').ok, false);
+      assert.equal(showResearchNote(root, 'PIT-0001').ok, false);
+      const pattern = showResearchNote(root, 'PAT-0001').note!;
+      assert.deepEqual(pattern.relations, []);
+      assert.ok(!pattern.tags.includes('0001') && !pattern.tags.includes('каков'));
+      assert.match(pattern.body, /## Практика \/ решение\n\nn\/a /);
+      assert.equal(pattern.origin.mr, 'group/project!1');
+      assert.equal(pattern.origin.topic, 'T-01');
+      assert.match(pattern.body, /## Признаки\n\nn\/a /);
+      assert.match(pattern.body, /## Границы применимости\n\nn\/a /);
+      const caseNote = showResearchNote(root, 'CASE-0001').note!;
+      assert.ok(!caseNote.relations.some((r) => r.rel === 'cites'));
+      assert.ok(caseNote.body.includes('Применимость к MR в старом формате.'));
+      assert.ok(caseNote.body.includes('Зачем из старой карточки'));
+      assert.equal(validateResearchVault(root, { lint: true }).ok, true);
+      const second = repairResearchVault(root);
+      assert.equal(second.archived.length, 0);
+      assert.equal(second.updated.length, 0);
+      assert.equal(second.counts.updatedNodes, 0);
     });
   });
 });

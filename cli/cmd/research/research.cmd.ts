@@ -26,10 +26,24 @@ import {
   upsertResearchNode,
 } from '../../../services/agent-inbox/modules/inbox-research/review-research-writer.ts';
 import { validateResearchVault } from '../../../services/agent-inbox/modules/inbox-research/review-research-validator.ts';
+import { repairResearchVault } from '../../../services/agent-inbox/modules/inbox-research/review-research-maintenance.ts';
 import type { ReviewResearchNodeInput } from '../../../services/agent-inbox/modules/inbox-research/types/review-research-node.type.ts';
 import { printResearchHelp } from './help.ts';
 
-const BOOLEAN_FLAGS = new Set(['json', 'neighbors', 'help', 'full', 'check', 'stdin', 'all']);
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'neighbors',
+  'help',
+  'full',
+  'check',
+  'stdin',
+  'all',
+  'with-sources',
+  'dry-run',
+  'keep-sources',
+  'keep-legacy',
+  'keep-placeholders',
+]);
 const VALUE_FLAGS = new Set([
   'root',
   'state-dir',
@@ -390,6 +404,17 @@ export async function run(argv: string[] = process.argv): Promise<number> {
         const result = ingestResearchFile(root, researchPath, {
           ref: flagString(flags, 'ref', 'mr'),
           reportDir: flagString(flags, 'report'),
+          createSources: flags['with-sources'] === true,
+        });
+        print(result);
+        return 0;
+      }
+      case 'repair': {
+        const result = repairResearchVault(root, {
+          dryRun: flags['dry-run'] === true,
+          archiveStubSources: flags['keep-sources'] !== true,
+          archiveLegacyImports: flags['keep-legacy'] !== true,
+          archivePlaceholders: flags['keep-placeholders'] !== true,
         });
         print(result);
         return 0;

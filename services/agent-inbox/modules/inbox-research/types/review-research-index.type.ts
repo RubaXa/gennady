@@ -316,6 +316,8 @@ export type ReviewResearchMutationResult = {
   deduplicatedBy?: string;
   /** @purpose Number of sources ingested/imported. */
   sources?: number;
+  /** @purpose Topic IDs skipped because their blocks were still scaffold/placeholder text. */
+  skippedTopics?: string[];
   /** @purpose Exact command to retrieve compact details later. */
   howToGet?: string[];
 };

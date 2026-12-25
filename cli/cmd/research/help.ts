@@ -24,7 +24,10 @@ export function printResearchHelp(): void {
   console.info('  npx gennady research add --type <type> --title "<title>" [--summary "..."] ...');
   console.info('  npx gennady research upsert --stdin < input.json  (or --input <file|-> | flags)');
   console.info('  npx gennady research link <from> <relation> <to>');
-  console.info('  npx gennady research ingest <research.md> [--report <dir>] [--ref <ref>]');
+  console.info(
+    '  npx gennady research ingest <research.md> [--report <dir>] [--ref <ref>] [--with-sources]'
+  );
+  console.info('  npx gennady research repair [--dry-run] [--root <dir>]');
   console.info('  npx gennady research import <file-or-dir> [--ref <ref>]');
   console.info('  npx gennady research validate | lint | stats');
   console.info('');

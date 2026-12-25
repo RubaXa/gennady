@@ -20,7 +20,12 @@ import {
   sortedUnique,
   writeResearchText,
 } from './review-research-vault.ts';
-import { normalizeResearchKey, researchTokensOf } from './review-research-text.ts';
+import {
+  deriveResearchTags,
+  isPlaceholderResearchValue,
+  normalizeResearchKey,
+  stripResearchHtmlComments,
+} from './review-research-text.ts';
 import type { ReviewResearchMutationResult } from './types/review-research-index.type.ts';
 import type {
   ReviewResearchConfidence,
@@ -151,6 +156,17 @@ function uniqueSources(sources: ReviewResearchSource[]): ReviewResearchSource[] 
   return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
 }
 
+function mergeOrigin(
+  existing: ReviewResearchOrigin,
+  input: ReviewResearchOrigin
+): ReviewResearchOrigin {
+  const merged: ReviewResearchOrigin = { ...existing };
+  for (const key of ['mr', 'report', 'topic', 'run', 'worker'] as const) {
+    if (!merged[key] && input[key]) merged[key] = input[key];
+  }
+  return merged;
+}
+
 function mergeNote(
   existing: ReviewResearchNote,
   input: ReturnType<typeof normalizeInput>
@@ -167,7 +183,7 @@ function mergeNote(
     confidence: input.confidence,
     relations: uniqueRelations([...existing.relations, ...input.relations]),
     sources: uniqueSources([...existing.sources, ...input.sources]),
-    origin: { ...existing.origin, ...input.origin },
+    origin: mergeOrigin(existing.origin, input.origin),
     summary: input.summary || existing.summary,
     created: existing.created ?? now,
     updated: now,
@@ -598,12 +614,17 @@ function parseBlocks(
   return blocks.filter((b) => b.body.length > 0);
 }
 
+function anchoredLabel(label: RegExp): RegExp {
+  return new RegExp(`^(?:\\*\\*)?\\s*(?:${label.source})`, label.flags.replace(/g/g, ''));
+}
+
 function bulletValue(body: string, label: RegExp): string {
+  const anchored = anchoredLabel(label);
   for (const line of body.split('\n')) {
     const bullet = /^[-*]\s+(.*)$/.exec(line.trim());
     if (!bullet) continue;
     const content = bullet[1]!;
-    const m = label.exec(content);
+    const m = anchored.exec(content);
     if (!m) continue;
     const value = content
       .slice(m.index + m[0].length)
@@ -615,13 +636,14 @@ function bulletValue(body: string, label: RegExp): string {
 }
 
 function extractLabelledBlock(body: string, label: RegExp): string {
+  const anchored = anchoredLabel(label);
   const lines = body.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const bullet = /^[-*]\s+(.*)$/.exec(line.trim());
     if (!bullet || /^\s+/.test(line)) continue;
     const content = bullet[1]!;
-    const m = label.exec(content);
+    const m = anchored.exec(content);
     if (!m) continue;
     const inline = content
       .slice(m.index + m[0].length)
@@ -670,37 +692,75 @@ function baseIdsFromResearch(markdown: string): string[] {
   return sortedUnique(ids);
 }
 
-function topicSections(body: string): Record<string, string> {
+type TopicFields = {
+  what: string;
+  why: string;
+  applicability: string;
+  boundaries: string;
+  risks: string;
+  open: string;
+  signs: string;
+  howToCheck: string;
+  practice: string;
+};
+
+function extractTopicField(body: string, label: RegExp, heading?: RegExp): string {
+  return (
+    extractLabelledBlock(body, label) ||
+    extractHeadingBlock(body, heading ?? label) ||
+    bulletValue(body, label) ||
+    ''
+  );
+}
+
+function parseTopicFields(body: string): TopicFields {
   const whatLabel = /что\s+нашли(?:\s*\([^)]*\))?/i;
-  const what =
-    extractLabelledBlock(body, whatLabel) ||
-    extractHeadingBlock(body, whatLabel) ||
-    bulletValue(body, whatLabel) ||
-    body.trim();
-  const why =
-    extractLabelledBlock(body, /зачем(?:\s*\([^)]*\))?/i) ||
-    extractHeadingBlock(body, /зачем/i) ||
-    bulletValue(body, /зачем(?:\s*\([^)]*\))?/i);
-  const applicability =
-    extractLabelledBlock(body, /применимость(?:\s+к\s+MR)?/i) ||
-    extractHeadingBlock(body, /применимость/i) ||
-    bulletValue(body, /применимость(?:\s+к\s+MR)?/i);
-  const risks =
-    extractLabelledBlock(body, /альтернативы(?:\s+и\s+риски)?/i) ||
-    extractHeadingBlock(body, /альтернативы/i) ||
-    bulletValue(body, /альтернативы(?:\s+и\s+риски)?/i);
-  const open =
-    extractLabelledBlock(body, /открытые\s+вопросы/i) ||
-    extractHeadingBlock(body, /открытые\s+вопросы/i) ||
-    bulletValue(body, /открытые\s+вопросы/i);
   return {
-    Суть: what || 'n/a — результаты не содержат описания.',
-    'Границы применимости': applicability || 'n/a — применимость не указана.',
-    Признаки: why || 'n/a — контекст задачи не указан.',
-    'Практика / решение': risks || why || 'n/a — альтернативы не указаны.',
-    'Риски и компромиссы': risks || 'n/a — риски не указаны.',
-    'Открытые вопросы': open || 'n/a — открытых вопросов нет.',
+    what: extractTopicField(body, whatLabel) || body.trim(),
+    why: extractTopicField(body, /зачем(?:\s*\([^)]*\))?/i),
+    applicability: extractTopicField(body, /применимость(?:\s+к\s+MR)?/i),
+    boundaries: extractTopicField(body, /границы\s+применимости/i),
+    risks: extractTopicField(body, /альтернативы(?:\s+и\s+риски)?/i),
+    open: extractTopicField(body, /открытые\s+вопросы/i),
+    signs: extractTopicField(body, /признаки/i),
+    howToCheck: extractTopicField(body, /как\s+проверить/i),
+    practice: extractTopicField(body, /(?:практика\s*\/\s*решение|решение)/i),
   };
+}
+
+function isPlaceholderTopic(fields: TopicFields): boolean {
+  return isPlaceholderResearchValue(fields.what);
+}
+
+function fieldOrNa(value: string, fallback: string): string {
+  return value && !isPlaceholderResearchValue(value) ? value : fallback;
+}
+
+function topicSections(body: string): Record<string, string> {
+  const fields = parseTopicFields(body);
+  return {
+    Суть: fieldOrNa(fields.what, 'n/a — результаты не содержат описания.'),
+    'Границы применимости': fieldOrNa(fields.boundaries, 'n/a — границы не указаны.'),
+    Признаки: fieldOrNa(fields.signs, 'n/a — признаки не указаны.'),
+    'Как проверить': fieldOrNa(fields.howToCheck, 'n/a — проверки не указаны.'),
+    'Практика / решение': fieldOrNa(
+      fields.practice,
+      'n/a — отдельное решение не сформулировано (см. ## Суть).'
+    ),
+    'Риски и компромиссы': fieldOrNa(fields.risks, 'n/a — риски не указаны.'),
+    'Открытые вопросы': fieldOrNa(fields.open, 'n/a — открытых вопросов нет.'),
+  };
+}
+
+function caseContextSection(fields: TopicFields): string {
+  const parts: string[] = [];
+  if (fields.applicability && !isPlaceholderResearchValue(fields.applicability)) {
+    parts.push(fields.applicability);
+  }
+  if (fields.why && !isPlaceholderResearchValue(fields.why)) {
+    parts.push(`Зачем (что в MR зависит): ${fields.why}`);
+  }
+  return parts.join('\n\n');
 }
 
 function sanitizeKnowledgeText(text: string): string {
@@ -712,17 +772,31 @@ function sanitizeKnowledgeText(text: string): string {
 }
 
 function guessKnowledgeType(title: string, body: string): ReviewResearchNodeType {
-  const text = `${title}\n${body.slice(0, 5000)}`.toLowerCase();
-  if (/(pitfall|ловушк|подводн|баг|дефект|утечк|гонк|ошибк|сбой|риск|конфликт)/i.test(text)) {
+  const titleText = title.toLowerCase();
+  const lead = stripResearchHtmlComments(body).slice(0, 900).toLowerCase();
+  const both = `${titleText}\n${lead}`;
+  if (
+    /(?:^|\b)(?:дефект|баг|ловушк|подводн|утечк[аи]|гонк[аи]|race condition|deadlock|memory leak|регресс|сбой|не работает|ломает|антипаттерн|анти-паттерн)(?:\b|$)/i.test(
+      both
+    )
+  ) {
     return 'pitfall';
   }
-  if (/(паттерн|pattern|singleflight|очеред|пул|кэш|coalesc|стратег|фасад)/i.test(text)) {
+  if (
+    /(паттерн|pattern|singleflight|coalesc|очеред|пул|кэш|стратег|фасад|архитектур|контракт|инвариант|модел[ьи]|реестр|registry|конвейер|pipeline|lifecycle|жизненный цикл|механизм)/i.test(
+      titleText
+    )
+  ) {
     return 'pattern';
   }
-  if (/(практик|рекомендац|стандарт|подход|guideline|best practice)/i.test(text)) {
+  if (
+    /(практик|рекомендац|стандарт|guideline|best practice|чеклист|checklist|правил[оа])/i.test(
+      titleText
+    )
+  ) {
     return 'practice';
   }
-  if (/(решение|decision|выбор архитектур|trade-?off)/i.test(text)) {
+  if (/(выбор|решение|decision|trade-?off|компромисс)/i.test(titleText)) {
     return 'decision';
   }
   return 'concept';
@@ -738,15 +812,16 @@ function depersonalizeTitle(title: string): string {
 
 /**
  * @purpose Ingest selected topics/results from an MR `research.md` into graph nodes.
+ * @invariant Skips placeholder/scaffold topic blocks and separates cited base IDs from topic knowledge.
  * @param root Research vault root.
  * @param researchMdPath Path to research.md.
- * @param [opts] Provenance options (ref/report path).
- * @returns Mutation result with created/updated case/source nodes.
+ * @param [opts] Provenance options and optional legacy source-node materialization.
+ * @returns Mutation result with created/updated case/knowledge/source nodes.
  */
 export function ingestResearchFile(
   root: string,
   researchMdPath: string,
-  opts: { ref?: string; reportDir?: string } = {}
+  opts: { ref?: string; reportDir?: string; createSources?: boolean } = {}
 ): ReviewResearchMutationResult {
   initResearchVault(root);
   const absResearch = resolve(researchMdPath);
@@ -762,17 +837,21 @@ export function ingestResearchFile(
       paths: [],
       nodes: [],
       sources: 0,
+      skippedTopics: [],
       howToGet: [],
     };
   }
   const ref = opts.ref ?? '';
   const report = opts.reportDir ? resolve(opts.reportDir) : resolve(absResearch, '..');
+  const createSources = opts.createSources === true;
   const existingNotes = allNotes(root);
   const sourceOrigins = new Map<string, ReviewResearchOrigin>();
-  for (const note of existingNotes) {
-    if (note.type !== 'source') continue;
-    for (const source of note.sources) {
-      if (source.url) sourceOrigins.set(source.url, note.origin);
+  if (createSources) {
+    for (const note of existingNotes) {
+      if (note.type !== 'source') continue;
+      for (const source of note.sources) {
+        if (source.url) sourceOrigins.set(source.url, note.origin);
+      }
     }
   }
   const baseIds = baseIdsFromResearch(markdown).filter((id) =>
@@ -781,9 +860,15 @@ export function ingestResearchFile(
   const created: Array<{ id: string; action: string; title: string; path: string }> = [];
   const allIds: string[] = [];
   const paths: string[] = [];
+  const skippedTopics: string[] = [];
   let sourceCount = 0;
 
   for (const block of blocks) {
+    const fields = parseTopicFields(block.body);
+    if (isPlaceholderTopic(fields)) {
+      skippedTopics.push(block.id);
+      continue;
+    }
     const topic = topics.get(block.id);
     const topicTitle = topic?.title?.trim() ?? '';
     const blockTitle = block.title?.trim() ?? '';
@@ -795,9 +880,6 @@ export function ingestResearchFile(
     const existingCase = existingNotes.find(
       (n) => n.type === 'case' && n.origin.mr === (ref || undefined) && n.origin.topic === block.id
     );
-    const existingKnowledgeLinkIds = (existingCase?.relations ?? [])
-      .map((relation) => relation.to)
-      .filter((id) => existingNotes.some((n) => n.id === id && isKnowledgeNodeType(n.type)));
     const now = new Date().toISOString();
     const caseOrigin: ReviewResearchOrigin = {
       mr: ref || undefined,
@@ -807,83 +889,126 @@ export function ingestResearchFile(
     };
     const createdSourceIds = new Set<string>();
     const sourceResults: ReviewResearchMutationResult[] = [];
-    for (const url of urls) {
-      const host = (() => {
-        try {
-          return new URL(url).hostname;
-        } catch {
-          return 'source';
-        }
-      })();
-      const sourceTitle = `${host} — ${url}`;
-      const existingSource = existingNotes.find(
-        (n) =>
-          n.type === 'source' &&
-          (normalizeKey(n.title) === normalizeKey(sourceTitle) ||
-            n.sources.some((s) => s.url === url) ||
-            n.aliases.some((a) => normalizeKey(a) === normalizeKey(url)))
-      );
-      const sourceOrigin = sourceOrigins.get(url) ?? existingSource?.origin ?? caseOrigin;
-      const sourceResult = upsertResearchNode(root, {
-        ...(existingSource ? { id: existingSource.id } : {}),
-        type: 'source',
-        title: sourceTitle,
-        tags: ['research', 'source'],
-        aliases: [url],
-        confidence: 'medium',
-        sources: [{ url, title: host }],
-        origin: sourceOrigin,
-        summary: `Внешний источник: ${url}.`,
-        sections: {
-          Суть: `Внешний источник: ${url}.`,
-          'Источники и происхождение': `- ${url}`,
-          'Практика / решение':
-            'n/a — выводы и результаты хранятся в связанном knowledge-узле (см. ## Связи).',
-        },
-      });
-      sourceOrigins.set(url, sourceOrigin);
-      sourceCount++;
-      const sourceId = sourceResult.ids[0]!;
-      createdSourceIds.add(sourceId);
-      if (!allIds.includes(sourceId)) allIds.push(sourceId);
-      paths.push(...sourceResult.paths);
-      if (sourceResult.nodes?.[0]) created.push(sourceResult.nodes[0]);
-      sourceResults.push(sourceResult);
-    }
-    const findingSummary =
-      extractLabelledBlock(block.body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
-      extractHeadingBlock(block.body, /что\s+нашли/i) ||
-      bulletValue(block.body, /что\s+нашли(?:\s*\([^)]*\))?/i) ||
-      block.body.trim();
-    const summaryText = sanitizeKnowledgeText(findingSummary).slice(0, 260);
-    let knowledgeIds = existingKnowledgeLinkIds;
-    if (knowledgeIds.length === 0) {
-      const knowledgeType = guessKnowledgeType(knowledgeTitle, block.body);
-      const sanitizedSections: Record<string, string> = {};
-      for (const [name, value] of Object.entries(topicSections(block.body))) {
-        sanitizedSections[name] = sanitizeKnowledgeText(value);
+    if (createSources) {
+      for (const url of urls) {
+        const host = (() => {
+          try {
+            return new URL(url).hostname;
+          } catch {
+            return 'source';
+          }
+        })();
+        const sourceTitle = `${host} — ${url}`;
+        const existingSource = existingNotes.find(
+          (n) =>
+            n.type === 'source' &&
+            (normalizeKey(n.title) === normalizeKey(sourceTitle) ||
+              n.sources.some((s) => s.url === url) ||
+              n.aliases.some((a) => normalizeKey(a) === normalizeKey(url)))
+        );
+        const sourceOrigin = sourceOrigins.get(url) ?? existingSource?.origin ?? caseOrigin;
+        const sourceResult = upsertResearchNode(root, {
+          ...(existingSource ? { id: existingSource.id } : {}),
+          type: 'source',
+          title: sourceTitle,
+          tags: ['research', 'source'],
+          aliases: [url],
+          confidence: 'medium',
+          sources: [{ url, title: host }],
+          origin: sourceOrigin,
+          summary: `Внешний источник: ${url}.`,
+          sections: {
+            Суть: `Внешний источник: ${url}.`,
+            'Источники и происхождение': `- ${url}`,
+            'Практика / решение':
+              'n/a — выводы и результаты хранятся в связанном knowledge-узле (см. ## Связи).',
+          },
+        });
+        sourceOrigins.set(url, sourceOrigin);
+        const sourceId = sourceResult.ids[0]!;
+        createdSourceIds.add(sourceId);
+        if (!allIds.includes(sourceId)) allIds.push(sourceId);
+        paths.push(...sourceResult.paths);
+        if (sourceResult.nodes?.[0]) created.push(sourceResult.nodes[0]);
+        sourceResults.push(sourceResult);
       }
+    }
+    sourceCount += urls.length;
+    const summaryText = sanitizeKnowledgeText(fields.what).slice(0, 320);
+    const knowledgeSections: Record<string, string> = {};
+    for (const [name, value] of Object.entries(topicSections(block.body))) {
+      knowledgeSections[name] = sanitizeKnowledgeText(value);
+    }
+    const knowledgeOrigin: ReviewResearchOrigin = {
+      ...(ref ? { mr: ref } : {}),
+      report,
+      topic: block.id,
+      run: existingCase?.origin.run ?? now,
+      worker: 'research-ingest',
+    };
+    const existingByOrigin = existingNotes.find(
+      (n) =>
+        isKnowledgeNodeType(n.type) &&
+        Boolean(ref) &&
+        n.origin.mr === ref &&
+        n.origin.topic === block.id
+    );
+    const titleKey = normalizeKey(knowledgeTitle);
+    const existingByTitle = existingNotes.find(
+      (n) =>
+        isKnowledgeNodeType(n.type) &&
+        (normalizeKey(n.title) === titleKey ||
+          n.aliases.some((alias) => normalizeKey(alias) === titleKey))
+    );
+    const existingKnowledge = existingByOrigin ?? existingByTitle;
+    const reuseSharedKnowledge = Boolean(
+      existingKnowledge &&
+      !existingByOrigin &&
+      existingKnowledge.origin.mr &&
+      ref &&
+      existingKnowledge.origin.mr !== ref
+    );
+    let knowledgeIds: string[];
+    if (existingKnowledge) {
+      knowledgeIds = [existingKnowledge.id];
+      if (!reuseSharedKnowledge) {
+        const knowledgeResult = upsertResearchNode(root, {
+          id: existingKnowledge.id,
+          type: existingKnowledge.type,
+          title: existingKnowledge.title,
+          tags: sortedUnique(['research', ...deriveResearchTags(knowledgeTitle)]),
+          confidence:
+            urls.length >= 2 || existingKnowledge.confidence === 'high' ? 'high' : 'medium',
+          sources: urls.map((url) => ({ url })),
+          origin: knowledgeOrigin,
+          summary: summaryText,
+          sections: knowledgeSections,
+          ...(createSources && createdSourceIds.size > 0
+            ? {
+                relations: [...createdSourceIds]
+                  .sort()
+                  .map((id) => ({ rel: 'supported_by', to: id })),
+              }
+            : {}),
+        });
+        created.push({ ...knowledgeResult.nodes![0]! });
+        paths.push(...knowledgeResult.paths);
+      }
+    } else {
+      const knowledgeType = guessKnowledgeType(knowledgeTitle, block.body);
       const knowledgeResult = upsertResearchNode(root, {
         type: knowledgeType,
         title: knowledgeTitle,
-        tags: sortedUnique(['research', ...researchTokensOf(knowledgeTitle).slice(0, 4)]),
+        tags: sortedUnique(['research', ...deriveResearchTags(knowledgeTitle)]),
         confidence: urls.length >= 2 ? 'high' : 'medium',
         sources: urls.map((url) => ({ url })),
-        origin: { worker: 'research-ingest' },
+        origin: knowledgeOrigin,
         summary: summaryText,
-        sections: {
-          ...sanitizedSections,
-          'Источники и происхождение':
-            urls.length > 0
-              ? urls.map((u) => `- ${u}`).join('\n')
-              : 'n/a — внешние источники не указаны.',
-        },
+        sections: knowledgeSections,
         relations: [...createdSourceIds].sort().map((id) => ({ rel: 'supported_by', to: id })),
       });
-      const knowledgeId = knowledgeResult.ids[0]!;
-      knowledgeIds = [knowledgeId];
+      knowledgeIds = [knowledgeResult.ids[0]!];
       created.push({ ...knowledgeResult.nodes![0]! });
-      allIds.push(knowledgeId);
       paths.push(...knowledgeResult.paths);
     }
     for (const id of knowledgeIds) {
@@ -898,7 +1023,7 @@ export function ingestResearchFile(
     const caseInput: ReviewResearchNodeInput = {
       type: 'case',
       title: `Прецедент: ${knowledgeTitle}`,
-      tags: sortedUnique(['precedent', ...researchTokensOf(knowledgeTitle).slice(0, 4)]),
+      tags: sortedUnique(['precedent', ...deriveResearchTags(knowledgeTitle)]),
       aliases: [block.id, ...(ref ? [ref, `${ref} ${block.id}`] : []), knowledgeTitle],
       confidence: 'medium',
       sources: urls.map((url) => ({ url })),
@@ -906,6 +1031,9 @@ export function ingestResearchFile(
       summary: summaryText,
       sections: {
         Суть: summaryText || `Прецедент исследования по теме «${knowledgeTitle}».`,
+        'Границы применимости':
+          sanitizeKnowledgeText(caseContextSection(fields)) || 'n/a — применимость не указана.',
+        'Открытые вопросы': knowledgeSections['Открытые вопросы'] || 'n/a — открытых вопросов нет.',
         'Практика / решение':
           'n/a — знание вынесено в depersonalized knowledge-узлы (см. ## Связи); полный отчёт — origin.report.',
         'Источники и происхождение':
@@ -913,7 +1041,12 @@ export function ingestResearchFile(
             ? `${urls.map((u) => `- ${u}`).join('\n')}\n\nПроисхождение: ${ref || report} · ${block.id}`
             : `n/a — внешние источники не указаны.\n\nПроисхождение: ${ref || report} · ${block.id}`,
       },
-      relations: caseKnowledgeIds.map((id) => ({ rel: 'informed_by', to: id })),
+      relations: [
+        ...caseKnowledgeIds.map((id) => ({ rel: 'informed_by', to: id })),
+        ...(createSources
+          ? [...createdSourceIds].sort().map((id) => ({ rel: 'cites', to: id }))
+          : []),
+      ],
     };
     const caseResult = existingCase
       ? upsertResearchNode(root, { ...caseInput, id: existingCase.id })
@@ -930,14 +1063,16 @@ export function ingestResearchFile(
   const uniqueIds = sortedUnique(allIds);
   const uniquePaths = sortedUnique(paths);
   const changed = created.some((n) => n.action !== 'unchanged');
+  const action = uniqueIds.length === 0 ? 'unchanged' : 'ingested';
   return finalizeResult(
     root,
-    'ingested',
+    action,
     uniqueIds,
     uniquePaths,
     {
       nodes: created,
       sources: sourceCount,
+      skippedTopics,
     },
     changed
   );
@@ -994,7 +1129,7 @@ export function importResearchPath(
     const urls = extractUrls(content);
     const relReport = relative(process.cwd(), file).split(sep).join('/');
     const existing = allNotes(root).find((n) => n.type === 'case' && n.origin.report === relReport);
-    const tags = sortedUnique(['imported', ...researchTokensOf(title).slice(0, 4)]);
+    const tags = sortedUnique(['imported', ...deriveResearchTags(title)]);
     const sources = urls.map((url) => ({ url }));
     const origin = { report: relReport, mr: opts.ref || undefined, topic: 'import' };
     const sections = {
