@@ -47,6 +47,7 @@ function receiptIssueFinding(file: string, phase: string, issue: string): Findin
  * @param root Project root.
  * @param flow Ticket generation.
  * @param [authoring] Draft mode has no completion receipt gate.
+ * @param [committedContent] Original ticket in the pinned repository audit snapshot.
  * @returns Structural findings followed by receipt findings, in original order.
  */
 export function checkTicketWithReceipts(
@@ -55,9 +56,14 @@ export function checkTicketWithReceipts(
   content: string,
   root: string,
   flow: FlowVersion,
-  authoring = false
+  authoring = false,
+  committedContent?: string | null
 ): Finding[] {
-  const inspect = inspectSddTicketAttempts(root, ticketPath);
+  const inspect = inspectSddTicketAttempts(
+    root,
+    ticketPath,
+    committedContent === content ? content : undefined
+  );
   const proofs = new Map<string, ReturnType<typeof validateCurrentSddPhaseAttempt>>();
   const proofFor = (phase: string) => {
     const previous = proofs.get(phase);

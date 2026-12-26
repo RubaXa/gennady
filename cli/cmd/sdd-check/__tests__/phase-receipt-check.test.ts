@@ -450,3 +450,34 @@ describe('checkPhaseReceipts', () => {
     }
   });
 });
+
+describe('repository audit of committed completion', () => {
+  for (const mode of [undefined, 'recheck'] as const) {
+    it('separates historical completion from current verification ' + String(mode), async () => {
+      const f = fixture();
+      const content = () => readFileSync(f.path, 'utf8');
+      const codes = (base?: string) =>
+        checkTicketWithReceipts(f.path, f.path, content(), f.root, 'v2', false, base).map(
+          (x) => x.code
+        );
+      try {
+        assert.ok(codes(content()).includes('SDD_PHASE_RECEIPT_MISSING'));
+        await recordAttempt(f, 'pass');
+        if (mode) await recordAttempt(f, 'pass', mode);
+        git(f.root, 'add', '.');
+        git(f.root, 'commit', '-qm', 'completed work');
+        const committed = content();
+        writeFileSync(join(f.root, 'src/new.ts'), 'export const newInput = true;');
+        assert.ok(codes().includes('SDD_PHASE_ATTEMPT_STALE'));
+        assert.ok(!codes(committed).includes('SDD_PHASE_ATTEMPT_STALE'));
+        writeFileSync(f.path, committed + '\nNew scope\n');
+        assert.ok(codes(committed).includes('SDD_PHASE_ATTEMPT_STALE'));
+        writeFileSync(f.path, committed);
+        await recordAttempt(f, 'fail');
+        assert.ok(codes(content()).includes('SDD_PHASE_ATTEMPT_NOT_PASS'));
+      } finally {
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+  }
+});

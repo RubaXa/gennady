@@ -9,6 +9,7 @@ compatibility: opencode
   <Mission>Enter the stateless SDD router with forced intent `feature`; preserve the complete operator request and carry the change from boundary to a reviewed diff in one session.</Mission>
   <Example>Adding a menu item: read the existing contract, record the actor, trigger, effects, unchanged actions and test plan in its owning spec and scenarios before the first test or implementation edit. Keep the review set specific to its owner and required dependencies. A single review can cover several sets. Copying the whole review inventory into every marker couples unrelated scopes.</Example>
   <Feedback>Verify reports approval issues automatically. Stale means a reviewed input changed, pending means a decision is outstanding, unbound means a new reviewed delegation awaits binding. For the last case see sdd-state --help. The tool records telemetry. Give the user the product result, outstanding decisions and preview evidence.</Feedback>
+  <Completion>Committed checkmarks describe past work. Verify the current task and run tests affected by changed code. A test edit needs its own tests, shared fixtures need their consumers. When inputs are unclear, expand the test selection. Never construct a batch from historical checkmarks. Keep closed tickets unchanged unless explicitly reopened. Use normal Git commit with project hooks.</Completion>
   <ExecutionPlan>
     <Step id="GATHER">
       In one parallel batch, execute the exact read-only state call below and read

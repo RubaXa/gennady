@@ -1179,9 +1179,14 @@ export function validateCurrentSddPhaseAttempt(
  *   have phase-specific downstream exclusions and must always compute their own digest.
  * @param root Canonical repository root.
  * @param ticketPath Current ticket path.
+ * @param [committedTicket] Byte-identical committed ticket for a read-only historical audit only.
  * @returns Phase proof reader local to this audit.
  */
-export function inspectSddTicketAttempts(root: string, ticketPath: string) {
+export function inspectSddTicketAttempts(
+  root: string,
+  ticketPath: string,
+  committedTicket?: string
+) {
   let latestByPhase: Map<string, AttemptRecord> | undefined;
   let ticket: string;
   let ticketDigest: string | undefined;
@@ -1202,6 +1207,8 @@ export function inspectSddTicketAttempts(root: string, ticketPath: string) {
           issue: `phase ${sddPhase} latest Verify attempt is ${latest.state}, not PASS`,
         };
       }
+      // The latest recorded result answers a history query only. No current proof is issued.
+      if (committedTicket !== undefined && ticket === committedTicket) return { ok: true };
       if (
         latest.mode === 'recheck' &&
         (latest.recheckTicketDigest === undefined ||

@@ -1559,7 +1559,12 @@ export async function run(
     const headContents = getHeadContents(
       repoRoot,
       mdFiles
-        .filter((file) => file.endsWith('.spec.md') || file.endsWith('.1-spec.md'))
+        .filter(
+          (file) =>
+            file.endsWith('.spec.md') ||
+            file.endsWith('.1-spec.md') ||
+            (file.endsWith('.md') && file.includes('.task.'))
+        )
         .map((file) => relative(repoRoot, file))
     );
     for (const file of mdFiles) {
@@ -1645,7 +1650,17 @@ export async function run(
         fileCount++;
       } else if (isTicket(content)) {
         const flowVersion = ticketFlowVersion(file, repoRoot);
-        findings.push(...checkTicketWithReceipts(file, file, content, repoRoot, flowVersion));
+        findings.push(
+          ...checkTicketWithReceipts(
+            file,
+            file,
+            content,
+            repoRoot,
+            flowVersion,
+            false,
+            headContents.get(relative(repoRoot, file))
+          )
+        );
         findings.push(...checkRuleLinks(file, content, repoRoot));
         findings.push(...checkSpecRefs(file, content));
         findings.push(...checkTicketRulesCascade(file, content, repoRoot));

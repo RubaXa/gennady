@@ -1,5 +1,12 @@
 # Module: `sdd-check`
 
+An unchanged, committed ticket is history during the repository-wide audit. For each checked
+phase the latest journal record must still be a valid PASS. Changes outside that ticket do
+not invalidate its historical completion. Missing, malformed, failed and interrupted records
+remain findings. New, edited or reopened tickets and explicit single-task checks retain
+current-input validation. Historical completion never supplies a current test result, creates
+a receipt or exempts changed product code from its tests.
+
 SC2 adds a separate read-only `--coverage` query shared with `orient --coverage`. Selection is
 project declarations, `--spec <ID|path>`, or `--task <ID|path> --phase <ID>`; ownership stage is
 `--stage authoring|preflight|phase-exit|audit` (default audit). `--format json` returns the same
