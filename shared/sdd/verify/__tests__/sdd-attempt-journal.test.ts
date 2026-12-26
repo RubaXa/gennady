@@ -36,10 +36,307 @@ import {
 import {
   currentSddPhaseWorktreeDigest,
   inspectSddPhaseAttempt,
+  hasHistoricalFullRustAttempt,
   runWithSddAttemptJournal,
+  runWithSddAttemptJournalWave,
   validateCurrentSddPhaseAttempt,
   withSddTicketMutation,
 } from '../sdd-attempt-journal.ts';
+
+it('admits only DONE phases with complete matching historical Rust process evidence', async () => {
+  const f = fixture();
+  try {
+    writeFileSync(
+      f.ticket,
+      readFileSync(f.ticket, 'utf8').replace('| P1 | unit | — | [ ] |', '| P1 | unit | — | [x] |')
+    );
+    const ids = ['clippy-fix', 'format-fix', 'fmt', 'check', 'clippy'];
+    const steps = ids.map((id, index) => ({
+      id: `rust:${id}` as const,
+      plugin: 'rust',
+      tags: [],
+      needs: index ? [`rust:${ids[index - 1]}` as const] : [],
+      executor: 'local' as const,
+      effect: index < 2 ? ('repair' as const) : ('observe' as const),
+      command: { argv: ['cargo', id], cwd: f.root, timeoutMs: 1000 },
+      requires: [],
+      timeoutMs: 1000,
+      onFailure: 'stop-phase' as const,
+    }));
+    const plan = {
+      phase: 'code',
+      trust: { level: 'local-runner' as const, source: 'builtin:rust.phases.code' },
+      steps,
+    };
+    assert.equal(
+      hasHistoricalFullRustAttempt(f.root, readFileSync(f.ticket, 'utf8'), 'P1', plan),
+      false
+    );
+    const results = steps.map((step, index) => ({
+      ...result('pass', false),
+      stepId: step.id,
+      plugin: 'rust',
+      process: {
+        ...result('pass', false).process!,
+        identity: `process:rust-${index}`,
+        commandIdentity: createVerifyCommandIdentity(step.command, f.root),
+      },
+    }));
+    await runWithSddAttemptJournal({
+      root: f.root,
+      ticketPath: f.ticket,
+      sddPhase: 'P1',
+      run: async () => ({
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        report: { ...report(f.root, results), plan },
+      }),
+    });
+    const history = readFileSync(f.ticket, 'utf8');
+    assert.equal(hasHistoricalFullRustAttempt(f.root, history, 'P1', plan), true);
+    assert.equal(
+      hasHistoricalFullRustAttempt(
+        f.root,
+        history.replace('| P1 | unit | — | [x] |', '| P1 | unit | — | [ ] |'),
+        'P1',
+        plan
+      ),
+      false
+    );
+    const changed = {
+      ...plan,
+      steps: plan.steps.map((step, index) =>
+        index === 3 ? { ...step, command: { ...step.command, argv: ['cargo', 'changed'] } } : step
+      ),
+    };
+    assert.equal(hasHistoricalFullRustAttempt(f.root, history, 'P1', changed), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('stales a recheck after a semantic edit to its own execution log', async () => {
+  const f = fixture();
+  try {
+    await runWithSddAttemptJournal({
+      root: f.root,
+      ticketPath: f.ticket,
+      sddPhase: 'P1',
+      mode: 'recheck',
+      run: async () => ({
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        report: report(f.root, [result('pass', true)]),
+      }),
+    });
+    assert.equal(validateCurrentSddPhaseAttempt(f.root, f.ticket, 'P1').ok, true);
+    const ticket = readFileSync(f.ticket, 'utf8');
+    writeFileSync(
+      f.ticket,
+      ticket.replace(
+        '<!--/SECTION:EXECUTION_LOG-->',
+        'semantic event\n<!--/SECTION:EXECUTION_LOG-->'
+      )
+    );
+    assert.equal(validateCurrentSddPhaseAttempt(f.root, f.ticket, 'P1').ok, false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('rejects recheck input drift after successful execution and during final rename', async () => {
+  for (const point of ['terminal', 'rename'] as const) {
+    const f = fixture();
+    try {
+      let renames = 0;
+      const run = () =>
+        runWithSddAttemptJournal({
+          root: f.root,
+          ticketPath: f.ticket,
+          sddPhase: 'P1',
+          mode: 'recheck',
+          terminalIssue: () => {
+            if (point === 'terminal') writeFileSync(join(f.root, 'source.ts'), 'changed\n');
+            return null;
+          },
+          runtime: {
+            beforeTicketRename: () => {
+              if (++renames === 2 && point === 'rename')
+                writeFileSync(join(f.root, 'source.ts'), 'changed\n');
+            },
+          },
+          run: async () => ({
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            report: report(f.root, [result('pass', true)]),
+          }),
+        });
+      if (point === 'rename') await assert.rejects(run(), /recheck inputs changed/);
+      else assert.notEqual((await run()).exitCode, 0);
+      assert.notEqual(allEvidence(f.ticket).at(-1)!.state, 'PASS');
+      assert.equal(validateCurrentSddPhaseAttempt(f.root, f.ticket, 'P1').ok, false);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+it('invalidates on semantic journal, requirement, image, Swift, Rust, lock, config and Markdown input edits', () => {
+  const f = fixture();
+  try {
+    const files = [
+      'specs/requirements.md',
+      'assets/image.png',
+      'Sources/View.swift',
+      'src/lib.rs',
+      'Cargo.lock',
+      '.cargo/config.toml',
+      'tests/fixture.md',
+    ];
+    for (const name of files) {
+      const file = join(f.root, name);
+      mkdirSync(join(file, '..'), { recursive: true });
+      writeFileSync(file, Buffer.from([1, 2, 3, 4]));
+    }
+    const foreignTicket = join(f.root, 'specs', 'other.task.OTHER.md');
+    writeFileSync(
+      foreignTicket,
+      '<!--SECTION:EXECUTION_LOG-->\noriginal event\n<!--/SECTION:EXECUTION_LOG-->\n'
+    );
+    git(f.root, 'add', '.');
+    git(f.root, 'commit', '-qm', 'inputs');
+    const digest = () => currentSddPhaseWorktreeDigest(f.root, f.ticket, 'P1');
+    const before = digest();
+    for (const name of files) {
+      const file = join(f.root, name);
+      const original = readFileSync(file);
+      writeFileSync(file, Buffer.from([1, 2, 3, 5]));
+      assert.notEqual(digest(), before, name);
+      writeFileSync(file, original);
+      assert.equal(digest(), before, name);
+    }
+    writeFileSync(
+      foreignTicket,
+      '<!--SECTION:EXECUTION_LOG-->\nchanged event\n<!--/SECTION:EXECUTION_LOG-->\n'
+    );
+    assert.notEqual(digest(), before, 'foreign semantic journal edit');
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('opens both wave attempts before execution and does not leave a PASS when the second fails', async () => {
+  const f = fixture();
+  try {
+    let seenDuringRun: unknown;
+    const text = readFileSync(f.ticket, 'utf8');
+    const section = text.match(/<!--SECTION:PHASE_P1-->[\s\S]*?<!--\/SECTION:PHASE_P1-->/)![0];
+    writeFileSync(
+      f.ticket,
+      text
+        .replace('| P1 | unit | — | [ ] |', '| P1 | unit | — | [ ] |\n| P2 | unit | P1 | [ ] |')
+        .replace(section, `${section}\n${section.replaceAll('PHASE_P1', 'PHASE_P2')}`)
+    );
+    const outcomes = await runWithSddAttemptJournalWave({
+      root: f.root,
+      ticketPath: f.ticket,
+      phases: ['P1', 'P2'],
+      run: async () => {
+        seenDuringRun = allEvidence(f.ticket).map((entry) => [entry.sddPhase, entry.state]);
+        return [
+          { exitCode: 0, stdout: '', stderr: '', report: report(f.root, [result('pass', true)]) },
+          {
+            exitCode: 1,
+            stdout: '',
+            stderr: '',
+            report: { ...report(f.root, [result('fail', true)]), verdict: 'fail' },
+          },
+        ];
+      },
+    });
+    assert.deepEqual(seenDuringRun, [
+      ['P1', 'RUNNING'],
+      ['P2', 'RUNNING'],
+    ]);
+    assert.ok(outcomes.every((outcome) => outcome.exitCode !== 0));
+    assert.ok(allEvidence(f.ticket).every((entry) => entry.state !== 'PASS'));
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('commits a successful same-ticket wave together and rejects source drift', async () => {
+  for (const mutate of [false, true]) {
+    const f = fixture();
+    try {
+      const text = readFileSync(f.ticket, 'utf8');
+      const section = text.match(/<!--SECTION:PHASE_P1-->[\s\S]*?<!--\/SECTION:PHASE_P1-->/)![0];
+      writeFileSync(
+        f.ticket,
+        text
+          .replace('| P1 | unit | — | [ ] |', '| P1 | unit | — | [ ] |\n| P2 | unit | P1 | [ ] |')
+          .replace(section, `${section}\n${section.replaceAll('PHASE_P1', 'PHASE_P2')}`)
+      );
+      const outcomes = await runWithSddAttemptJournalWave({
+        root: f.root,
+        ticketPath: f.ticket,
+        phases: ['P1', 'P2'],
+        run: async () => {
+          if (mutate) writeFileSync(join(f.root, 'source.ts'), 'export const value = 2;\n');
+          return [0, 1].map(() => ({
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            report: report(f.root, [result('pass', true)]),
+          }));
+        },
+      });
+      assert.deepEqual(
+        outcomes.map((entry) => entry.exitCode),
+        mutate ? [1, 1] : [0, 0]
+      );
+      assert.deepEqual(
+        allEvidence(f.ticket).map((entry) => entry.state),
+        mutate ? ['VIOLATION', 'VIOLATION'] : ['PASS', 'PASS']
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+it('never overwrites a competing journal edit or confirms the wave', async () => {
+  const f = fixture();
+  try {
+    await assert.rejects(
+      runWithSddAttemptJournalWave({
+        root: f.root,
+        ticketPath: f.ticket,
+        phases: ['P1'],
+        run: async () => {
+          writeFileSync(
+            f.ticket,
+            readFileSync(f.ticket, 'utf8').replace(
+              '<!--/SECTION:EXECUTION_LOG-->',
+              'external note\n<!--/SECTION:EXECUTION_LOG-->'
+            )
+          );
+          return [
+            { exitCode: 0, stdout: '', stderr: '', report: report(f.root, [result('pass', true)]) },
+          ];
+        },
+      }),
+      /ticket changed during wave/
+    );
+    assert.match(readFileSync(f.ticket, 'utf8'), /external note/);
+    assert.notEqual(allEvidence(f.ticket)[0]!.state, 'PASS');
+  } finally {
+    f.cleanup();
+  }
+});
 
 it('atomically installs a prepared canonical edit and rejects a stale expected ticket', async () => {
   const f = fixture();
@@ -843,6 +1140,11 @@ it('normalizes repeated test-step attempts to the latest plan-ordered stats reco
     assert.deepEqual(record.testStats, [
       { stepId: 'node:unit', ...result('pass', true).testStats },
     ]);
+    assert.deepEqual(
+      record.processes.map((process: { status: string }) => process.status),
+      ['fail', 'pass']
+    );
+    assert.equal(record.projection.totalProcesses, 2);
     assert.match(record.processes[0].identity, /^process:/u);
     assert.equal(
       record.processes[0].commandIdentity,

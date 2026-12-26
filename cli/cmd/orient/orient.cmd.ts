@@ -63,7 +63,11 @@ export async function run(rawArgs: string[]): Promise<void> {
         }
         return true;
       })
-      .map((p) => loadFile(resolve(p)));
+      .map((p) => loadFile(resolve(p), args.json));
+    if (args.json && files.length !== args.file.length) {
+      process.exitCode = 1;
+      return;
+    }
   } else if (args.dir) {
     const absDir = resolve(args.dir);
     if (!existsSync(absDir) || !lstatSync(absDir).isDirectory()) {
@@ -90,8 +94,10 @@ export async function run(rawArgs: string[]): Promise<void> {
     console.error('[OrientCommand#run] --file and --dir are mutually exclusive');
     process.exit(1);
   }
-  if ((args.history || args.json) && args.file.length !== 1) {
-    console.error('[OrientCommand#run] --history/--json require exactly one --file');
+  if ((args.history && args.file.length !== 1) || (args.json && !args.file.length)) {
+    console.error(
+      '[OrientCommand#run] --history requires one --file and --json requires at least one --file'
+    );
     process.exit(1);
   }
   if (args.specs && args.file.length > 0) {
@@ -250,13 +256,13 @@ function handleS5(files: ScannedFile[], args: OrientArgs, projectRoot: string): 
     process.exit(1);
   }
 
+  const context = prepareOrientFileRelationsContext(projectRoot);
   const relations = files.map((file) =>
-    resolveOrientFileRelations(projectRoot, file.absPath, file.header)
+    resolveOrientFileRelations(projectRoot, file.absPath, file.header, {}, context)
   );
   if (args.json) {
-    const first = relations[0];
-    if (!first) return;
-    console.log(JSON.stringify(fileRelationsDocument(first), null, 2));
+    const documents = relations.map(fileRelationsDocument);
+    console.log(JSON.stringify(documents.length === 1 ? documents[0] : documents, null, 2));
     return;
   }
   for (const result of relations) {
@@ -359,13 +365,15 @@ function emitHints(args: OrientArgs): void {
 /**
  * @purpose Load a single .ts file: read, extract header, parse DBC, extract entities.
  * @param absPath Absolute file path.
+ * @param strict Fail on unreadable ownership evidence in machine queries.
  * @returns ScannedFile with header, exports, and path.
  */
-function loadFile(absPath: string): ScannedFile {
+function loadFile(absPath: string, strict = false): ScannedFile {
   let content: string;
   try {
     content = readFileSync(absPath, 'utf-8');
-  } catch {
+  } catch (cause) {
+    if (strict) throw new Error('Cannot read orient input', { cause });
     return {
       absPath,
       header: { file: '', spec: '', specCount: 0, tasks: [], consumers: [] },

@@ -177,7 +177,8 @@ function shellToken(value: string): string {
 }
 
 function verifyInvocation(ticket: string, phase: string): string {
-  return ['npx', 'gennady', 'sdd-verify', `--task=${ticket}`, `--phase=${phase}`]
+  const launcher = process.env.GENNADY_SDD_BETA === '1' ? ['npx', '--no-install'] : ['npx'];
+  return [...launcher, 'gennady', 'sdd-verify', `--task=${ticket}`, `--phase=${phase}`]
     .map(shellToken)
     .join(' ');
 }
@@ -935,6 +936,29 @@ export async function run(rawArgs: string[], projectRoot = resolve('.')): Promis
     const undetected = undetectedStackDetail(cause);
     if (undetected === null) throw cause;
     outcome = stackUndetectedError(root, undetected);
+  }
+  if (process.env.GENNADY_SDD_BETA === '1') {
+    if (!outcome.ok) {
+      return {
+        ...outcome,
+        message:
+          '[sdd-task] STOP. Report command, known job ID, status and log reference to the operator. Await instructions.',
+      };
+    }
+    const scope = outcome.text
+      .split('\n')
+      .filter((line) => /^(?:\[sdd-task\] |  command: |READINESS=|EXECUTION_READY=)/.test(line));
+    return {
+      ok: true,
+      text: appendSddSessionBoundary(
+        [
+          '[sdd-task] Beta tester. Use only the exact installed command authorized by the operator, once.',
+          ...scope,
+          'STOP on error, required approval, timeout or unclear completion. Report known facts and await operator instructions.',
+        ].join('\n'),
+        root
+      ),
+    };
   }
   if (outcome.ok) return { ok: true, text: appendSddSessionBoundary(outcome.text, root) };
   return {

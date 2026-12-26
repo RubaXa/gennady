@@ -154,7 +154,17 @@ npx gennady sdd-task
 
 # Worker исполняет ровно выданную SDD-facade команду; facade доказывает ticket/phase/scope/selector,
 # вызывает общий Verify engine и сохраняет append-only attempt evidence
+# Operator-assigned beta tester. Run each authorized command once on the installed CLI.
+# On STOP, approval, failure or missing terminal event, report known facts and await operator.
+GENNADY_SDD_BETA=1 npx --no-install gennady sdd-verify --task=specs/app/app.task.CLI-example.md --phase=P2
+
 npx gennady sdd-verify --task=specs/app/app.task.CLI-example.md --phase=P2
+
+# Явный упорядоченный пакет; каждая фаза сохраняет собственную квитанцию
+npx gennady sdd-verify --batch '[{"task":"specs/app/app.task.CLI-example.md","phase":"P1"},{"task":"specs/app/app.task.CLI-example.md","phase":"P2"}]'
+
+# Для допущенных DONE Rust-фаз: наблюдающий recheck; при ошибке возможен полный Verify с repair
+npx gennady sdd-verify --batch '[{"task":"specs/app/app.task.CLI-example.md","phase":"P1"}]' --recheck
 
 ```
 
@@ -229,7 +239,8 @@ npx gennady yagni /path/to/repo
 | `sdd-check`         | Declared ownership checks; --all --authoring permits pending headers, strict phase/audit exit       |
 | `sdd-extract`       | Извлечение одной anchored-секции SDD-артефакта                                                      |
 | `sdd-new`           | Scaffold одного SDD v2 артефакта                                                                    |
-| `sdd-verify`        | Thin SDD task/phase facade over the universal Verify engine                                         |
+| `sdd-verify`        | SDD task/phase facade and ordered phase batch over the universal Verify engine                      |
+| `sdd-artifacts`     | Read-only scratch status and explicit synchronous disposable subprocess adapter                     |
 | `verify`            | SDD-agnostic unified Verify; no task state/persistence; --plan read-only.                           |
 | `rules`             | Embedded rules: inventory/detail/explicit-scope resolve                                             |
 | `sdd-log`           | V2 lifecycle, pending ticket/module decisions + operator verdict, bounded replan; history read-only |
@@ -300,3 +311,6 @@ canonical leading `@spec` at the strict ownership boundary.
 `lint --scope all` явно усиливает project `lint.scope: owned` для выбранных целей, не меняя config.
 Модульное исключение: `sdd-log <module.spec.md> decision --payload-file .claude/tmp/exception.json`,
 затем отдельный операторский `deviation-verdict`. Предложение pending не отключает проверки.
+
+For explicit synchronous disposable Cargo/Swift adapters and read-only scratch diagnostics, see
+[sdd-artifacts](sdd-artifacts/README.md). Existing project caches and paths remain external.

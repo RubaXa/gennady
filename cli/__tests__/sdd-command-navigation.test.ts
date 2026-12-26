@@ -14,6 +14,7 @@ const CMD_README = join(ROOT, 'cli', 'cmd', 'README.md');
 const GLOBAL_HELP = join(ROOT, 'cli', 'cmd', 'help', 'help.cmd.ts');
 
 const EXPECTED = [
+  'sdd-artifacts',
   'sdd-check',
   'sdd-extract',
   'sdd-log',
@@ -39,7 +40,7 @@ describe('dispatchable SDD command navigation', () => {
   const dispatchSwitch = entrypoint.slice(dispatchStart);
   const expected = [...EXPECTED].sort();
 
-  it('extracts the same exact 10-command set from help and dispatch switches', () => {
+  it('extracts the same exact 11-command set from help and dispatch switches', () => {
     assert.ok(helpStart >= 0 && helpEnd > helpStart && dispatchStart > helpEnd);
     const helpCases = sortedMatches(helpSwitch, /case '(sdd-[a-z-]+)':/g);
     const dispatchCases = sortedMatches(dispatchSwitch, /case '(sdd-[a-z-]+)':/g);

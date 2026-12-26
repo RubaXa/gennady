@@ -15,6 +15,7 @@ coding/python-rules.xml
 coding/rust-rules.xml
 coding/svelte5-runes.xml
 coding/sveltekit-rules.xml
+coding/swift-rules.xml
 coding/typescript-rules.xml
 coding/uikit-component-storybook.xml
 coding/uikit-component-svelte.xml

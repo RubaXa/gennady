@@ -3,8 +3,17 @@
 // @consumers: sdd-check, sdd-state, sdd-task, sdd-verify
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { it } from 'node:test';
@@ -292,6 +301,164 @@ it('accepts a valid delegated approval only in scope, with current review and an
       state,
       /APPROVAL specs\/app\/app\.spec\.md #1: state=delegated-approved delegation=WHA-DEL-1/
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+it('accepts real linked worktrees only while both live delegation records and prior reviews agree', () => {
+  const f = repo();
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'approval worktree ')));
+  const checkout = join(dir, 'linked checkout');
+  try {
+    f.put(f.spec, spec({ decision: validDelegatedDecision('`specs/app/app.spec.md`') }));
+    f.put(
+      f.index,
+      index({
+        decision: validDelegatedDecision(
+          '`specs/app/app.3-tasks.md`, `specs/app/app.task.APP-a.md`'
+        ),
+      })
+    );
+    f.commit();
+    git(f.root, 'worktree', 'add', '-q', '--detach', checkout, 'HEAD');
+    assert.equal(approvalExecutionIssue(checkout, f.ticket), null);
+    assert.match(formatDelegationState(checkout) ?? '', /state=delegated-approved/);
+    const stale = loadDelegation(checkout);
+    const local = join(checkout, 'specs/DELEGATION.md');
+    const original = readFileSync(local, 'utf8');
+    const marker = readFileSync(join(checkout, f.spec), 'utf8');
+    for (const patch of [
+      original.replace('external publication', 'operator approval'),
+      original.replace('mechanical checks', 'no checks'),
+      delegation(f.root, { scope: '  - `app` and `other`' }),
+      delegation(f.root, { project: checkout }),
+    ]) {
+      writeFileSync(local, patch);
+      assert.match(approvalExecutionIssue(checkout, f.ticket) ?? '', /not valid/);
+    }
+    writeFileSync(local, original);
+    assert.equal(approvalExecutionIssue(checkout, f.ticket), null);
+    for (const primary of [
+      delegation(f.root, { status: 'revoked' }),
+      delegation(f.root, { expires: '2001-01-01' }),
+      delegation(f.root, { scope: '  - `other`' }),
+      original.replace('mechanical checks', 'new condition'),
+      original + '\n' + original,
+    ]) {
+      f.put('specs/DELEGATION.md', primary);
+      assert.match(approvalExecutionIssue(checkout, f.ticket) ?? '', /not valid/);
+      assert.ok(
+        validateApprovalMarkers(checkout, f.spec, marker, { delegation: stale }).length > 0
+      );
+    }
+    rmSync(join(f.root, 'specs/DELEGATION.md'));
+    assert.match(approvalExecutionIssue(checkout, f.ticket) ?? '', /not valid/);
+    f.put('specs/DELEGATION.md', original);
+    rmSync(local);
+    symlinkSync(join(f.root, 'specs/DELEGATION.md'), local);
+    assert.match(approvalExecutionIssue(checkout, f.ticket) ?? '', /not valid/);
+    rmSync(local);
+    writeFileSync(local, original);
+    assert.equal(approvalExecutionIssue(checkout, f.ticket), null);
+    writeFileSync(join(checkout, f.ticket), ticket('APP-a', 'changes behavior'));
+    assert.match(approvalExecutionIssue(checkout, f.ticket) ?? '', /stale/);
+  } finally {
+    f.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('rejects a separate clone at the same HEAD, copied pointers and detached registration metadata', () => {
+  const f = repo();
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'approval-proof-')));
+  const linked = join(dir, 'linked');
+  const clone = join(dir, 'clone');
+  try {
+    f.put(f.spec, spec({ decision: validDelegatedDecision('`specs/app/app.spec.md`') }));
+    f.commit();
+    git(f.root, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+    git(f.root, 'clone', '-q', '--local', f.root, clone);
+    assert.equal(git(clone, 'rev-parse', 'HEAD'), git(linked, 'rev-parse', 'HEAD'));
+    assert.equal(approvalExecutionIssue(linked, f.ticket), null);
+    assert.match(approvalExecutionIssue(clone, f.ticket) ?? '', /does not match/);
+    const pointer = readFileSync(join(linked, '.git'), 'utf8');
+    const admin = git(linked, 'rev-parse', '--absolute-git-dir');
+    rmSync(join(clone, '.git'), { recursive: true });
+    writeFileSync(join(clone, '.git'), pointer);
+    assert.match(approvalExecutionIssue(clone, f.ticket) ?? '', /does not match/);
+    const common = join(admin, 'commondir');
+    const original = readFileSync(common, 'utf8');
+    writeFileSync(common, '../\n');
+    assert.match(approvalExecutionIssue(linked, f.ticket) ?? '', /does not match/);
+    writeFileSync(common, original);
+    assert.equal(approvalExecutionIssue(linked, f.ticket), null);
+    rmSync(join(admin, 'gitdir'));
+    assert.match(approvalExecutionIssue(linked, f.ticket) ?? '', /does not match/);
+  } finally {
+    f.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('verifies the shipped review-r1 digest on staged documents and refuses unbound, stale, mixed, or forged evidence', () => {
+  const f = repo();
+  try {
+    const initial = validDelegatedDecision('`specs/app/app.spec.md`').replace(
+      /\)$/,
+      '; snapshot: staged)'
+    );
+    const draft = spec({ decision: initial });
+    f.put(f.spec, draft);
+    git(f.root, 'add', f.spec);
+    assert.match(approvalExecutionIssue(f.root, f.ticket) ?? '', /unbound delegated snapshot/);
+    const fields = Array.from(
+      approval1({ decision: initial }).matchAll(/^- \*\*([^*]+):\*\* (.+)$/gm),
+      (match) => [match[1], match[2]]
+    );
+    const normalized =
+      draft
+        .replace(
+          /^(- \*\*(?:Status|Independent review|Operator decision|Recorded):\*\*) .*$/gm,
+          '$1 [?]'
+        )
+        .trimEnd() + '\n';
+    const expected = createHash('sha256')
+      .update(JSON.stringify(['sdd-review-r1', f.spec, 1, fields]))
+      .update(JSON.stringify(['specs/DELEGATION.md', f.read('specs/DELEGATION.md')]))
+      .update(JSON.stringify([f.spec, normalized]))
+      .digest('hex');
+    const verified = draft.replace('snapshot: staged', 'snapshot: ' + expected);
+    f.put(f.spec, verified);
+    git(f.root, 'add', f.spec);
+    assert.equal(approvalExecutionIssue(f.root, f.ticket), null);
+    const existing = loadDelegation(f.root);
+    assert.deepEqual(
+      validateApprovalMarkers(f.root, f.spec, verified, { delegation: existing }),
+      []
+    );
+    for (const changed of [
+      verified.replace('value stable', 'value hidden'),
+      verified.replace(
+        'independent reviewer found no blockers',
+        'independent reviewer changed report'
+      ),
+      verified.replace(expected, '0'.repeat(64)),
+      verified.replace(expected, expected + '; snapshot: ' + expected),
+      verified.replace(expected, expected + '; commit: ' + git(f.root, 'rev-parse', 'HEAD')),
+      verified.replace(expected, 'fake'),
+    ]) {
+      f.put(f.spec, changed);
+      assert.ok(validateApprovalMarkers(f.root, f.spec, changed, { delegation: existing }).length);
+      assert.match(approvalExecutionIssue(f.root, f.ticket) ?? '', /not valid/);
+    }
+    f.put(f.spec, verified);
+    assert.equal(approvalExecutionIssue(f.root, f.ticket), null);
+    f.put(
+      'specs/DELEGATION.md',
+      f.read('specs/DELEGATION.md').replace('mechanical checks', 'weaker terms')
+    );
+    assert.match(approvalExecutionIssue(f.root, f.ticket) ?? '', /stale/);
   } finally {
     f.cleanup();
   }

@@ -83,7 +83,7 @@ orient/default check/lifecycle behavior in SC2. Implementation: `cli/cmd/_shared
   - `<keyword>` (позиционный) → S4 (поиск по ключевым словам)
   - `--file=<path>` → S5 (детальный взгляд на файл)
   - `--file=<path> --history` → тот же classified result с развёрнутым history
-  - `--file=<path> --json` → versioned deterministic relation document
+  - `--file=<path> --json` → versioned deterministic relation document. Repeated `--file` with `--json` returns each document in input order as one array from the same invocation-local corpus. Missing or unreadable files fail the whole JSON query.
   - `--entity=<name>` → S6 (поиск сущности)
   - `--graph` → S7 (граф зависимостей)
   - `--specs` → S8 (обзор всех спек)

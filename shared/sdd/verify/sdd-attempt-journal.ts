@@ -13,7 +13,12 @@ import {
   revalidateRepoFile,
   type RepoFileIdentity,
 } from '../../common/repo-file-identity.ts';
-import type { VerifyRunReport, VerifyStepResult } from '../../verify/model/verify-report.type.ts';
+import type {
+  VerifyPlan,
+  VerifyRunReport,
+  VerifyStepResult,
+} from '../../verify/model/verify-report.type.ts';
+import { createVerifyCommandIdentity } from '../../verify/reporting/command-identity.ts';
 import { extractSection } from '../section.ts';
 import { parsePhaseDetail, parsePhasesOverview } from '../ticket.ts';
 import { decisionReferenceIssue, parseDeviationRecords } from '../deviation.ts';
@@ -51,6 +56,8 @@ type AttemptIdentity = {
 
 type AttemptRecord = {
   readonly schema: typeof ATTEMPT_SCHEMA;
+  readonly mode?: 'recheck';
+  readonly recheckTicketDigest?: string;
   readonly runId: string;
   readonly sddPhase: string;
   readonly selector: string | null;
@@ -73,6 +80,8 @@ type AttemptRecord = {
     readonly finishedAt: string;
     readonly termination: 'completed' | 'timeout' | 'cancelled';
     readonly signal: 'SIGINT' | 'SIGTERM' | null;
+    /** @purpose Identifies a wave when the same actual process supports multiple phases. */
+    readonly sharedWaveId?: string;
   }[];
   readonly projection: { readonly complete: boolean; readonly totalProcesses: number };
   readonly reportState: 'pending' | 'complete' | 'pre-report';
@@ -341,7 +350,8 @@ function exactGitDigest(root: string, args: readonly string[]): Buffer {
   });
 }
 
-function withoutAttemptJournal(content: Buffer): Buffer {
+/** @purpose Normalize only well-formed runner-owned attempt records for freshness. | @param content Ticket bytes. | @returns Semantic ticket bytes. */
+export function withoutAttemptJournal(content: Buffer): Buffer {
   const marker = '\u0000SDD_VERIFY_ATTEMPT\u0000';
   const source = content.toString('utf8');
   const broad = [...source.matchAll(/<!--SDD_VERIFY_ATTEMPT:[\s\S]*?(?:-->|$)/g)];
@@ -745,9 +755,40 @@ export function currentSddPhaseWorktreeDigest(
   ticketPath: string,
   sddPhase: string
 ): string {
+  return currentSddPhaseWorktreeDigestInternal(root, ticketPath, sddPhase);
+}
+
+/**
+ * @purpose Fingerprint all tracked and untracked project inputs for recheck freshness.
+ * @param root Repository root.
+ * @param ticketPath Current ticket.
+ * @param sddPhase Selected phase.
+ * @returns Conservative recheck digest.
+ */
+export function currentSddRecheckWorktreeDigest(
+  root: string,
+  ticketPath: string,
+  sddPhase: string
+): string {
+  return currentSddPhaseWorktreeDigestInternal(root, ticketPath, sddPhase, undefined, true);
+}
+
+function currentSddPhaseWorktreeDigestInternal(
+  root: string,
+  ticketPath: string,
+  sddPhase: string,
+  ownedTemporary?: OwnedTemporaryFile,
+  recheck = false
+): string {
+  if (ownedTemporary !== undefined && ownedTemporaryIssue(ownedTemporary) !== null)
+    throw new Error('SDD_VERIFY_ATTEMPT_UNSAFE: owned temporary file changed');
+  const temporaryRelative =
+    ownedTemporary === undefined
+      ? null
+      : path.relative(root, ownedTemporary.absolute).split(path.sep).join('/');
   const hash = createHash('sha256');
   const ticketRelative = path.relative(root, ticketPath).split(path.sep).join('/');
-  const downstream = downstreamOwnedFiles(root, ticketPath, sddPhase);
+  const downstream = recheck ? new Set<string>() : downstreamOwnedFiles(root, ticketPath, sddPhase);
   const tracked = exactGitDigest(root, ['ls-files', '-z'])
     .toString('utf8')
     .split('\0')
@@ -758,7 +799,7 @@ export function currentSddPhaseWorktreeDigest(
     .filter(Boolean)
     // Sanctioned one-shot CLI payloads live under `.claude/tmp/` (see shared/common/scratch-payload-file.ts):
     // they are untracked inputs to sdd-log, never verified scope, so writing one after a PASS must not stale it.
-    .filter((file) => !isScratchPayloadPath(file));
+    .filter((file) => (recheck || !isScratchPayloadPath(file)) && file !== temporaryRelative);
   const files = [...new Set([...tracked, ...untracked])]
     .filter((file) => file === ticketRelative || !downstream.has(file))
     .sort((left, right) => left.localeCompare(right));
@@ -778,8 +819,13 @@ export function currentSddPhaseWorktreeDigest(
     hash.update(`path\0${file}\0${normalizedDigestMode(entry)}\0`);
     if (entry.isSymbolicLink()) hash.update(fs.readlinkSync(absolute));
     else if (entry.isFile()) {
+      const content = fs.readFileSync(absolute);
       hash.update(
-        freshnessBytes(root, file, fs.readFileSync(absolute), ticketRelative, sddPhase, digestPaths)
+        recheck
+          ? file === ticketRelative || isSddTicketFile(file)
+            ? withoutAttemptJournal(content)
+            : content
+          : freshnessBytes(root, file, content, ticketRelative, sddPhase, digestPaths)
       );
     } else hash.update('non-file');
   }
@@ -1008,6 +1054,107 @@ export function inspectSddPhaseAttempt(
   }
 }
 
+/** @purpose Identify the latest completed recheck, never an earlier PASS. | @param ticket Exact ticket bytes. | @param phase Selected phase. | @returns Record hash or null. */
+export function latestRecheckId(ticket: string, phase: string): string | null {
+  const rows = parseRecords(ticket);
+  if (rows.some((r) => r.state === 'RUNNING')) return null;
+  const last = rows.filter((r) => r.sddPhase === phase).at(-1);
+  return last?.mode === 'recheck' && last.state === 'PASS' && last.reportState === 'complete'
+    ? sha256(JSON.stringify(last))
+    : null;
+}
+
+/**
+ * @purpose Bind fallback to the last failed recheck's recorded workspace and HEAD.
+ * @param ticket Exact ticket contents.
+ * @param phase Phase identity.
+ * @returns Failed recheck identity, or null when unproven.
+ */
+export function failedSddAttemptIdentity(
+  ticket: string,
+  phase: string
+): { readonly worktreeDigest: string; readonly headSha: string } | null {
+  try {
+    const latest = parseRecords(ticket)
+      .filter((record) => record.sddPhase === phase)
+      .at(-1);
+    if (
+      latest?.state !== 'FAIL' ||
+      latest.mode !== 'recheck' ||
+      latest.identity.worktreeDigest === null ||
+      latest.identity.headSha === null
+    )
+      return null;
+    return { worktreeDigest: latest.identity.worktreeDigest, headSha: latest.identity.headSha };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @purpose Admit only a DONE phase backed by a complete prior matching Rust repair-first run.
+ * @param root Repository root.
+ * @param ticket Exact ticket contents.
+ * @param phase Phase identity.
+ * @param plan Current full Rust plan.
+ * @returns Whether complete matching historical proof exists.
+ */
+export function hasHistoricalFullRustAttempt(
+  root: string,
+  ticket: string,
+  phase: string,
+  plan: VerifyPlan
+): boolean {
+  try {
+    const overview = extractSection(ticket, 'PHASES_OVERVIEW');
+    if (overview.status !== 'ok') return false;
+    const rows = parsePhasesOverview(overview.content).filter((row) => row.id === phase);
+    if (rows.length !== 1 || !/^\[x\](?:\s+DONE)?$/i.test(rows[0]!.status.trim())) return false;
+    const expected = [
+      'rust:clippy-fix',
+      'rust:format-fix',
+      'rust:fmt',
+      'rust:check',
+      'rust:clippy',
+    ];
+    if (plan.phase === 'unit') expected.push('rust:test');
+    if (
+      !['code', 'unit'].includes(plan.phase) ||
+      plan.steps.length !== expected.length ||
+      plan.steps.some((step, index) => step.id !== expected[index] || step.command === undefined)
+    )
+      return false;
+    return parseRecords(ticket).some((record) => {
+      if (
+        record.mode === 'recheck' ||
+        record.sddPhase !== phase ||
+        record.state !== 'PASS' ||
+        record.reportState !== 'complete' ||
+        record.trust.level !== 'local-runner' ||
+        !record.trust.resolved ||
+        record.trust.source !== `builtin:rust.phases.${plan.phase}` ||
+        record.selector !== plan.phase ||
+        record.steps.completed !== expected.length ||
+        record.steps.total !== expected.length ||
+        !record.projection.complete ||
+        record.projection.totalProcesses !== record.processes.length
+      )
+        return false;
+      return plan.steps.every((step) => {
+        const process = record.processes.filter((item) => item.stepId === step.id).at(-1);
+        return (
+          process?.status === 'pass' &&
+          process.exitCode === 0 &&
+          process.termination === 'completed' &&
+          process.commandIdentity === createVerifyCommandIdentity(step.command!, root)
+        );
+      });
+    });
+  } catch {
+    return false;
+  }
+}
+
 /**
  * @purpose Prove that the latest PASS attempt still describes the current repository state.
  * @invariant SDD-owned journal/status bytes and staging are normalized; project content remains
@@ -1023,34 +1170,68 @@ export function validateCurrentSddPhaseAttempt(
   ticketPath: string,
   sddPhase: string
 ): { readonly ok: true } | { readonly ok: false; readonly issue: string } {
-  try {
-    const ticket = fs.readFileSync(ticketPath, 'utf8');
-    const records = parseRecords(ticket).filter((record) => record.sddPhase === sddPhase);
-    const latest = records.at(-1);
-    if (latest === undefined) {
-      return { ok: false, issue: `phase ${sddPhase} has no runner-owned Verify attempt` };
+  return inspectSddTicketAttempts(root, ticketPath)(sddPhase);
+}
+
+/**
+ * @purpose Read one synchronous ticket audit snapshot. Never share it across commands or writes.
+ * @invariant Only recheck hashes the same complete tree for every phase. Ordinary attempts
+ *   have phase-specific downstream exclusions and must always compute their own digest.
+ * @param root Canonical repository root.
+ * @param ticketPath Current ticket path.
+ * @returns Phase proof reader local to this audit.
+ */
+export function inspectSddTicketAttempts(root: string, ticketPath: string) {
+  let latestByPhase: Map<string, AttemptRecord> | undefined;
+  let ticket: string;
+  let ticketDigest: string | undefined;
+  let recheckDigest: string | undefined;
+  return (sddPhase: string): ReturnType<typeof validateCurrentSddPhaseAttempt> => {
+    try {
+      if (!latestByPhase) {
+        ticket = fs.readFileSync(ticketPath, 'utf8');
+        latestByPhase = new Map(parseRecords(ticket).map((record) => [record.sddPhase, record]));
+      }
+      const latest = latestByPhase.get(sddPhase);
+      if (latest === undefined) {
+        return { ok: false, issue: `phase ${sddPhase} has no runner-owned Verify attempt` };
+      }
+      if (latest.state !== 'PASS') {
+        return {
+          ok: false,
+          issue: `phase ${sddPhase} latest Verify attempt is ${latest.state}, not PASS`,
+        };
+      }
+      if (
+        latest.mode === 'recheck' &&
+        (latest.recheckTicketDigest === undefined ||
+          latest.recheckTicketDigest !==
+            (ticketDigest ??= sha256(withoutAttemptJournal(Buffer.from(ticket)))))
+      ) {
+        return {
+          ok: false,
+          issue: `phase ${sddPhase} recheck is stale after ticket or execution log changed`,
+        };
+      }
+      if (
+        latest.identity.worktreeDigest !==
+        (latest.mode === 'recheck'
+          ? (recheckDigest ??= currentSddRecheckWorktreeDigest(root, ticketPath, sddPhase))
+          : currentSddPhaseWorktreeDigest(root, ticketPath, sddPhase))
+      ) {
+        return {
+          ok: false,
+          issue:
+            `phase ${sddPhase} PASS is stale after worktree changed — re-run ` +
+            `\`npx gennady sdd-verify --task <ticket> --phase ${sddPhase}\` after the last ` +
+            `spec/decision edit; one-shot payloads under \`.claude/tmp/\` are excluded from freshness`,
+        };
+      }
+      return { ok: true };
+    } catch (cause) {
+      return { ok: false, issue: cause instanceof Error ? cause.message : String(cause) };
     }
-    if (latest.state !== 'PASS') {
-      return {
-        ok: false,
-        issue: `phase ${sddPhase} latest Verify attempt is ${latest.state}, not PASS`,
-      };
-    }
-    if (
-      latest.identity.worktreeDigest !== currentSddPhaseWorktreeDigest(root, ticketPath, sddPhase)
-    ) {
-      return {
-        ok: false,
-        issue:
-          `phase ${sddPhase} PASS is stale after worktree changed — re-run ` +
-          `\`npx gennady sdd-verify --task <ticket> --phase ${sddPhase}\` after the last ` +
-          `spec/decision edit; one-shot payloads under \`.claude/tmp/\` are excluded from freshness`,
-      };
-    }
-    return { ok: true };
-  } catch (cause) {
-    return { ok: false, issue: cause instanceof Error ? cause.message : String(cause) };
-  }
+  };
 }
 
 function captureTicketIdentity(
@@ -1079,7 +1260,8 @@ function writeTicketAtomically(
   content: string,
   beforeRename?: (ticketPath: string, temporaryPath: string) => void,
   expectedContent?: string,
-  afterValidation?: () => void
+  afterValidation?: (temporary: OwnedTemporaryFile) => void,
+  beforeInstall?: () => void
 ): void {
   const captured = captureTicketIdentity(root, ticketPath);
   if (expectedContent !== undefined && captured.digest !== sha256(expectedContent)) {
@@ -1099,7 +1281,15 @@ function writeTicketAtomically(
     if (!read.ok || sha256(read.content) !== captured.digest) {
       throw new Error('SDD_VERIFY_ATTEMPT_UNSAFE: ticket bytes changed before atomic rename');
     }
-    afterValidation?.();
+    afterValidation?.(temporary);
+    const finalTemporaryIssue = ownedTemporaryIssue(temporary);
+    if (finalTemporaryIssue !== null)
+      throw new Error(`SDD_VERIFY_ATTEMPT_UNSAFE: ${finalTemporaryIssue}`);
+    const finalIdentity = revalidateRepoFile(captured.file);
+    const finalRead = finalIdentity.ok ? readProvenRepoFile(captured.file) : null;
+    if (!finalRead?.ok || sha256(finalRead.content) !== captured.digest)
+      throw new Error('SDD_VERIFY_ATTEMPT_UNSAFE: ticket bytes changed during final validation');
+    beforeInstall?.();
     fs.renameSync(temporary.absolute, ticketPath);
     renamed = true;
     if (sha256(readOwnedInstalled(ticketPath, temporary)) !== sha256(content)) {
@@ -1496,7 +1686,9 @@ function terminalRecord(
     );
   });
   if (malformedStats) state = 'VIOLATION';
-  const allProcesses = ordered.flatMap((result) => {
+  // Preserve every actual attempt, including a failure followed by a repair/recheck.
+  // The latest result still determines per-step completion and test statistics above.
+  const allProcesses = results.flatMap((result) => {
     if (result.process === undefined) return [];
     return [
       {
@@ -1519,7 +1711,10 @@ function terminalRecord(
       ? running.identity
       : {
           headSha: scalarIssue === null ? report.context.headSha : running.identity.headSha,
-          worktreeDigest: currentSddPhaseWorktreeDigest(root, ticketPath, running.sddPhase),
+          worktreeDigest:
+            running.mode === 'recheck'
+              ? currentSddRecheckWorktreeDigest(root, ticketPath, running.sddPhase)
+              : currentSddPhaseWorktreeDigest(root, ticketPath, running.sddPhase),
           scopeDigest: sha256(canonical(report.context.request.scope)),
           planDigest: sha256(canonical(report.plan)),
           configDigest: sha256(
@@ -1547,6 +1742,9 @@ function terminalRecord(
     remoteSourceMatches(root, ticketPath, running.sddPhase, report.remote.sourceSha);
   return {
     ...running,
+    ...(running.mode === 'recheck'
+      ? { recheckTicketDigest: sha256(withoutAttemptJournal(fs.readFileSync(ticketPath))) }
+      : {}),
     selector: scalarIssue === null ? (report?.plan.phase ?? running.selector) : running.selector,
     state,
     finishedAt: finishedAt.toISOString(),
@@ -1580,6 +1778,215 @@ function terminalRecord(
   };
 }
 
+/** @purpose Create a pending attempt before any selected gate is allowed to execute. */
+function runningRecord(
+  root: string,
+  ticketPath: string,
+  sddPhase: string,
+  runId: string,
+  startedAt: string,
+  mode?: 'recheck'
+): AttemptRecord {
+  return {
+    schema: ATTEMPT_SCHEMA,
+    runId,
+    sddPhase,
+    selector: null,
+    state: 'RUNNING',
+    startedAt,
+    finishedAt: null,
+    durationMs: null,
+    steps: { completed: 0, total: 0 },
+    testStats: [],
+    processes: [],
+    projection: { complete: true, totalProcesses: 0 },
+    reportState: 'pending',
+    identity: {
+      headSha: headSha(root),
+      worktreeDigest:
+        mode === 'recheck'
+          ? currentSddRecheckWorktreeDigest(root, ticketPath, sddPhase)
+          : currentSddPhaseWorktreeDigest(root, ticketPath, sddPhase),
+      scopeDigest: null,
+      planDigest: null,
+      configDigest: null,
+      rulesDigest: null,
+    },
+    trust: { level: 'pending', source: 'planning', resolved: false },
+  };
+}
+
+/**
+ * @purpose Open and finish a same-ticket wave under one lease and atomic ticket writes.
+ * @invariant No process may start before every RUNNING entry is durable; any non-passing member
+ * makes every member non-PASS. Multi-ticket waves require a separate durable commit protocol.
+ * @param input Same-ticket phase identities and shared execution callback.
+ * @returns One terminal outcome per requested phase.
+ */
+export async function runWithSddAttemptJournalWave(input: {
+  readonly root: string;
+  readonly ticketPath: string;
+  readonly phases: readonly string[];
+  readonly expectedTicketContent?: string;
+  readonly terminalIssue?: (phase: string) => string | null;
+  readonly run: () => Promise<readonly SddAttemptOutcome[]>;
+}): Promise<readonly SddAttemptOutcome[]> {
+  if (input.phases.length === 0 || new Set(input.phases).size !== input.phases.length) {
+    throw new Error('SDD_VERIFY_WAVE_INVALID: phases must be nonempty and unique');
+  }
+  for (const phase of input.phases) assertPersistedScalar(phase, 'sddPhase');
+  const lock = acquireLock(input.root, input.ticketPath, randomUUID());
+  let heartbeatFailure: Error | undefined;
+  const heartbeat = setInterval(() => {
+    try {
+      updateOwner(lock.ownerPath, lock.owner);
+    } catch (cause) {
+      heartbeatFailure = cause instanceof Error ? cause : new Error(String(cause));
+    }
+  }, HEARTBEAT_MS);
+  heartbeat.unref();
+  try {
+    const observed = fs.readFileSync(input.ticketPath, 'utf8');
+    if (input.expectedTicketContent !== undefined && observed !== input.expectedTicketContent)
+      throw new Error('SDD_VERIFY_CONTEXT_STALE: ticket changed between preflight and lease');
+    const startedAt = new Date().toISOString();
+    const records = input.phases.map((phase) =>
+      runningRecord(input.root, input.ticketPath, phase, randomUUID(), startedAt)
+    );
+    let pending = observed;
+    for (const stale of parseRecords(pending).filter((record) => record.state === 'RUNNING')) {
+      pending = replaceRecord(pending, {
+        ...stale,
+        state: 'INTERRUPTED',
+        finishedAt: startedAt,
+        durationMs: Math.max(0, Date.parse(startedAt) - Date.parse(stale.startedAt)),
+        reportState: 'pre-report',
+        trust: { level: 'pending', source: 'orphan-recovery', resolved: false },
+      });
+    }
+    for (const record of records) pending = insertRecord(pending, record);
+    writeTicketAtomically(input.root, input.ticketPath, pending, undefined, observed, () => {
+      if (heartbeatFailure !== undefined || readOwner(lock.ownerPath).token !== lock.owner.token)
+        throw new Error('SDD_VERIFY_ATTEMPT_LOCK_LOST');
+    });
+    let outcomes: readonly SddAttemptOutcome[];
+    try {
+      outcomes = await input.run();
+      if (outcomes.length !== records.length)
+        throw new Error('wave outcome count does not match phase count');
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      outcomes = records.map(() => ({
+        exitCode: 1,
+        stdout: '',
+        stderr: `[sdd-verify] wave runner failed: ${detail}\n`,
+      }));
+    }
+    const terminalTicket = fs.readFileSync(input.ticketPath, 'utf8');
+    const contextDrift = pending !== terminalTicket;
+    if (contextDrift)
+      throw new Error(
+        'SDD_VERIFY_CONTEXT_STALE: ticket changed during wave; competing bytes were preserved'
+      );
+    const ownerLost =
+      heartbeatFailure !== undefined || readOwner(lock.ownerPath).token !== lock.owner.token;
+    const issues = records.map((record) => {
+      try {
+        return input.terminalIssue?.(record.sddPhase) ?? null;
+      } catch (cause) {
+        return cause instanceof Error ? cause.message : String(cause);
+      }
+    });
+    const rawFinished = records.map((record, index) =>
+      terminalRecord(input.root, input.ticketPath, record, outcomes[index]!)
+    );
+    const counts = new Map<string, number>();
+    for (const record of rawFinished)
+      for (const process of record.processes)
+        counts.set(process.identity, (counts.get(process.identity) ?? 0) + 1);
+    const finished = rawFinished.map((record) => ({
+      ...record,
+      processes: record.processes.map((process) =>
+        (counts.get(process.identity) ?? 0) > 1
+          ? { ...process, sharedWaveId: lock.owner.runId }
+          : process
+      ),
+    }));
+    const drift = finished.some(
+      (record, index) => record.identity.worktreeDigest !== records[index]!.identity.worktreeDigest
+    );
+    const invalid =
+      contextDrift ||
+      ownerLost ||
+      drift ||
+      issues.some((issue) => issue !== null) ||
+      finished.some(
+        (record, index) =>
+          record.state !== 'PASS' || !record.trust.resolved || outcomes[index]!.exitCode !== 0
+      );
+    let outputTicket = terminalTicket;
+    for (const record of finished) {
+      const terminal =
+        invalid && record.state === 'PASS'
+          ? {
+              ...record,
+              state: 'VIOLATION' as const,
+              trust: { level: 'pending' as const, source: 'wave-incomplete', resolved: false },
+            }
+          : record;
+      outputTicket = replaceRecord(outputTicket, terminal);
+    }
+    if (heartbeatFailure !== undefined || readOwner(lock.ownerPath).token !== lock.owner.token)
+      throw new Error('SDD_VERIFY_ATTEMPT_LOCK_LOST');
+    writeTicketAtomically(
+      input.root,
+      input.ticketPath,
+      outputTicket,
+      undefined,
+      terminalTicket,
+      (temporary) => {
+        if (heartbeatFailure !== undefined || readOwner(lock.ownerPath).token !== lock.owner.token)
+          throw new Error('SDD_VERIFY_ATTEMPT_LOCK_LOST');
+        if (
+          !invalid &&
+          records.some(
+            (record) =>
+              currentSddPhaseWorktreeDigestInternal(
+                input.root,
+                input.ticketPath,
+                record.sddPhase,
+                temporary
+              ) !== record.identity.worktreeDigest
+          )
+        )
+          throw new Error('SDD_VERIFY_CONTEXT_STALE: wave inputs changed during finalization');
+        if (heartbeatFailure !== undefined || readOwner(lock.ownerPath).token !== lock.owner.token)
+          throw new Error('SDD_VERIFY_ATTEMPT_LOCK_LOST');
+      },
+      () => {
+        if (heartbeatFailure !== undefined || readOwner(lock.ownerPath).token !== lock.owner.token)
+          throw new Error('SDD_VERIFY_ATTEMPT_LOCK_LOST');
+      }
+    );
+    return invalid
+      ? outcomes.map((outcome) => ({ ...outcome, exitCode: outcome.exitCode || 1 }))
+      : outcomes;
+  } finally {
+    clearInterval(heartbeat);
+    try {
+      const releaseMutation = acquireOwnerMutation(lock.directory);
+      try {
+        if (readOwner(lock.ownerPath).token === lock.owner.token)
+          fs.rmSync(lock.directory, { recursive: true, force: true });
+      } finally {
+        releaseMutation();
+      }
+    } catch {
+      /* A lost lease is retained for fail-closed recovery. */
+    }
+  }
+}
+
 /**
  * @purpose Serialize one SDD-owned Verify attempt while leaving the universal engine persistence-free.
  * @param input Exact validated task/log identity and callback that invokes the shared Verify engine.
@@ -1589,6 +1996,7 @@ export async function runWithSddAttemptJournal(input: {
   readonly root: string;
   readonly ticketPath: string;
   readonly sddPhase: string;
+  readonly mode?: 'recheck';
   /** @purpose Optional facade preflight bytes; a concurrent plan/log change must be reread, never executed from stale context. */
   readonly expectedTicketContent?: string;
   /** @purpose SDD-owned post-run consistency check under the lease, after any repair. Never changes the universal report. */
@@ -1600,7 +2008,7 @@ export async function runWithSddAttemptJournal(input: {
     readonly beforeOwnerRename?: (temporaryPath: string) => void;
     readonly beforeTicketRename?: (ticketPath: string, temporaryPath: string) => void;
   };
-  readonly run: () => Promise<SddAttemptOutcome>;
+  readonly run: (identity: AttemptIdentity) => Promise<SddAttemptOutcome>;
 }): Promise<SddAttemptOutcome> {
   assertPersistedScalar(input.sddPhase, 'sddPhase');
   const runId = randomUUID();
@@ -1613,35 +2021,9 @@ export async function runWithSddAttemptJournal(input: {
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   try {
     const startedAt = new Date().toISOString();
-    const initialHeadSha = headSha(input.root);
-    const initialWorktreeDigest = currentSddPhaseWorktreeDigest(
-      input.root,
-      input.ticketPath,
-      input.sddPhase
-    );
-    const running: AttemptRecord = {
-      schema: ATTEMPT_SCHEMA,
-      runId,
-      sddPhase: input.sddPhase,
-      selector: null,
-      state: 'RUNNING',
-      startedAt,
-      finishedAt: null,
-      durationMs: null,
-      steps: { completed: 0, total: 0 },
-      testStats: [],
-      processes: [],
-      projection: { complete: true, totalProcesses: 0 },
-      reportState: 'pending',
-      identity: {
-        headSha: initialHeadSha,
-        worktreeDigest: initialWorktreeDigest,
-        scopeDigest: null,
-        planDigest: null,
-        configDigest: null,
-        rulesDigest: null,
-      },
-      trust: { level: 'pending', source: 'planning', resolved: false },
+    const running = {
+      ...runningRecord(input.root, input.ticketPath, input.sddPhase, runId, startedAt, input.mode),
+      ...(input.mode === undefined ? {} : { mode: input.mode }),
     };
     let heartbeatFailure: Error | undefined;
     heartbeat = setInterval(() => {
@@ -1680,7 +2062,7 @@ export async function runWithSddAttemptJournal(input: {
     let outcome: SddAttemptOutcome;
     let runnerFailure: Error | undefined;
     try {
-      outcome = await input.run();
+      outcome = await input.run(running.identity);
     } catch (cause) {
       runnerFailure = cause instanceof Error ? cause : new Error(String(cause));
       outcome = {
@@ -1698,10 +2080,18 @@ export async function runWithSddAttemptJournal(input: {
     // Repairs may change source files, but never the task that selected these gates.
     // Capture once: the final expected-byte write also rejects a later competing edit.
     const terminalTicket = fs.readFileSync(input.ticketPath, 'utf8');
+    if (input.mode === 'recheck' && terminalTicket !== ticket)
+      throw new Error(
+        'SDD_VERIFY_CONTEXT_STALE: ticket changed during recheck; competing bytes preserved'
+      );
     const ticketContextDrift = !withoutAttemptJournal(Buffer.from(ticket)).equals(
       withoutAttemptJournal(Buffer.from(terminalTicket))
     );
     const finished = terminalRecord(input.root, input.ticketPath, running, outcome);
+    const recheckDrift =
+      input.mode === 'recheck' &&
+      (finished.identity.worktreeDigest !== running.identity.worktreeDigest ||
+        headSha(input.root) !== running.identity.headSha);
     const remoteTrustUnproven =
       outcome.report?.plan.trust.level === 'remote-provider' &&
       finished.state !== 'BLOCKED' &&
@@ -1711,6 +2101,7 @@ export async function runWithSddAttemptJournal(input: {
       runnerFailure === undefined &&
       !remoteTrustUnproven &&
       !ticketContextDrift &&
+      !recheckDrift &&
       terminalIssue === null
         ? finished
         : {
@@ -1722,6 +2113,7 @@ export async function runWithSddAttemptJournal(input: {
                 heartbeatFailure?.message ??
                 (terminalIssue === null ? undefined : 'sdd-coverage-invalid') ??
                 (ticketContextDrift ? 'ticket-context-drift' : undefined) ??
+                (recheckDrift ? 'recheck-input-drift' : undefined) ??
                 (remoteTrustUnproven
                   ? 'remote-provider exact-SHA pipeline proof is incomplete'
                   : 'runner-exception'),
@@ -1733,7 +2125,39 @@ export async function runWithSddAttemptJournal(input: {
       input.ticketPath,
       replaceRecord(terminalTicket, terminal),
       input.runtime?.beforeTicketRename,
-      terminalTicket
+      terminalTicket,
+      input.mode !== 'recheck'
+        ? undefined
+        : (temporary) => {
+            if (
+              heartbeatFailure !== undefined ||
+              readOwner(lock.ownerPath).token !== lock.owner.token
+            )
+              throw new Error('SDD_VERIFY_ATTEMPT_LOCK_LOST');
+            if (
+              terminal.state === 'PASS' &&
+              (currentSddPhaseWorktreeDigestInternal(
+                input.root,
+                input.ticketPath,
+                input.sddPhase,
+                temporary,
+                true
+              ) !== running.identity.worktreeDigest ||
+                headSha(input.root) !== running.identity.headSha)
+            )
+              throw new Error(
+                'SDD_VERIFY_CONTEXT_STALE: recheck inputs changed during finalization'
+              );
+          },
+      input.mode !== 'recheck'
+        ? undefined
+        : () => {
+            if (
+              heartbeatFailure !== undefined ||
+              readOwner(lock.ownerPath).token !== lock.owner.token
+            )
+              throw new Error('SDD_VERIFY_ATTEMPT_LOCK_LOST');
+          }
     );
     if (terminal.state === 'VIOLATION' && (outcome.exitCode === 0 || terminalIssue !== null)) {
       return {

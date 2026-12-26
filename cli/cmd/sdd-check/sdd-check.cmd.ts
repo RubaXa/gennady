@@ -19,7 +19,6 @@ import {
   readHeadContent,
 } from '../../../shared/common/changed-files.ts';
 import {
-  checkTicket,
   checkTicketAuthoringStructure,
   isTicket,
   isLegacyTicket,
@@ -126,8 +125,7 @@ import {
   unknownIdError,
   type CheckResult,
 } from './sdd-check.types.ts';
-import { checkPhaseReceipts } from './phase-receipt-check.ts';
-import { validateCurrentSddPhaseAttempt } from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
+import { checkTicketWithReceipts } from './phase-receipt-check.ts';
 import { extractHeader } from '../orient/core/extract-header.ts';
 import { runSddCoverageQuery } from '../_shared/sdd-coverage-query.ts';
 import {
@@ -1385,14 +1383,13 @@ export async function run(
     } else {
       if (!authoringPhase)
         findings.push(
-          ...checkTicket(
+          ...checkTicketWithReceipts(
             effectivePath,
+            resolved.path,
             content,
+            repoRoot,
             ticketFlowVersion(effectivePath, repoRoot),
-            (phase) => {
-              const proof = validateCurrentSddPhaseAttempt(repoRoot, resolved.path, phase);
-              return proof.ok ? null : proof.issue;
-            }
+            authoring
           )
         );
       if (authoring)
@@ -1403,8 +1400,6 @@ export async function run(
         findings.push(
           ...checkAuthoringTargetPaths(resolved.path, content, repoRoot, authoringPhase)
         );
-      if (!authoring)
-        findings.push(...checkPhaseReceipts(effectivePath, resolved.path, content, repoRoot));
     }
     if (!legacy)
       findings.push(
@@ -1650,13 +1645,7 @@ export async function run(
         fileCount++;
       } else if (isTicket(content)) {
         const flowVersion = ticketFlowVersion(file, repoRoot);
-        findings.push(
-          ...checkTicket(file, content, flowVersion, (phase) => {
-            const proof = validateCurrentSddPhaseAttempt(repoRoot, file, phase);
-            return proof.ok ? null : proof.issue;
-          })
-        );
-        findings.push(...checkPhaseReceipts(file, file, content, repoRoot));
+        findings.push(...checkTicketWithReceipts(file, file, content, repoRoot, flowVersion));
         findings.push(...checkRuleLinks(file, content, repoRoot));
         findings.push(...checkSpecRefs(file, content));
         findings.push(...checkTicketRulesCascade(file, content, repoRoot));

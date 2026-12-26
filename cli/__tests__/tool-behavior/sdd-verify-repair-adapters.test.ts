@@ -129,11 +129,17 @@ function ticketBytes(root: string): string {
   return readFileSync(join(root, 'specs/app/app.task.TSK-repair.md'), 'utf-8');
 }
 
-function attemptProcesses(root: string): readonly { readonly stepId: string }[] {
+function attemptProcesses(
+  root: string
+): readonly { readonly stepId: string; readonly status: string; readonly identity: string }[] {
   const encoded = ticketBytes(root).match(/<!--SDD_VERIFY_EVIDENCE:([A-Za-z0-9_-]+)-->/)?.[1];
   if (encoded === undefined) return [];
   const attempt = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
-    processes?: readonly { readonly stepId: string }[];
+    processes?: readonly {
+      readonly stepId: string;
+      readonly status: string;
+      readonly identity: string;
+    }[];
   };
   return attempt.processes ?? [];
 }
@@ -155,11 +161,13 @@ describe('sdd-verify — real repair adapter matrix', { concurrency: 1 }, () => 
       installRealGennady(root);
       const result = await runCliAsync(installTicket(root, ['src/value.ts']), root);
       assert.strictEqual(result.exitCode, 0, result.stdout + result.stderr);
-      assert.strictEqual(
-        attemptProcesses(root).filter(({ stepId }) => stepId === 'node:lint-fix').length,
-        1,
+      const repairs = attemptProcesses(root).filter(({ stepId }) => stepId === 'node:lint-fix');
+      assert.deepEqual(
+        repairs.map(({ status }) => status),
+        ['pass', 'pass'],
         result.stdout + result.stderr
       );
+      assert.notEqual(repairs[0]!.identity, repairs[1]!.identity);
       assert.match(readFileSync(join(root, 'src/value.ts'), 'utf-8'), /VALUE = 1;/);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -182,11 +190,13 @@ describe('sdd-verify — real repair adapter matrix', { concurrency: 1 }, () => 
         root
       );
       assert.strictEqual(result.exitCode, 0, result.stdout + result.stderr);
-      assert.strictEqual(
-        attemptProcesses(root).filter(({ stepId }) => stepId === 'node:lint-fix').length,
-        1,
+      const repairs = attemptProcesses(root).filter(({ stepId }) => stepId === 'node:lint-fix');
+      assert.deepEqual(
+        repairs.map(({ status }) => status),
+        ['pass', 'pass'],
         result.stdout + result.stderr
       );
+      assert.notEqual(repairs[0]!.identity, repairs[1]!.identity);
       assert.match(readFileSync(join(root, 'scripts/gates-smoke.mjs'), 'utf-8'), /true;/);
     } finally {
       rmSync(root, { recursive: true, force: true });

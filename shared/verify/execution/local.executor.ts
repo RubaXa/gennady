@@ -2,6 +2,8 @@
 // @spec: CLI-VERIFY
 // @consumers: target verify runner (UV-10), executor contract tests
 
+import { observeBatchStep } from './batch-observations.ts';
+import { observeRustPrefix } from './rust-recheck-observations.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createVerifyCommandIdentity } from '../reporting/command-identity.ts';
@@ -26,6 +28,10 @@ import type {
 import type { WorkspaceGuard } from './workspace-guard.ts';
 import { parseVerifyTestStats, verifyTestStatsCapability } from '../test-stats.ts';
 import { VitestStatsCapture } from './vitest-stats-capture.ts';
+import {
+  markSddScratchSpawnPending,
+  registerSddScratchChild,
+} from '../../sdd/artifacts/sdd-artifact-scratch.ts';
 
 const DEFAULT_EVIDENCE_BYTES = 64 * 1024;
 const DEFAULT_POLICY_OUTPUT_BYTES = 1024 * 1024;
@@ -73,22 +79,35 @@ export type LocalStepExecution = {
   };
 };
 
-type ProcessOutcome = {
+/** @purpose Private process evidence carried inside a single guarded Rust recheck group. */
+export type ProcessOutcome = {
+  /** @purpose Exact identity minted by the process runner. */
   readonly identity: string;
+  /** @purpose Original UTC start time. */
   readonly startedAt: string;
+  /** @purpose Original UTC finish time. */
   readonly finishedAt: string;
+  /** @purpose Actual process exit code or null when unavailable. */
   readonly exitCode: number | null;
-  /** Bounded process streams used only for verdict predicates; never serialized as evidence. */
+  /** @purpose Bounded raw stdout for verdict predicates. */
   readonly policyStdout: string;
+  /** @purpose Bounded raw stderr for verdict predicates. */
   readonly policyStderr: string;
+  /** @purpose Whether policy evidence exceeded its limit. */
   readonly policyOutputExceeded: boolean;
-  /** Bounded terminal stdout used only by an exact runner-owned trailing stats record. */
+  /** @purpose Bounded tail used for protocol statistics. */
   readonly statsTailStdout: string;
+  /** @purpose Optional bounded Vitest JSON stream. */
   readonly vitestStatsStdout?: string | null;
+  /** @purpose Whether stdout triggers an output-based verdict. */
   readonly stdoutHasNonWhitespace: boolean;
+  /** @purpose Bounded user-visible stdout. */
   readonly stdout: string;
+  /** @purpose Bounded user-visible stderr. */
   readonly stderr: string;
+  /** @purpose Runner launch failure when present. */
   readonly spawnError?: Error;
+  /** @purpose Original process termination reason. */
   readonly termination: 'completed' | 'timeout' | 'cancelled';
 };
 
@@ -448,8 +467,11 @@ async function runProcess(
   const startedAt = new Date().toISOString();
 
   return await new Promise<ProcessOutcome>((resolve) => {
-    let child: ChildProcess;
+    let child: ChildProcess | undefined;
+    let pending = false;
     try {
+      markSddScratchSpawnPending();
+      pending = true;
       child = spawn(argv[0]!, [...argv.slice(1)], {
         cwd,
         env: env === undefined ? process.env : { ...process.env, ...env },
@@ -458,8 +480,17 @@ async function runProcess(
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
+      registerSddScratchChild(child.pid);
+      pending = false;
     } catch (cause) {
-      resolve({
+      if (pending && child === undefined) {
+        try {
+          registerSddScratchChild(undefined);
+        } catch {
+          /* preserve uncertain lease */
+        }
+      }
+      const failure: ProcessOutcome = {
         identity,
         startedAt,
         finishedAt: new Date().toISOString(),
@@ -473,7 +504,13 @@ async function runProcess(
         stderr: '',
         spawnError: cause instanceof Error ? cause : new Error(String(cause)),
         termination,
-      });
+      };
+      if (child === undefined) resolve(failure);
+      else {
+        child.on('error', () => undefined);
+        child.once('close', () => resolve(failure));
+        void killProcessTree(child, true);
+      }
       return;
     }
     let forceTimer: NodeJS.Timeout | undefined;
@@ -934,22 +971,26 @@ async function executeLocalStepOutcome(
     timeoutMs: Math.min(step.timeoutMs, step.command.timeoutMs),
   };
   const commandIdentity = createVerifyCommandIdentity(executedCommand, guard.toplevel);
-  const processOutcome = await runProcess(
-    executedCommand.argv,
-    executedCommand.cwd,
-    executedCommand.env,
-    executedCommand.timeoutMs,
-    maxEvidenceBytes,
-    maxPolicyOutputBytes,
-    new Set([
-      ...environment.streams,
-      ...(step.testStats?.protocol === undefined ? [] : (['stdout', 'stderr'] as const)),
-    ]),
-    step.outputMeansFailure === true,
-    step.testStats?.protocol === 'gennady-test-topology-v1',
-    step.testStats?.protocol === 'vitest-json-v1',
-    options.signal
-  );
+  const spawnStep = () =>
+    runProcess(
+      executedCommand.argv,
+      executedCommand.cwd,
+      executedCommand.env,
+      executedCommand.timeoutMs,
+      maxEvidenceBytes,
+      maxPolicyOutputBytes,
+      new Set([
+        ...environment.streams,
+        ...(step.testStats?.protocol === undefined ? [] : (['stdout', 'stderr'] as const)),
+      ]),
+      step.outputMeansFailure === true,
+      step.testStats?.protocol === 'gennady-test-topology-v1',
+      step.testStats?.protocol === 'vitest-json-v1',
+      options.signal
+    );
+  const processOutcome = options.signal?.aborted
+    ? await spawnStep()
+    : await observeBatchStep(step, () => observeRustPrefix(step, spawnStep));
   const combined = boundedText(
     [processOutcome.stdout, processOutcome.stderr].filter(Boolean).join('\n'),
     maxEvidenceBytes

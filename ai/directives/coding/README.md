@@ -13,6 +13,7 @@ Distinct from:
 - [`typescript-rules.xml`](typescript-rules.xml) — TypeScript writing conventions.
 - [`svelte5-runes.xml`](svelte5-runes.xml) — Svelte 5 runes: $state, $derived, $effect, $props, template syntax. **Inherits typescript-rules.**
 - [`sveltekit-rules.xml`](sveltekit-rules.xml) — SvelteKit fullstack: routing, load, form actions, hooks, $app modules. **Inherits svelte5-runes + typescript-rules.**
+- [`swift-rules.xml`](swift-rules.xml) — Swift API and access control, SwiftPM boundaries, UI state when present, strict lint and shared test steps. Depends on coding-baseline.
 - [`rust-rules.xml`](rust-rules.xml) — Rust idioms: `Result`/`?`, ownership over clones, minimal pub surface, `unsafe` justification discipline. **Depends on coding-baseline.**
 
 ## Planned

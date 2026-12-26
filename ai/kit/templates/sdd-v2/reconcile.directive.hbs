@@ -131,7 +131,7 @@
         `blocked`, and `history` fields. For every spec, resolve its canonical artifact kind and
         scope. Missing or ambiguous code ownership is never permission for a direct edit.
         <ToolCall owner="this-step" result="ownershipQuery">npx gennady orient --file &lt;repo-relative-path&gt; --json</ToolCall>
-        Inputs &lt;repo-relative-path&gt;: one exact affected code path. Use ownershipQuery; do not infer
+        Inputs &lt;repo-relative-path&gt;: one exact affected code path. Repeat --file for multiple files. Use each ownershipQuery document; do not infer
         routing from a historical `@tasks` header.
 
         Classify every finding into exactly one category:

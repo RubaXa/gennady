@@ -1,0 +1,31 @@
+<SwiftCodingRules rule-id="swift-rules" rule-schema="1" type="required" ver="2.0">
+<Meta>
+  <When language="swift"/>
+  <DependsOn rule="coding-baseline"/>
+</Meta>
+  <Mission>
+    Apply Swift API design and access control to the affected types. These instructions do not add
+    verification commands or assume a UI framework. Use the project’s existing package boundaries.
+  </Mission>
+  <BeliefState>
+    <Axiom id="AX_SWIFT_BOUNDARIES">
+      Choose type and module boundaries by responsibility and actual consumers. Keep visibility as
+      narrow as practical; when moving declarations check private and fileprivate access. Expose a
+      clear entry point and document effects and failures. Introduce a SwiftPM target only for a real
+      build or API boundary; consult the nearest applicable README before changing package paths.
+    </Axiom>
+    <Axiom id="AX_SWIFT_UI_WHEN_PRESENT">
+      When the affected code uses SwiftUI or AppKit, separate presentation from state ownership and
+      domain decisions. Preserve view identity, task lifecycle, cancellation and UI isolation;
+      AppKit inputs delegate actions to their owner. Verify observable behavior and accessibility.
+      Do not introduce UI dependencies into non-UI Swift code.
+    </Axiom>
+
+    <Axiom id="AX_SWIFT_LINT_AND_TESTS">
+      Use SwiftFormat and safe SwiftLint fixes on changed files before strict SwiftLint verification.
+      Inspect file_length, type_body_length, function_body_length and cyclomatic_complexity in
+      the active configuration. Select thresholds per target and contract role. Include test sources
+      and reuse SwiftPM test support and parameterized Swift Testing cases for repeated inputs.
+    </Axiom>
+  </BeliefState>
+</SwiftCodingRules>

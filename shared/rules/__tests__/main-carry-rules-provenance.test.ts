@@ -34,6 +34,7 @@ const CARRY = JSON.parse(
 };
 /** @purpose Repository-native built-ins added after the frozen MAIN carry; not part of either carry fixture. */
 const NATIVE: readonly { id: string; source: string }[] = [
+  { id: 'swift-rules', source: 'ai/directives/coding/swift-rules.xml' },
   { id: 'rust-rules', source: 'ai/directives/coding/rust-rules.xml' },
 ];
 
@@ -58,7 +59,7 @@ describe('MAIN rule source provenance', () => {
       ['coding-baseline', 'go-rules', 'python-rules', 'testing-baseline']
     );
     const expected = [...HISTORICAL.entries, ...CARRY.entries, ...NATIVE];
-    assert.equal(new Set(expected.map(({ id }) => id)).size, 19);
+    assert.equal(new Set(expected.map(({ id }) => id)).size, 20);
     assert.deepEqual(
       loadBuiltinRuleRegistry(ROOT)
         .list()
@@ -90,7 +91,7 @@ describe('MAIN rule source provenance', () => {
     }
   });
 
-  it('preserves every axiom and antipattern except documented Python authority and testing assurance deltas', () => {
+  it('preserves carried rules and verifies approved extensions exactly', () => {
     const registry = loadBuiltinRuleRegistry(ROOT);
     for (const entry of CARRY.entries) {
       // #region START_PROVENANCE_ASSERT_EXACT_BODY_AND_ANCHORS
@@ -101,7 +102,15 @@ describe('MAIN rule source provenance', () => {
       assert.deepEqual(actual.dependsOn, entry.dependsOn);
       const original = anchors(entry.originalContent, 'Axiom');
       const carried = anchors(actual.body, 'Axiom');
-      assert.deepEqual([...carried.keys()], [...original.keys()], entry.id);
+      const additions: Readonly<Record<string, string[]>> = {
+        'coding-baseline': ['AX_MODULE_ENTRY', 'AX_BINARY_LINT'],
+        'testing-baseline': ['AX_TEST_SOURCE_LINK', 'AX_REUSE_TEST_STEPS'],
+      };
+      assert.deepEqual(
+        [...carried.keys()],
+        [...original.keys(), ...(additions[entry.id] ?? [])],
+        entry.id
+      );
       assert.deepEqual(
         anchors(actual.body, 'AntiPattern'),
         anchors(entry.originalContent, 'AntiPattern'),
@@ -116,7 +125,9 @@ describe('MAIN rule source provenance', () => {
           ? ['AX_PY_NARROW_EXCEPT', 'AX_PY_FORMAT_AND_LINT', 'AX_PY_TYPE_HINTS']
           : entry.id === 'testing-baseline'
             ? ['AX_TEST_ONE_BEHAVIOR']
-            : []
+            : entry.id === 'coding-baseline'
+              ? ['AX_SINGLE_RESPONSIBILITY']
+              : []
       );
       // #endregion END_PROVENANCE_ASSERT_EXACT_BODY_AND_ANCHORS
     }

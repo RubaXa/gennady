@@ -42,7 +42,8 @@
 
 <Axiom id="AX_TASK_RESOLUTION">
       Resolve each affected file with `npx gennady orient --file <repo-relative-path> --json` before
-      classification. It separates one `semantic-owner` (`@spec`) from `planned`/`active`/`blocked`/`history`
+      classification. For multiple files, repeat `--file` in one call on a stable tree. Check the ordered
+      JSON array against every requested path and rerun after edits. Each document separates one `semantic-owner` (`@spec`) from `planned`/`active`/`blocked`/`history`
       ticket relations. Continue or recover a ticket only from one unambiguous `active` relation whose
       state policy permits it; `history` explains prior work but never authorizes automatic reopen. With
       no active relation, route through the semantic-owner spec to select, create, or recover work;
