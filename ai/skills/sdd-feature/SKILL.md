@@ -5,6 +5,7 @@ compatibility: opencode
 ---
 
 <SddSkill id="feature">
+  <DevelopmentChecks>Start from the actor and specified scenario. Use gennady orient --file=PATH and gennady verify --related PATH to find owners, tests and scenarios. Module membership alone is not coverage. Reuse matching fixtures and steps, write missing examples. Use verify --phase code for syntax and formatting before unit tests. Use the project's test selector for affected examples. Check the final affected scope through the configured plugins. Reuse unchanged successful local observations with --incremental. These checks never grant SDD approval or replace scenario validation. Do not replay closed tasks. Keep orchestration in Gennady and stack configuration.</DevelopmentChecks>
   <Priming>SDD skills are thin directive-loaders. Embody the loaded prompt directive; do not parse its XML-ish markers.</Priming>
   <Mission>Enter the stateless SDD router with forced intent `feature`; preserve the complete operator request and carry the change from boundary to a reviewed diff in one session.</Mission>
   <Example>Adding a menu item: read the existing contract, record the actor, trigger, effects, unchanged actions and test plan in its owning spec and scenarios before the first test or implementation edit. Keep the review set specific to its owner and required dependencies. A single review can cover several sets. Copying the whole review inventory into every marker couples unrelated scopes.</Example>

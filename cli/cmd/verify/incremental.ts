@@ -1,0 +1,248 @@
+// @file: Local, opt-in reuse of successful development checks. No SDD evidence is issued.
+// @spec: CLI-VERIFY
+// @consumers: verify/index
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { resolveMultistackVerifyPlan } from '../../../shared/verify/planning/resolve-multistack.ts';
+import { runVerifyCommand } from './verify.cmd.ts';
+import type { VerifyScope } from '../../../shared/verify/model/verify-context.type.ts';
+import type { VerifyInvocation } from './verify.types.ts';
+import { checkDirectory } from './directory.ts';
+
+const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
+const git = (root: string, args: string[]) =>
+  execFileSync('git', ['-C', root, ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+const outputs = new Set(['.git', 'target', '.build', 'build', '.tmp']);
+/** @purpose Enumerate ordinary files of an unpacked project, excluding generated outputs.
+ * @param root Source directory.
+ * @param [projectOnly] Exclude installed tools from link discovery.
+ * @returns Relative paths in stable order.
+ */
+export function directoryInputs(root: string, projectOnly = false) {
+  const files: string[] = [];
+  function walk(dir: string) {
+    for (const name of fs.readdirSync(path.join(root, dir)).sort()) {
+      if (outputs.has(name) || (projectOnly && name === 'node_modules')) continue;
+      const rel = path.join(dir, name);
+      const stat = fs.lstatSync(path.join(root, rel));
+      if (stat.isDirectory()) walk(rel);
+      else if (stat.isFile() || stat.isSymbolicLink()) files.push(rel);
+      else throw Error('Unsupported input: ' + rel);
+    }
+  }
+  walk('');
+  return files;
+}
+
+function repository(root: string) {
+  let dir = root;
+  while (!fs.existsSync(path.join(dir, '.git'))) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+  if (dir !== root) throw Error('Run incremental verification from the project root.');
+  return true;
+}
+
+function inputs(root: string, repo: boolean, staged: boolean) {
+  if (repo && staged) git(root, ['diff', '--exit-code', '--quiet', '--no-ext-diff', '--']);
+  if (repo && staged && git(root, ['ls-files', '--others', '--exclude-standard', '-z']))
+    throw Error('Untracked input is outside the commit. Stage it or move it outside the project.');
+  const files = repo
+    ? git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])
+        .split('\0')
+        .filter(Boolean)
+    : directoryInputs(root);
+  const data: Record<string, string> = Object.create(null);
+  for (const file of files.sort()) {
+    const absolute = path.join(root, file);
+    if (!fs.existsSync(absolute)) {
+      if (fs.lstatSync(absolute, { throwIfNoEntry: false })?.isSymbolicLink())
+        throw Error('Unresolved link: ' + file);
+      data[file] = 'absent';
+      continue;
+    }
+    const st = fs.lstatSync(absolute);
+    if (!st.isFile() && !st.isSymbolicLink()) throw Error('Unsupported input ' + file);
+    data[file] =
+      st.mode +
+      ':' +
+      (st.isSymbolicLink() ? fs.realpathSync(absolute) + ':' : '') +
+      hash(fs.readFileSync(absolute));
+  }
+  return data;
+}
+
+function runtime(root: string, argv: string[]) {
+  const paths = (process.env.PATH ?? '').split(path.delimiter);
+  return [...new Set([process.execPath, process.argv[1]!, ...argv])].map((name) => {
+    const bin = name.includes('/')
+      ? path.resolve(root, name)
+      : paths.map((p) => path.resolve(p, name)).find((p) => fs.existsSync(p));
+    if (!bin) throw Error('Command not found: ' + name);
+    const s = fs.statSync(bin, { bigint: true });
+    return [fs.realpathSync(bin), String(s.ino), String(s.ctimeNs), String(s.size)];
+  });
+}
+/** @purpose Reuse a local text result only for an unchanged successful candidate and plan.
+ * @param request Developer invocation.
+ * @param staged Require index equality when invoked from a hook.
+ * @param signal Cancellation token.
+ * @returns Exit code, not a Verify receipt.
+ */
+export async function incremental(request: VerifyInvocation, staged: boolean, signal: AbortSignal) {
+  const root = fs.realpathSync(process.cwd());
+  if (staged && process.env.GIT_EXEC_PATH)
+    process.env.PATH = process.env.PATH?.split(path.delimiter)
+      .filter((d) => d !== process.env.GIT_EXEC_PATH)
+      .join(path.delimiter);
+  if (process.platform === 'darwin' && !process.env.SDKROOT && fs.existsSync('/usr/bin/xcrun')) {
+    const captured = execFileSync('/usr/bin/xcrun', ['/usr/bin/env', '-0'], { encoding: 'utf8' });
+    for (const line of captured.split('\0')) {
+      const i = line.indexOf('=');
+      const name = line.slice(0, i);
+      if (['SDKROOT', 'LIBRARY_PATH', 'CPATH', 'MANPATH'].includes(name))
+        process.env[name] = line.slice(i + 1);
+    }
+  }
+  const repo = repository(root);
+  if (staged && !repo) throw Error('A staged check needs a repository.');
+  let scope: VerifyScope = { mode: 'all', files: [] };
+  if (repo && ['code', 'unit'].includes(request.phase)) {
+    const files = [
+      ...new Set(
+        [
+          ...git(root, ['diff', 'HEAD', '--no-renames', '--name-only', '-z', '--']).split('\0'),
+          ...git(root, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0'),
+        ].filter(Boolean)
+      ),
+    ].sort();
+    if (
+      files.length &&
+      files.every(
+        (file) =>
+          /\.(?:swift|rs|[cm]?[jt]sx?|go)$/.test(file) &&
+          !/(?:^|\/)(?:Package\.swift|build\.rs)$/.test(file) &&
+          fs.existsSync(path.join(root, file))
+      )
+    )
+      scope = { mode: 'files', files };
+  }
+  const planning = resolveMultistackVerifyPlan(root, request.phase, { scope });
+  if (planning.plan.steps.some((s) => s.executor !== 'local') || !planning.plan.steps.length)
+    throw Error('Incremental requires a nonempty local plan.');
+  const directory = path.join(os.homedir(), '.cache', 'gennady', 'development');
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const key = path.join(directory, hash(JSON.stringify([root, request.phase])));
+  const entry = () => {
+    const paths = inputs(root, repo, staged);
+    const env = Object.entries(process.env)
+      .filter(
+        ([k]) =>
+          !/^(?:GIT_AUTHOR_|CODEX_TOOL_CALL_ID$|npm_|DSH_(?:JOB|CALL)_ID$)/.test(k) &&
+          ![
+            'PATH',
+            'SHLVL',
+            '_',
+            'OLDPWD',
+            'GIT_PREFIX',
+            'GIT_INDEX_FILE',
+            'GIT_EDITOR',
+            'GIT_EXEC_PATH',
+            'GIT_DIR',
+            'GIT_WORK_TREE',
+            'GIT_INTERNAL_SUPER_PREFIX',
+          ].includes(k)
+      )
+      .sort();
+    const tools = runtime(root, [
+      ...planning.plan.steps.flatMap((s) => (s.command?.argv[0] ? [s.command.argv[0]] : [])),
+      ...[
+        'git',
+        'node',
+        'cargo',
+        'rustc',
+        'swift',
+        'swiftlint',
+        'swiftformat',
+        'npm',
+        'cargo-nextest',
+      ].filter((name) =>
+        (process.env.PATH ?? '')
+          .split(path.delimiter)
+          .some((d) => fs.existsSync(path.join(d, name)))
+      ),
+    ]);
+    const toolPaths = [...new Set((process.env.PATH ?? '').split(path.delimiter))];
+    const identity = hash(
+      JSON.stringify([
+        root,
+        repo ? git(root, ['rev-parse', 'HEAD']) : null,
+        scope,
+        planning.plan,
+        planning.readiness,
+        env,
+        tools,
+        toolPaths,
+        process.version,
+        paths,
+      ])
+    );
+    return { identity, paths };
+  };
+  const before = entry();
+  let prior;
+  try {
+    prior = JSON.parse(fs.readFileSync(key, 'utf8'));
+  } catch {
+    prior = null;
+  }
+  if (prior?.identity === before.identity && !signal.aborted) {
+    console.log('[verify] No changes. Reused successful local verification. 0 checks started.');
+    return 0;
+  }
+  fs.rmSync(key, { force: true });
+  const changed = Object.keys({ ...prior?.paths, ...before.paths }).filter(
+    (p) => before.paths[p] !== prior?.paths?.[p]
+  );
+  console.log(
+    '[verify] ' +
+      (!prior
+        ? 'Initial verification'
+        : changed.length
+          ? JSON.stringify(changed.slice(0, 12))
+          : 'Plan, runtime or environment changed')
+  );
+  const result = repo
+    ? await runVerifyCommand(root, request, {
+        stagedCandidate: staged,
+        signal,
+        failFast: true,
+        expectedPlan: planning.plan,
+        request: { scope },
+      })
+    : await checkDirectory(root, request.phase, signal, Object.keys(before.paths));
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  if (result.exitCode !== 0 || signal.aborted) return result.exitCode || 1;
+  if (before.identity !== entry().identity) {
+    console.error('[verify] Inputs changed during verification. Verify the new inputs.');
+    return 1;
+  }
+  const tmp = key + '.' + randomUUID();
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(before), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, key);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  return 0;
+}

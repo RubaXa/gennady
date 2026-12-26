@@ -7,6 +7,12 @@ export function printHelp(): void {
   console.info('gennady verify — plan and run one phase through the unified Verify engine');
   console.info('');
   console.info('Usage:');
+  console.info(
+    '  npx gennady verify --related <source|test|spec> [...]   Show links without executing tests.'
+  );
+  console.info(
+    '  npx gennady verify --phase=<phase> --incremental   Reuse matching local success only.'
+  );
   console.info('  npx gennady verify --phase=<phase> [--json]');
   console.info('  npx gennady verify --plan --json [--phase=<phase>]');
   console.info('');

@@ -17,7 +17,7 @@ import type {
 } from '../model/verify-step.type.ts';
 import { executeLocalStep, type LocalStepExecution } from './local.executor.ts';
 import { executeRemoteStep, type RemoteVerifySession } from './remote.executor.ts';
-import { acquireWorkspaceGuard } from './workspace-guard.ts';
+import { acquireWorkspaceGuard, type WorkspaceGuard } from './workspace-guard.ts';
 
 /**
  * @purpose Stream step metadata to a caller, without evidence, arguments or output.
@@ -260,6 +260,8 @@ export async function runLocalVerifyPlan(
     readonly signalHandlers?: boolean;
     /** @purpose Verify the exact staged candidate read-only; mutating repair nodes are not spawned. */
     readonly stagedCandidate?: boolean;
+    /** @internal Observation guard for a private disposable source copy. */
+    readonly isolated?: WorkspaceGuard;
     /** @purpose Read-only provider observation session required by remote-watch steps. */
     readonly remote?: RemoteVerifySession;
     /** @purpose Guarded lifecycle mutation run exactly once before the first real spawn. */
@@ -301,10 +303,13 @@ export async function runLocalVerifyPlan(
     return immutableResult(initial);
   }
 
-  const acquired = acquireWorkspaceGuard(root, {
-    signalHandlers: options.signalHandlers,
-    stagedCandidate: options.stagedCandidate,
-  });
+  const acquired =
+    options.isolated && options.stagedCandidate && options.isolated.toplevel === root
+      ? { kind: 'ok' as const, guard: options.isolated }
+      : acquireWorkspaceGuard(root, {
+          signalHandlers: options.signalHandlers,
+          stagedCandidate: options.stagedCandidate,
+        });
   if (acquired.kind === 'error') {
     initial.verdict =
       acquired.error.code === 'VERIFY_WORKSPACE_LOCKED' ||
