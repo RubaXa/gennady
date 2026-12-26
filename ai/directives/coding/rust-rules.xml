@@ -47,6 +47,13 @@
       Where it is allowed, each block carries a `// SAFETY:` comment proving every precondition, and the
       smallest possible surface stays unsafe.
     </Axiom>
+
+    <Axiom id="AX_RUST_TEST_BOUNDARIES">
+      Reuse fixtures and named steps in nested modules of an existing integration test target.
+      Check Clippy too_many_lines and cognitive_complexity where appropriate for this crate.
+      Keep contract tables distinct from branching functions. Configure scoped repair first,
+      then rustfmt check and Clippy with warnings denied.
+    </Axiom>
   </BeliefState>
 
   <AntiPatterns>

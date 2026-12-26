@@ -19,6 +19,15 @@ import { executeLocalStep, type LocalStepExecution } from './local.executor.ts';
 import { executeRemoteStep, type RemoteVerifySession } from './remote.executor.ts';
 import { acquireWorkspaceGuard } from './workspace-guard.ts';
 
+/**
+ * @purpose Stream step metadata to a caller, without evidence, arguments or output.
+ */
+export type VerifyStepObserver = (
+  stepId: string,
+  attempt: number,
+  verdict?: LocalStepExecution['verdict']
+) => void;
+
 const MAX_REPAIR_PASSES = 3;
 const DEFAULT_EVIDENCE_BYTES = 64 * 1024;
 
@@ -240,6 +249,10 @@ export async function runLocalVerifyPlan(
   plan: VerifyPlan,
   readiness: CapabilityMatrix,
   options: {
+    /** @purpose Stop this invocation after the first failing step, including continue policies. */
+    readonly failFast?: boolean;
+    /** @purpose Forward progress without passing evidence or command data to the caller. */
+    readonly onStep?: VerifyStepObserver;
     readonly maxEvidenceBytes?: number;
     readonly maxPolicyOutputBytes?: number;
     readonly signal?: AbortSignal;
@@ -314,6 +327,7 @@ export async function runLocalVerifyPlan(
 
   const record = async (step: PlannedVerifyStep): Promise<AttemptRecord> => {
     attempt += 1;
+    options.onStep?.(step.id, attempt);
     const execution =
       step.executor === 'vcs-pipeline'
         ? options.remote === undefined
@@ -348,6 +362,7 @@ export async function runLocalVerifyPlan(
                   },
                 }),
           });
+    options.onStep?.(step.id, attempt, execution.verdict);
     const resultIndex = execution.result === null ? null : state.results.length;
     if (execution.result !== null) {
       state.results.push(execution.result);
@@ -403,6 +418,7 @@ export async function runLocalVerifyPlan(
     ) {
       return true;
     }
+    if (options.failFast) return true;
     if (step.onFailure === 'continue') return false;
     if (step.onFailure === 'block-dependents') {
       const closure = transitiveDependents([step.id], dependents);

@@ -34,12 +34,32 @@ if (!command || helpFlags.has(command)) {
   process.exit(0);
 }
 
+// The operator sets this role on the invocation. It grants no approval and never changes the gates.
+const sddBeta = process.env.GENNADY_SDD_BETA === '1';
+if (
+  sddBeta &&
+  (!['sdd-state', 'sdd-task', 'sdd-check', 'sdd-verify'].includes(command) ||
+    process.argv
+      .slice(3)
+      .some((arg) => /^--(?:fix|apply|write|approve|authoring)(?:=|$)/.test(arg)))
+) {
+  process.stderr.write(
+    '[sdd] ' +
+      JSON.stringify({ event: 'STOP', action: 'STOP', reason: 'BETA_SCOPE', exitCode: 4 }) +
+      '\n'
+  );
+
+  process.exit(4);
+}
+
 // invariant: non-blocking; spawn + unref ensures it never blocks exit
-checkForUpdates({ name: 'gennady', version: _version });
+if (!sddBeta) checkForUpdates({ name: 'gennady', version: _version });
 
 // #region START_PER_COMMAND_HELP — if rest args contain --help/-h, dispatch to command help and exit
 const restArgs = process.argv.slice(3);
-if (restArgs.some((a) => helpFlags.has(a))) {
+const separator = command === 'sdd-artifacts' ? restArgs.indexOf('--') : -1;
+const helpArgs = separator < 0 ? restArgs : restArgs.slice(0, separator);
+if (helpArgs.some((a) => helpFlags.has(a))) {
   let helpLoaded = false;
 
   switch (command) {
@@ -220,6 +240,10 @@ if (restArgs.some((a) => helpFlags.has(a))) {
       break;
     case 'sdd-verify':
       await import('./cmd/sdd-verify/help.ts').then((m) => m.printHelp());
+      helpLoaded = true;
+      break;
+    case 'sdd-artifacts':
+      await import('./cmd/sdd-artifacts/help.ts').then((m) => m.printHelp());
       helpLoaded = true;
       break;
     case 'verify':
@@ -439,6 +463,10 @@ switch (command) {
 
   case 'sdd-verify':
     await import('./cmd/sdd-verify/index.ts');
+    break;
+
+  case 'sdd-artifacts':
+    await import('./cmd/sdd-artifacts/index.ts');
     break;
 
   case 'verify':

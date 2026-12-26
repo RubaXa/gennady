@@ -1017,6 +1017,25 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
     });
   });
 
+  it('retains the rollback point across clean observations and restores the next violation', () => {
+    withRepo((root) => {
+      const target = path.join(root, 'tracked.txt');
+      const original = fs.readFileSync(target);
+      const guard = acquire(root);
+      const checkpoint = checkpointOf(root);
+      for (let index = 0; index < 2; index++) {
+        assert.equal(guard.beginStep(step(root, 'observe')).kind, 'ready');
+        assert.equal(guard.finishStep('node:format-fix', { succeeded: true }).kind, 'accepted');
+        assert.equal(checkpointOf(root).directory, checkpoint.directory);
+      }
+      assert.equal(guard.beginStep(step(root, 'observe')).kind, 'ready');
+      fs.writeFileSync(target, 'unapproved mutation\n');
+      assert.equal(guard.finishStep('node:format-fix', { succeeded: true }).kind, 'violation');
+      assert.deepEqual(fs.readFileSync(target), original);
+      assert.deepEqual(guard.release(), { kind: 'released' });
+    });
+  });
+
   it('rejects a corrupted prior payload before advancing or destructively restoring the checkpoint', () => {
     withRepo((root) => {
       const target = path.join(root, 'tracked.txt');

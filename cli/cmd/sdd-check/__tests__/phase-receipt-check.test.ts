@@ -25,7 +25,7 @@ import {
   type PhaseReceipt,
   type PhaseReceiptPlan,
 } from '../../../../shared/sdd/phase-receipt.ts';
-import { checkPhaseReceipts } from '../phase-receipt-check.ts';
+import { checkPhaseReceipts, checkTicketWithReceipts } from '../phase-receipt-check.ts';
 import { runWithSddAttemptJournal } from '../../../../shared/sdd/verify/sdd-attempt-journal.ts';
 import type { VerifyRunReport } from '../../../../shared/verify/model/verify-report.type.ts';
 
@@ -64,7 +64,8 @@ function attemptReport(root: string, verdict: 'pass' | 'fail'): VerifyRunReport 
 
 async function recordAttempt(
   f: ReturnType<typeof fixture>,
-  verdict: 'pass' | 'fail'
+  verdict: 'pass' | 'fail',
+  mode?: 'recheck'
 ): Promise<void> {
   if (!existsSync(join(f.root, '.git'))) {
     git(f.root, 'init', '-q', '-b', 'main');
@@ -75,6 +76,7 @@ async function recordAttempt(
     root: f.root,
     ticketPath: f.path,
     sddPhase: 'P1',
+    ...(mode ? { mode } : {}),
     run: async () => ({
       exitCode: verdict === 'pass' ? 0 : 1,
       stdout: '',
@@ -198,6 +200,49 @@ describe('checkPhaseReceipts', () => {
         checkPhaseReceipts(f.path, f.path, incomplete, f.root).map((x) => x.code),
         ['SDD_PHASE_RECEIPT_INCOMPLETE']
       );
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it('invalidates the recheck snapshot between audits even for a new untracked file', async () => {
+    const f = fixture();
+    const stale = () =>
+      checkTicketWithReceipts(f.path, f.path, readFileSync(f.path, 'utf8'), f.root, 'v2').some(
+        (item) => item.code === 'SDD_PHASE_ATTEMPT_STALE'
+      );
+    try {
+      await recordAttempt(f, 'pass');
+      await recordAttempt(f, 'pass', 'recheck');
+      assert.equal(stale(), false);
+      writeFileSync(join(f.root, 'src/new.ts'), 'export const newInput = true;');
+      assert.equal(stale(), true);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks dependency drift, tool config, and retry outcomes on every ticket audit', async () => {
+    const f = fixture();
+    const audit = () =>
+      checkTicketWithReceipts(f.path, f.path, readFileSync(f.path, 'utf8'), f.root, 'v2')
+        .map((finding) => finding.code)
+        .filter((code) => code.startsWith('SDD_PHASE_ATTEMPT_'));
+    try {
+      await recordAttempt(f, 'pass');
+      assert.deepStrictEqual(audit(), []);
+      const packagePath = join(f.root, 'package.json');
+      const original = readFileSync(packagePath);
+      writeFileSync(packagePath, '{');
+      assert.deepStrictEqual(audit(), ['SDD_PHASE_ATTEMPT_STALE']);
+      writeFileSync(packagePath, original);
+      assert.deepStrictEqual(audit(), []);
+      await recordAttempt(f, 'fail');
+      assert.deepStrictEqual(audit(), ['SDD_PHASE_ATTEMPT_NOT_PASS']);
+      await recordAttempt(f, 'pass');
+      assert.deepStrictEqual(audit(), []);
+      writeFileSync(join(f.root, 'src/a.ts'), 'export const a = 2;');
+      assert.deepStrictEqual(audit(), ['SDD_PHASE_ATTEMPT_STALE']);
     } finally {
       rmSync(f.root, { recursive: true, force: true });
     }

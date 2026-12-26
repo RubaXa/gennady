@@ -1,6 +1,7 @@
 <BaselineCodingRules rule-id="coding-baseline" rule-schema="1" type="required" ver="2.0">
 <Meta>
   <When language="javascript,typescript,go,python,swift,bash,shell"/>
+  <When role="source-code"/>
 </Meta>
   <Mission>
     Language-agnostic coding baseline for classified code artifacts; language-specific rules add idioms.
@@ -45,7 +46,25 @@
     <Axiom id="AX_SINGLE_RESPONSIBILITY">
       A unit does one thing at one level of abstraction. A function that mixes I/O, policy, and
       formatting is split. Depth of nesting and length are symptoms; name the extracted piece by its
-      goal.
+      goal. Identify the consumer, owner of decisions and state, inputs, side effects, and verification.
+      Keep together what changes together; separate policy from transport or presentation when their
+      reasons to change differ. Keep APIs narrow and dependencies explicit. A simple function needs no
+      speculative abstraction.
+    </Axiom>
+
+    <Axiom id="AX_MODULE_ENTRY">
+      Read the nearest module README and public entry point first. For a new module or changed
+      contract, maintain a short README with purpose, consumer, inputs, effects, failure modes,
+      a real usage example, a link to implementation and one focused verification command.
+      A subsection suffices for internal helpers. Keep generated code out of the documentation tree.
+    </Axiom>
+    <Axiom id="AX_BINARY_LINT">
+      Use the ecosystem linter. Enable applicable rules as errors or explicitly disable them with
+      a reason. No warning-only policy. For ESLint use error/off and --max-warnings=0. In the authorized repair step apply safe automatic fixes
+      within scope, inspect the diff, then verify read-only. Fail on residual diagnostics. Avoid
+      unsafe rewrites and blanket suppressions. Check file, method and type size and complexity
+      against project data. A coherent contract table may be long. Never freeze every file at
+      its historical line count. Prefer extracting independent responsibilities and shared setup.
     </Axiom>
   </BeliefState>
 

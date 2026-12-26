@@ -88,7 +88,33 @@ describe('MAIN baseline rule carry', () => {
         'ai/directives/testing/baseline-testing.xml',
       ]
     );
-    assert.equal(registry.list().length, 19);
+    assert.equal(registry.list().length, 20);
+  });
+
+  it('delivers shared-step guidance to real test paths across ecosystems', () => {
+    const files = [
+      'tray-app/Tests/WiseHubShellTests/IconPresenterTests.swift',
+      'crates/gitlab-sync/tests/sync/stand.rs',
+    ];
+    const { ids, registry } = context(files);
+    assert.deepEqual(ids, ['coding-baseline', 'rust-rules', 'swift-rules', 'testing-baseline']);
+    assert.match(registry.get('testing-baseline')!.body, /AX_REUSE_TEST_STEPS/);
+    assert.match(registry.get('coding-baseline')!.body, /AX_BINARY_LINT/);
+    assert.match(registry.get('coding-baseline')!.body, /AX_MODULE_ENTRY/);
+    assert.deepEqual(
+      context(['src/main.custom'], [{ path: 'src/main.custom', roles: ['source-code'] }]).ids,
+      ['coding-baseline']
+    );
+    assert.deepEqual(context(['docs/notes.md']).ids, []);
+  });
+
+  it('selects Swift rules alongside the common baseline without importing unrelated languages', () => {
+    assert.deepEqual(context(['Sources/Model.swift']).ids, ['coding-baseline', 'swift-rules']);
+    assert.deepEqual(context(['Sources/Model.swift', 'src/main.go']).ids, [
+      'coding-baseline',
+      'go-rules',
+      'swift-rules',
+    ]);
   });
 
   it('keeps Go production free of test rules and closes only the coding dependency', () => {
@@ -208,7 +234,7 @@ describe('MAIN baseline rule carry', () => {
       // #region START_CLI_ASSERT_REAL_PROJECTIONS
       const list = runRulesCommand(root, ['rules', 'list', '--format', 'json']);
       assert.equal(list.exitCode, 0, list.stderr);
-      assert.equal(JSON.parse(list.stdout).rules.length, 19);
+      assert.equal(JSON.parse(list.stdout).rules.length, 20);
       for (const id of ['coding-baseline', 'go-rules', 'python-rules', 'testing-baseline']) {
         const shown = runRulesCommand(root, ['rules', 'show', id, '--format', 'json']);
         assert.equal(shown.exitCode, 0, shown.stderr);

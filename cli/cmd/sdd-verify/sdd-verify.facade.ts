@@ -2,8 +2,10 @@
 // @spec: CLI-SDD-VERIFY
 // @consumers: sdd-verify/index.ts
 
+import type { BatchObservations } from '../../../shared/verify/execution/batch-observations.ts';
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { rustProofHint, rustRuntimeDigest } from './current-rust-proof.ts';
+import type { RustRecheckObservations } from '../../../shared/verify/execution/rust-recheck-observations.ts';
 import { relative } from 'node:path';
 import { validateTicketReviewPaths } from '../../../shared/sdd/audit-group.ts';
 import { approvalExecutionIssue } from '../../../shared/sdd/delegation.ts';
@@ -13,10 +15,9 @@ import { parsePhaseDetail, parsePhasesOverview } from '../../../shared/sdd/ticke
 import { resolveTicketArg } from '../../../shared/sdd/ticket-resolve.ts';
 import { resolveSddRuleSnapshot } from '../../../shared/rules/sdd-rule-snapshot.ts';
 import {
+  currentSddRecheckWorktreeDigest,
   hasHistoricalFullRustAttempt,
   inspectSddPhaseAttempt,
-  currentSddRecheckWorktreeDigest,
-  failedSddAttemptIdentity,
   runWithSddAttemptJournal,
 } from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
 import { resolveProjectSddVerifySelector } from '../../../shared/verify/planning/resolve-multistack.ts';
@@ -26,7 +27,9 @@ import { isBuiltinRustPlan } from './sdd-verify-wave.ts';
 import type { VerifyPlan } from '../../../shared/verify/model/verify-report.type.ts';
 import { resolveRemotePipelineObserver } from '../verify/remote-provider.ts';
 
-type SddFacadeOutcome = Awaited<ReturnType<typeof runVerifyCommand>>;
+type SddFacadeOutcome = Awaited<ReturnType<typeof runVerifyCommand>> & {
+  readonly currentProof?: true;
+};
 
 function failure(detail: string): SddFacadeOutcome {
   return {
@@ -50,7 +53,7 @@ export async function runSddVerifyFacade(
   root: string,
   task: string,
   phaseId: string,
-  options: {
+  options: import('./progress.ts').SddExecution & {
     readonly signal?: AbortSignal;
     readonly cancellationSignal?: 'SIGINT' | 'SIGTERM';
     readonly homeDirectory?: string;
@@ -60,9 +63,9 @@ export async function runSddVerifyFacade(
     /** @internal Read-only phase preparation for a journal-owned wave. */
     readonly internalPlanOnly?: boolean;
     readonly recheck?: boolean;
-    readonly expectedFallbackTicket?: string;
-    readonly expectedFallbackDigest?: string;
-    readonly expectedFallbackHead?: string;
+    /** @internal One invocation-local observation group per ordered same-ticket batch. */
+    readonly observations?: BatchObservations;
+    readonly rustGroup?: RustRecheckObservations;
   } = {}
 ): Promise<SddFacadeOutcome> {
   let canonicalRoot: string;
@@ -79,11 +82,6 @@ export async function runSddVerifyFacade(
     const detail = 'detail' in resolved ? resolved.detail : resolved.reason;
     return failure(`cannot resolve ticket ${JSON.stringify(task)}: ${detail}`);
   }
-  if (
-    options.expectedFallbackTicket !== undefined &&
-    resolved.content !== options.expectedFallbackTicket
-  )
-    return failure('fallback context changed after the recheck');
   const overview = extractSection(resolved.content, 'PHASES_OVERVIEW');
   if (overview.status !== 'ok') return failure('ticket has no readable PHASES_OVERVIEW');
   const phases = parsePhasesOverview(overview.content);
@@ -112,19 +110,6 @@ export async function runSddVerifyFacade(
     planOnly = options.internalPlanOnly === true,
     recheckPlan?: VerifyPlan
   ): Promise<SddFacadeOutcome> => {
-    if (
-      options.expectedFallbackDigest !== undefined &&
-      currentSddRecheckWorktreeDigest(canonicalRoot, resolved.path, phase.id) !==
-        options.expectedFallbackDigest
-    )
-      return failure('fallback worktree changed after the recheck');
-    if (
-      options.expectedFallbackHead !== undefined &&
-      execFileSync('git', ['-C', canonicalRoot, 'rev-parse', '--verify', 'HEAD'], {
-        encoding: 'utf8',
-      }).trim() !== options.expectedFallbackHead
-    )
-      return failure('fallback HEAD changed after the recheck');
     const coverageIssue = sddCoverageIssue(
       canonicalRoot,
       { kind: 'phase', task: resolved.identity.relative, phase: phase.id },
@@ -189,6 +174,7 @@ export async function runSddVerifyFacade(
       { phase: selection.selector, planOnly, format: 'text' },
       {
         ...options,
+        failFast: true,
         ...(recheckPlan === undefined ? {} : { expectedPlan: recheckPlan, rustRecheck: true }),
         request: {
           scope,
@@ -204,8 +190,10 @@ export async function runSddVerifyFacade(
   };
   if (options.internalPlanOnly) return execute();
   let admittedPlan: VerifyPlan | undefined;
+  let hint: ReturnType<typeof rustProofHint>;
   if (options.recheck) {
     const prepared = await execute(true);
+    if (prepared.exitCode !== 0) return prepared;
     if (
       prepared.exitCode === 0 &&
       prepared.report !== undefined &&
@@ -214,6 +202,24 @@ export async function runSddVerifyFacade(
       hasHistoricalFullRustAttempt(canonicalRoot, resolved.content, phase.id, prepared.report.plan)
     ) {
       admittedPlan = prepared.report.plan;
+      hint = rustProofHint(canonicalRoot, resolved.path, phase.id, prepared.report);
+      if (
+        !options.signal?.aborted &&
+        hint?.matches(resolved.content) &&
+        !sddCoverageIssue(
+          canonicalRoot,
+          { kind: 'phase', task: resolved.identity.relative, phase: phase.id },
+          'phase-exit'
+        )
+      ) {
+        options.rustGroup?.clear();
+        return {
+          exitCode: 0,
+          currentProof: true,
+          stdout: '[sdd-verify] current Rust proof ' + phase.id + ' (no new attempt)\n',
+          stderr: '',
+        };
+      }
     }
   }
   try {
@@ -222,54 +228,80 @@ export async function runSddVerifyFacade(
       ticketPath: resolved.path,
       sddPhase: phase.id,
       ...(admittedPlan === undefined ? {} : { mode: 'recheck' as const }),
-      expectedTicketContent: options.expectedFallbackTicket ?? resolved.content,
+      expectedTicketContent: resolved.content,
       terminalIssue: () =>
         sddCoverageIssue(
           canonicalRoot,
           { kind: 'phase', task: resolved.identity.relative, phase: phase.id },
           'phase-exit'
         ),
-      run: () => execute(false, admittedPlan),
+      run: (identity) => {
+        if (options.observations && identity.headSha) {
+          const runtime = rustRuntimeDigest(canonicalRoot);
+          if (runtime) {
+            const digest = admittedPlan
+              ? identity.worktreeDigest
+              : currentSddRecheckWorktreeDigest(canonicalRoot, resolved.path, phase.id);
+            if (digest)
+              return options.observations.run(
+                JSON.stringify([canonicalRoot, identity.headSha, digest, runtime]),
+                () => execute(false, admittedPlan)
+              );
+          }
+          options.observations.finish(false);
+        }
+        const projected = admittedPlan && projectRustRecheckPlan(admittedPlan);
+        if (!projected || !options.rustGroup || !identity.worktreeDigest || !identity.headSha) {
+          options.rustGroup?.clear();
+          return execute(false, admittedPlan);
+        }
+        const prior = inspectSddPhaseAttempt(resolved.content, phase.id);
+        const runtime =
+          prior.ok && prior.state === 'PASS' ? rustRuntimeDigest(canonicalRoot) : null;
+        if (!runtime) {
+          options.rustGroup.clear();
+          return execute(false, admittedPlan);
+        }
+        const inputs = JSON.stringify([
+          canonicalRoot,
+          resolved.path,
+          identity.headSha,
+          identity.worktreeDigest,
+          runtime,
+        ]);
+        return options.rustGroup.run(resolved.content, inputs, projected, () =>
+          execute(false, admittedPlan)
+        );
+      },
     });
+    options.observations?.finish(
+      outcome.exitCode === 0 &&
+        outcome.report?.verdict === 'pass' &&
+        outcome.report.mutations.length === 0
+    );
     const terminalTicket =
       admittedPlan === undefined ? undefined : fs.readFileSync(resolved.path, 'utf8');
     const terminal =
       terminalTicket === undefined ? null : inspectSddPhaseAttempt(terminalTicket, phase.id);
-    const failedIdentity =
-      terminalTicket === undefined ? null : failedSddAttemptIdentity(terminalTicket, phase.id);
-    if (
-      admittedPlan !== undefined &&
-      outcome.exitCode !== 0 &&
-      outcome.report?.verdict === 'fail' &&
-      terminal?.ok &&
-      terminal.state === 'FAIL' &&
-      failedIdentity !== null &&
-      currentSddRecheckWorktreeDigest(canonicalRoot, resolved.path, phase.id) ===
-        failedIdentity.worktreeDigest &&
-      !options.signal?.aborted
-    ) {
-      const fallback = await runSddVerifyFacade(root, task, phaseId, {
-        ...options,
-        recheck: false,
-        expectedFallbackTicket: terminalTicket!,
-        expectedFallbackDigest: failedIdentity.worktreeDigest,
-        expectedFallbackHead: failedIdentity.headSha,
-      });
-      return {
-        ...fallback,
-        exitCode: 1,
-        stdout: `${outcome.stdout}${fallback.stdout}`,
-        stderr: `${outcome.stderr}[sdd-verify] recheck failed; full Verify fallback was requested\n${fallback.stderr}`,
-        ...(outcome.report && fallback.report
-          ? {
-              report: {
-                ...fallback.report,
-                results: [...outcome.report.results, ...fallback.report.results],
-              },
-            }
-          : {}),
-      };
+    if (options.rustGroup) {
+      if (
+        terminalTicket !== undefined &&
+        terminal?.ok &&
+        terminal.state === 'PASS' &&
+        outcome.exitCode === 0 &&
+        outcome.report?.verdict === 'pass' &&
+        outcome.report.mutations.length === 0
+      ) {
+        options.rustGroup.commit(terminalTicket);
+      } else options.rustGroup.clear();
     }
+    if (
+      terminalTicket &&
+      outcome.exitCode === 0 &&
+      outcome.report?.verdict === 'pass' &&
+      !outcome.report.mutations.length
+    )
+      hint?.remember(terminalTicket);
     if (options.recheck && admittedPlan === undefined)
       return {
         ...outcome,
@@ -278,7 +310,7 @@ export async function runSddVerifyFacade(
     if (admittedPlan !== undefined && outcome.exitCode !== 0)
       return {
         ...outcome,
-        stderr: `${outcome.stderr}[sdd-verify] full Verify not started: failed recheck context or ownership is unproven, or execution was interrupted\n`,
+        stderr: `${outcome.stderr}[sdd-verify] recheck failed or interrupted; STOP. Report the recorded attempt to the operator. No automatic retry.\n`,
       };
     return outcome;
   } catch (cause) {

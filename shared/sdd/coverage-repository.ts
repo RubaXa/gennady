@@ -198,7 +198,6 @@ function readMetadata(
 
 /** @purpose Adapt explicit in-memory declarations without filesystem reads or inferred ownership. */
 function parseMetadata(
-  root: string,
   metadata: readonly Metadata[],
   emit: CoverageIssue,
   selection: CoverageSelection
@@ -467,20 +466,10 @@ function parseMetadata(
   for (const finding of metadataFindings)
     if (selection.kind === 'project' || selectedPaths.has(finding.path))
       emit(finding.code, finding.path, finding.detail);
-  // D-2: declarations from every ticket in the read metadata set can explain a missing path in a
-  // phase/task projection; each claim still needs a tracked baseline in the adapter below.
-  const deletionPaths = new Set<string>();
-  for (const entry of metadata) {
-    if (!/\.task\.[^/]+\.md$/.test(entry.path)) continue;
-    const claims = ticketDeletionClaims(root, entry.path, entry.content);
-    if (claims === null) continue;
-    for (const claim of claims) deletionPaths.add(claim.path);
-  }
   return {
     specs,
     tasks,
     byPath,
-    deletions: [...deletionPaths].sort(),
     declaredMappings: [...declaredMappings]
       .filter((path) => selection.kind === 'project' || selectedPaths.has(path))
       .sort(),
@@ -762,12 +751,7 @@ export function readSddCoverage(
     return result.content;
   };
   const metadata = readMetadata(root, read, issue, selection);
-  const { specs, tasks, byPath, declaredMappings, deletions } = parseMetadata(
-    root,
-    metadata,
-    issue,
-    selection
-  );
+  const { specs, tasks, byPath, declaredMappings } = parseMetadata(metadata, issue, selection);
   const { selected, targets, phaseContexts } = projectTargets(
     root,
     tasks,
@@ -776,16 +760,9 @@ export function readSddCoverage(
     specs,
     issue
   );
-  // D-2: only paths that are actual targets of this projection and are backed by a tracked Git
-  // baseline may excuse absence; a fabricated claim or an undeclared deletion still fails closed.
-  const selectedTargetPaths = new Set(targets.map((target) => target.path));
+  // Only a proved missing observation can consume a foreign deletion declaration.
+  // Always observe the source and its prior header before resolving any such exception.
   const declaredDeletions = new Set<string>();
-  if (selection.kind === 'phase' || selection.kind === 'task') {
-    for (const path of deletions) {
-      if (!selectedTargetPaths.has(path)) continue;
-      if (readDeletedBaseline(root, path).status === 'ok') declaredDeletions.add(path);
-    }
-  }
   const input = {
     stage,
     selection: selected,
@@ -793,12 +770,30 @@ export function readSddCoverage(
     targets,
     observations: [] as CoverageObservation[],
     phaseContexts,
-    ...(declaredDeletions.size > 0 ? { declaredDeletions } : {}),
+    declaredDeletions,
   };
   // The pure core owns projection selection; the first pass requests paths, not successful evidence.
   const paths = resolveSddCoverage(input).rows.map((row) => row.path);
   if (options.observeSources !== false)
     input.observations.push(...observePaths(root, paths, read, reads, issue));
+  if (selection.kind === 'phase' || selection.kind === 'task') {
+    const missing = new Set(
+      input.observations.filter((row) => row.state === 'missing').map((row) => row.path)
+    );
+    if (missing.size) {
+      const candidates = new Set(
+        targets.map((target) => target.path).filter((path) => missing.has(path))
+      );
+      for (const entry of metadata) {
+        if (!/\.task\.[^/]+\.md$/.test(entry.path)) continue;
+        for (const { path } of ticketDeletionClaims(root, entry.path, entry.content) ?? []) {
+          if (!candidates.delete(path)) continue;
+          if (readDeletedBaseline(root, path).status === 'ok') declaredDeletions.add(path);
+        }
+        if (!candidates.size) break;
+      }
+    }
+  }
   const result = resolveSddCoverage(input);
   const coverage: CoverageResult = issues.length
     ? {

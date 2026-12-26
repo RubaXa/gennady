@@ -33,6 +33,8 @@ export function parseSddVerifyInvocation(argv: string[]):
         | {
             readonly batch: readonly { readonly task: string; readonly phase: string }[];
             readonly recheck?: true;
+            readonly impact?: true;
+            readonly commit?: string;
           };
     }
   | { readonly ok: false; readonly message: string } {
@@ -43,7 +45,9 @@ export function parseSddVerifyInvocation(argv: string[]):
       {
         task: { aliases: ['task'], takesValue: true },
         phase: { aliases: ['phase'], takesValue: true },
+        commit: { aliases: ['commit'], takesValue: true },
         batch: { aliases: ['batch'], takesValue: true },
+        impact: { aliases: ['impact'], takesValue: false },
         recheck: { aliases: ['recheck'], takesValue: false },
       },
       { strict: true }
@@ -55,6 +59,18 @@ export function parseSddVerifyInvocation(argv: string[]):
     };
   }
 
+  if (
+    parsed.commit !== undefined &&
+    (typeof parsed.commit !== 'string' ||
+      !parsed.commit.trim() ||
+      parsed.batch === undefined ||
+      parsed.recheck !== true ||
+      parsed.impact !== undefined)
+  )
+    return {
+      ok: false,
+      message: badInvocationMessage('--commit <message> requires --batch --recheck'),
+    };
   const positional = parsed._.slice(1);
   if (positional.length > 0) {
     return {
@@ -62,6 +78,14 @@ export function parseSddVerifyInvocation(argv: string[]):
       message: badInvocationMessage(`unexpected path argument(s): ${positional.join(' ')}`),
     };
   }
+  if (
+    parsed.impact !== undefined &&
+    (parsed.impact !== true || parsed.batch === undefined || parsed.recheck !== undefined)
+  )
+    return {
+      ok: false,
+      message: badInvocationMessage('--impact requires --batch without --recheck'),
+    };
   if (parsed.batch !== undefined) {
     if (
       parsed.task !== undefined ||
@@ -96,6 +120,8 @@ export function parseSddVerifyInvocation(argv: string[]):
         ok: true,
         invocation: {
           batch: pairs as { task: string; phase: string }[],
+          ...(typeof parsed.commit === 'string' ? { commit: parsed.commit } : {}),
+          ...(parsed.impact === true ? { impact: true as const } : {}),
           ...(parsed.recheck === true ? { recheck: true as const } : {}),
         },
       };

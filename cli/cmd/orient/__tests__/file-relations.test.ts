@@ -149,6 +149,30 @@ describe('orient file relations', () => {
     });
   });
 
+  it('matches single ownership queries in order and rejects incomplete batches', () => {
+    fixture((root, source) => {
+      const other = join(root, 'src', 'other.ts');
+      writeFileSync(other, '// @spec: UNKNOWN\n');
+      const query = (...files: string[]) =>
+        spawnSync(
+          process.execPath,
+          ['--import', TSX_IMPORT, ORIENT_CMD, '--json', ...files.map((file) => '--file=' + file)],
+          { cwd: root, encoding: 'utf8' }
+        );
+      const files = [other, source, other];
+      const batch = query(...files);
+      assert.strictEqual(batch.status, 0, batch.stderr);
+      const expected = files.map((file) => JSON.parse(query(file).stdout));
+      assert.deepStrictEqual(JSON.parse(batch.stdout), expected);
+      const missing = query(source, join(root, 'missing.ts'));
+      assert.strictEqual(missing.status, 1);
+      assert.strictEqual(missing.stdout, '');
+      writeFileSync(other, readFileSync(source));
+      const refreshed = JSON.parse(query(source, other).stdout);
+      assert.strictEqual(refreshed[1].result.semanticOwner.spec.status, 'resolved');
+    });
+  });
+
   it('keeps a legacy @tasks-only file V1-lenient', () => {
     fixture((root, source) => {
       mkdirSync(join(root, 'tasks', 'cli'), { recursive: true });

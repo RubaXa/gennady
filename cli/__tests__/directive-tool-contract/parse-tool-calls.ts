@@ -441,6 +441,24 @@ const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
 
 /** @purpose Validate a ToolCall's flags and positional shape without executing placeholders. */
 export function validateToolCallSyntax(call: DocumentedCall): string | null {
+  if (call.cmd === 'sdd-artifacts') {
+    const tokens = tokenize(call.argsRaw);
+    if (
+      tokens.length === 0 ||
+      (tokens[0] === 'status' &&
+        (tokens.length === 1 || (tokens.length === 2 && tokens[1] === '--json')))
+    )
+      return null;
+    const separator = tokens.indexOf('--');
+    if (tokens[0] !== 'run' || separator < 0 || separator === tokens.length - 1)
+      return 'requires run -- <program> or status --json';
+    const options = tokens.slice(1, separator);
+    if (options.length > 1 || options.some((value) => value !== '--disposable-cargo'))
+      return 'invalid run options';
+    if (options.includes('--disposable-cargo') && tokens[separator + 1] !== 'cargo')
+      return 'disposable Cargo requires cargo';
+    return null;
+  }
   const commandSchema = COMMAND_SCHEMAS[call.cmd];
   if (!commandSchema) return `no explicit CLI schema for ${call.cmd}`;
   const positionals: string[] = [];

@@ -42,7 +42,9 @@ export function printHelp(): void {
   console.info('  --depth=<N>         Limit tree or graph depth');
   console.info('  --max-results=<N>   Limit number of files shown');
   console.info('  --history           Expand historical relations for one --file');
-  console.info('  --json              Emit versioned relations JSON for one --file');
+  console.info(
+    '  --json              Emit one versioned document or an ordered array for repeated --file'
+  );
   console.info('');
   console.info('Examples:');
   console.info('  npx gennady orient --coverage --spec specs/README.md --json');

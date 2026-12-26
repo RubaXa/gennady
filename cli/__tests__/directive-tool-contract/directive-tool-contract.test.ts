@@ -252,6 +252,25 @@ describe('callable SDD-v2 action-call inventory', () => {
     }
   });
 
+  it('validates the disposable artifact adapter without interpreting child flags as its own', () => {
+    const check = (argsRaw: string) =>
+      validateToolCallSyntax({
+        cmd: 'sdd-artifacts',
+        argsRaw,
+        raw: `npx gennady sdd-artifacts ${argsRaw}`,
+      });
+    assert.equal(check('status --json'), null);
+    assert.equal(check('run --disposable-cargo -- cargo test --locked'), null);
+    assert.equal(check('run -- node --help'), null);
+    for (const args of [
+      'status --bad',
+      'run --',
+      'run --disposable-cargo -- node x',
+      'run --disposable-cargo --disposable-cargo -- cargo test',
+    ])
+      assert.notEqual(check(args), null, args);
+  });
+
   it('registers scaffold feasibility and rejects an unmarked Action call or invalid flags', () => {
     assert.deepStrictEqual(
       unclassifiedActionCommands(

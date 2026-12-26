@@ -166,6 +166,10 @@ export async function runVerifyCommand(
     readonly expectedPlan?: VerifyPlan;
     /** @internal Full plan already admitted by the SDD journal. */
     readonly rustRecheck?: boolean;
+    /** @purpose Ordered SDD requests stop before independent successors on failure. */
+    readonly failFast?: boolean;
+    /** @purpose Report step metadata to the SDD progress channel. */
+    readonly onStep?: import('../../../shared/verify/execution/repair-loop.ts').VerifyStepObserver;
   } = {}
 ): Promise<{
   /** @purpose Deterministic process exit status. */
@@ -267,6 +271,8 @@ export async function runVerifyCommand(
             signal: options.signal,
             cancellationSignal: options.cancellationSignal,
             signalHandlers: false,
+            failFast: options.failFast,
+            onStep: options.onStep,
             stagedCandidate: options.stagedCandidate,
             ...(remoteRequired && remoteResolution?.ok
               ? {

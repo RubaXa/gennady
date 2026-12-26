@@ -2,12 +2,18 @@
 // @spec: CLI-SDD-VERIFY
 // @consumers: sdd-verify/index.ts
 
+import { BatchObservations } from '../../../shared/verify/execution/batch-observations.ts';
+import { RustRecheckObservations } from '../../../shared/verify/execution/rust-recheck-observations.ts';
+import { approvalExecutionIssue } from '../../../shared/sdd/delegation.ts';
+import { extractSection } from '../../../shared/sdd/section.ts';
+import { parsePhasesOverview } from '../../../shared/sdd/ticket.ts';
+import { inspectDelta } from './test-impact.ts';
 import { runSddVerifyFacade } from './sdd-verify.facade.ts';
 import { resolveTicketArg } from '../../../shared/sdd/ticket-resolve.ts';
-import { validateCurrentSddPhaseAttempt } from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
+import { inspectSddTicketAttempts } from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
 import { createHash } from 'node:crypto';
-import { trySddVerifyWave } from './sdd-verify-wave.ts';
-import { safeVerifyText } from '../../../shared/verify/reporting/report-safety.ts';
+import { trySddVerifyWave, WavePreflightFailure } from './sdd-verify-wave.ts';
+import { cancellationCode, progressLabel, type SddProgress } from './progress.ts';
 
 /**
  * @purpose Preserve input order while grouping adjacent distinct phases of one ticket.
@@ -44,6 +50,8 @@ export async function runSddVerifyBatch(
     readonly signal?: AbortSignal;
     readonly homeDirectory?: string;
     readonly recheck?: boolean;
+    readonly progress?: SddProgress;
+    readonly single?: boolean;
   } = {}
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   if (pairs.length === 0) {
@@ -53,6 +61,29 @@ export async function runSddVerifyBatch(
   let stdout = '';
   let stderr = '';
   const started = performance.now();
+  let attempted = 0;
+  let faultIndex = 0;
+  let reason = '';
+  const emit = (
+    fields: Omit<
+      Parameters<SddProgress>[0],
+      'requested' | 'attempted' | 'notStarted' | 'durationMs'
+    >
+  ) => {
+    options.progress?.({
+      ...fields,
+      requested: pairs.length,
+      attempted,
+      notStarted: pairs.length - attempted,
+      durationMs: Math.round(performance.now() - started),
+    });
+  };
+  const identity = (index: number) => ({
+    index: index + 1,
+    phase: progressLabel(pairs[index]!.phase),
+  });
+  emit({ event: 'START' });
+  let delta: ReturnType<typeof inspectDelta> | undefined;
   const entries: {
     phase: string;
     taskDigest: string;
@@ -68,72 +99,268 @@ export async function runSddVerifyBatch(
   }[] = [];
   const processIds = new Set<string>();
   let sharedWaves = 0;
-  for (let index = 0; index < pairs.length; ) {
-    if (options.signal?.aborted) {
-      exitCode = options.signal.reason === 'SIGTERM' ? 143 : 130;
-      stderr += '[sdd-verify] batch interrupted; remaining phases were not verified\n';
-      break;
+  let sharedObservations = 0;
+  let currentProofs = 0;
+  const repeatable = new Set(
+    (process.env.GENNADY_REPEATABLE_STEPS ?? '').split(',').filter(Boolean)
+  );
+  const observations =
+    options.recheck && repeatable.size ? new BatchObservations(repeatable) : undefined;
+  let groupEnd = 0;
+  let rustGroup: RustRecheckObservations | undefined;
+  try {
+    // Read-only admission of the entire batch. A preflight is never a grant:
+    // the facade still checks the current ticket immediately before execution.
+    if (pairs.length > 1) {
+      const admitted = new Map<string, Set<string>>();
+      for (const [index, pair] of pairs.entries()) {
+        if (options.signal?.aborted) break;
+        let phases = admitted.get(pair.task);
+        if (!phases) {
+          const ticket = resolveTicketArg(pair.task, root, 'execution');
+          if (!ticket.ok) {
+            faultIndex = index;
+            reason = 'TICKET_UNAVAILABLE';
+            exitCode = 1;
+            break;
+          }
+          const issue = approvalExecutionIssue(root, ticket.path);
+          if (issue !== null) {
+            faultIndex = index;
+            reason = 'APPROVAL_REQUIRED';
+            stderr += '[sdd-verify] approval gate: ' + issue + '\n';
+            exitCode = 1;
+            break;
+          }
+          const overview = extractSection(ticket.content, 'PHASES_OVERVIEW');
+          phases = new Set(
+            overview.status === 'ok'
+              ? parsePhasesOverview(overview.content)
+                  .map((phase) => phase.id)
+                  .filter((id) => extractSection(ticket.content, 'PHASE_' + id).status === 'ok')
+              : []
+          );
+          admitted.set(pair.task, phases);
+        }
+        if (!phases.has(pair.phase)) {
+          faultIndex = index;
+          reason = 'PHASE_UNAVAILABLE';
+          exitCode = 1;
+          break;
+        }
+      }
+      if (exitCode)
+        stderr += '[sdd-verify] batch entry ' + (faultIndex + 1) + ' rejected: ' + reason + '\n';
     }
-    const end = index + contiguousSddPhaseGroupLength(pairs, index);
-    let wave: Awaited<ReturnType<typeof trySddVerifyWave>> = null;
-    try {
-      if (!options.recheck && end - index > 1)
-        wave = await trySddVerifyWave(root, pairs.slice(index, end), options);
-    } catch (cause) {
-      stderr += `[sdd-verify] wave failed: ${safeVerifyText(cause instanceof Error ? cause.message : String(cause), root)}\n`;
-      exitCode = 1;
-      break;
+    if (!exitCode && options.recheck && !options.signal?.aborted) {
+      try {
+        delta = inspectDelta(root, pairs);
+      } catch {
+        /* optional diagnostics */
+      }
     }
-    if (wave !== null) sharedWaves++;
-    const count = wave === null ? 1 : wave.length;
-    for (let offset = 0; offset < count; offset++) {
-      const pair = pairs[index + offset]!;
+    for (let index = 0; !exitCode && index < pairs.length; ) {
+      if (options.signal?.aborted) break;
+      faultIndex = index;
+      const end = index + contiguousSddPhaseGroupLength(pairs, index);
+      if (options.recheck && index >= groupEnd) {
+        groupEnd = end;
+        rustGroup = end - index > 1 ? new RustRecheckObservations() : undefined;
+      }
       const phaseStarted = performance.now();
-      const result =
-        wave === null
-          ? await runSddVerifyFacade(root, pair.task, pair.phase, options)
-          : wave[offset]!;
-      for (const item of result.report?.results ?? [])
-        if (item.process !== undefined) processIds.add(item.process.identity);
-      entries.push({
-        phase: pair.phase,
-        taskDigest: createHash('sha256').update(pair.task).digest('hex'),
-        durationMs: wave === null ? Math.round(performance.now() - phaseStarted) : null,
-        processes:
-          result.report?.results.filter((item) => item.process !== undefined).length ?? null,
-        exitCode: result.exitCode,
-        current: false,
-      });
-      stdout += result.stdout;
-      stderr += result.stderr;
-      if (result.exitCode !== 0) exitCode = result.exitCode;
-      else passed.push({ ...pair, entry: entries[entries.length - 1]! });
+      let width = 1;
+      const start = (size: number) => {
+        width = size;
+        attempted += size;
+        emit({ event: 'PHASE_START', ...identity(index), width });
+      };
+      const execution = {
+        ...options,
+        onStep: (stepId: string, attempt: number, verdict?: string) => {
+          const failed = verdict !== undefined && !['pass', 'waived', 'skipped'].includes(verdict);
+          emit({
+            event: verdict === undefined ? 'STEP_START' : 'STEP_END',
+            ...identity(index),
+            width,
+            stepIndex: attempt,
+            step: progressLabel(stepId),
+            ...(verdict ? { status: verdict } : {}),
+            ...(failed ? { action: 'STOP' as const } : {}),
+          });
+        },
+      };
+      let wave: Awaited<ReturnType<typeof trySddVerifyWave>> = null;
+      if (!options.recheck && end - index > 1) {
+        emit({ event: 'PREPARE', ...identity(index), width: end - index });
+        wave = await trySddVerifyWave(root, pairs.slice(index, end), {
+          ...execution,
+          startWave: () => start(end - index),
+        });
+      }
+      if (wave !== null) sharedWaves++;
+      else if (options.signal?.aborted) break;
+      else start(1);
+      const count = wave === null ? 1 : wave.length;
+      if (count !== width) throw new Error('Wave result cardinality changed');
+      for (let offset = 0; offset < count; offset++) {
+        const pair = pairs[index + offset]!;
+        const result =
+          wave === null
+            ? await runSddVerifyFacade(root, pair.task, pair.phase, {
+                ...execution,
+                rustGroup,
+                observations,
+              })
+            : wave[offset]!;
+        if (result.exitCode !== 0) rustGroup?.clear();
+        for (const item of result.report?.results ?? []) {
+          const processId = item.process?.identity;
+          if (!processId) continue;
+          if (processIds.has(processId)) sharedObservations++;
+          processIds.add(processId);
+        }
+        const alreadyCurrent =
+          result.exitCode === 0 && 'currentProof' in result && result.currentProof === true;
+        if (alreadyCurrent) currentProofs++;
+        entries.push({
+          phase: progressLabel(pair.phase),
+          taskDigest: createHash('sha256').update(pair.task).digest('hex'),
+          durationMs: wave === null ? Math.round(performance.now() - phaseStarted) : null,
+          processes: alreadyCurrent
+            ? 0
+            : (result.report?.results.filter((item) => item.process !== undefined).length ?? null),
+          exitCode: result.exitCode,
+          current: false,
+        });
+        stdout += result.stdout;
+        stderr += result.stderr;
+        if (result.exitCode !== 0) {
+          if (!exitCode) {
+            faultIndex = index + offset;
+            exitCode = result.exitCode;
+            reason = result.stderr.includes('approval gate:')
+              ? 'APPROVAL_REQUIRED'
+              : result.report?.verdict === 'pass'
+                ? 'EVIDENCE_INVALID'
+                : (result.report?.verdict.toUpperCase() ?? 'PREFLIGHT_FAILED');
+          }
+        } else passed.push({ ...pair, entry: entries[entries.length - 1]! });
+        emit({
+          event: 'PHASE_END',
+          ...identity(index + offset),
+          width,
+          exitCode: result.exitCode,
+          status: result.exitCode === 0 ? (alreadyCurrent ? 'CURRENT' : 'RECORDED') : 'FAILED',
+          ...(result.exitCode !== 0 ? { action: 'STOP' as const } : {}),
+        });
+      }
+      index += count;
+      if (exitCode !== 0) break;
     }
-    index += count;
-  }
-  if (!options.signal?.aborted) {
-    for (const pair of passed) {
-      const ticket = resolveTicketArg(pair.task, root, 'execution');
-      const current = ticket.ok
-        ? validateCurrentSddPhaseAttempt(root, ticket.path, pair.phase)
-        : null;
-      if (!current?.ok) {
-        exitCode = 1;
-        stderr += `[sdd-verify] batch phase ${pair.phase} is no longer current: ${current?.issue ?? 'ticket cannot be resolved'}\n`;
-      } else pair.entry.current = true;
+  } catch (error) {
+    if (error instanceof WavePreflightFailure) {
+      faultIndex += error.offset;
+      exitCode = error.outcome.exitCode;
+      reason = error.outcome.stderr.includes('approval gate:')
+        ? 'APPROVAL_REQUIRED'
+        : 'PREFLIGHT_FAILED';
+      stderr += error.outcome.stderr;
+    } else {
+      exitCode = 1;
+      reason = 'EXECUTION_ERROR';
+      stderr += '[sdd-verify] execution failed before a reliable terminal result\n';
     }
   }
-  if (options.signal?.aborted) exitCode = options.signal.reason === 'SIGTERM' ? 143 : 130;
+  try {
+    if (!options.signal?.aborted) {
+      // After the last writer, inspect each ticket once for this synchronous final audit.
+      const readers = new Map<string, ReturnType<typeof inspectSddTicketAttempts>>();
+      for (const pair of passed) {
+        const ticket = resolveTicketArg(pair.task, root, 'execution');
+        let current = null;
+        if (ticket.ok) {
+          const read = readers.get(ticket.path) ?? inspectSddTicketAttempts(root, ticket.path);
+          readers.set(ticket.path, read);
+          current = read(pair.phase);
+        }
+        if (!current?.ok) {
+          if (!exitCode) {
+            exitCode = 1;
+            reason = 'STALE_EVIDENCE';
+            faultIndex = entries.indexOf(pair.entry);
+          }
+          stderr += `[sdd-verify] batch phase ${progressLabel(pair.phase)} is no longer current: ${current?.issue ?? 'ticket cannot be resolved'}\n`;
+        } else pair.entry.current = true;
+      }
+    }
+  } catch {
+    if (!exitCode) {
+      exitCode = 1;
+      reason = 'AUDIT_ERROR';
+    }
+    stderr += '[sdd-verify] cannot confirm final evidence\n';
+  }
+  if (options.signal?.aborted) {
+    exitCode = cancellationCode(options.signal);
+    reason = 'CANCELLED';
+  }
+  const confirmed = entries.filter((entry) => entry.current).length;
+  if (!exitCode && confirmed !== pairs.length) {
+    exitCode = 1;
+    reason = 'UNCONFIRMED';
+  }
+  emit({
+    event: exitCode === 0 ? 'COMPLETE' : 'STOP',
+    confirmed,
+    exitCode,
+    ...(exitCode ? { action: 'STOP' as const, reason, ...identity(faultIndex) } : {}),
+  });
+  if (options.recheck) {
+    const reason =
+      exitCode !== 0
+        ? 'Проверка не завершена, снимок не обновлён'
+        : currentProofs === pairs.length
+          ? 'Изменений нет. Предыдущие проверки актуальны, повторять Verify не нужно.'
+          : !delta?.baseline
+            ? 'Нет предыдущего снимка. Проверяем выбранные фазы.'
+            : delta.changed.length
+              ? 'Входные файлы изменились. Связи с тестами не гарантируют полное покрытие, обязательные фазы сохранены.'
+              : 'Файлы не изменились. Изменился контекст или нет применимого доказательства PASS.';
+    stdout += '[sdd-verify] ' + reason + '\n';
+    if (delta?.changed.length)
+      stdout +=
+        '[sdd-verify] impact ' +
+        JSON.stringify({
+          changed: delta.changed.slice(0, 20),
+          count: delta.changed.length,
+          links: delta.links.slice(0, 8),
+          linked: delta.links.length,
+          complete: false,
+        }) +
+        '\n';
+    if (exitCode === 0 && currentProofs !== pairs.length)
+      try {
+        delta?.save();
+      } catch {
+        stderr += '[sdd-verify] impact snapshot unavailable\n';
+      }
+  }
   const summary = {
     schema: 'gennady.sdd-verify-batch.v1',
-    mode: sharedWaves === 0 ? 'independent' : 'shared-wave',
+    mode: sharedWaves === 0 && sharedObservations === 0 ? 'independent' : 'shared-wave',
     sharedWaves,
+    ...(sharedObservations ? { sharedObservations } : {}),
+    ...(currentProofs ? { currentProofs } : {}),
     durationMs: Math.round(performance.now() - started),
     requested: pairs.length,
-    confirmed: entries.filter((entry) => entry.current).length,
+    attempted,
+    notStarted: pairs.length - attempted,
+    exitCode,
+    ...(exitCode === 0 ? {} : { action: 'STOP', reason }),
+    confirmed,
     processes: entries.every((entry) => entry.processes !== null) ? processIds.size : null,
     entries,
   };
-  stdout += `[sdd-verify] batch-summary ${JSON.stringify(summary)}\n`;
+  if (!options.single) stdout += `[sdd-verify] batch-summary ${JSON.stringify(summary)}\n`;
   return { exitCode, stdout, stderr };
 }

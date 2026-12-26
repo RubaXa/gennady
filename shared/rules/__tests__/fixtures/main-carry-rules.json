@@ -10,21 +10,38 @@
       "sourceBlobSha": "4965eb7c3c62687ab50fe4c51a6ac9b45d3295c3",
       "sourceDigest": "sha256:c3b8e9e6a64e4b610bf74dbfe3d8ec68f47dfb0100e1b23f3d0e07db32213fca",
       "originalContent": "<BaselineCodingRules keywords=\"baseline, language_agnostic, contracts, error_handling, naming, yagni, ai_to_ai\" type=\"coding-rules\" ver=\"1.0\">\n  <!--\n    Language-agnostic coding baseline. The few things that hold in ANY language. Language rule files\n    (python-rules, go-rules, typescript-rules, …) inherit this and add their own idioms; do not\n    restate these axioms there. Activated for source code files of a scope that declares no more\n    specific language rule, and as the transitive parent of the language rules that reference it.\n  -->\n\n  <BeliefState>\n    <Axiom id=\"AX_TELEOLOGICAL_NAMING\">\n      A name states a goal, not a pattern. Forbidden semantic-noise names: `Manager`, `Handler`,\n      `Data`, `Info`, `Wrapper`, `Util`, `do…`, `process…`. `OrderFulfillmentPipeline` carries intent;\n      `OrderManager` tells the next reader nothing. Use precise verbs (`retrieve`, `verify`, `compose`)\n      over vague ones (`get`, `check`, `make`).\n    </Axiom>\n\n    <Axiom id=\"AX_EXPLICIT_FAILURE\">\n      Failures are explicit and carry cause. Raise/return a specific, typed error with a message that\n      says what failed and with what input; when re-raising, preserve the original cause (do not\n      flatten a stack into a string). Never silently swallow an error or return a zero value that hides\n      one.\n    </Axiom>\n\n    <Axiom id=\"AX_CONTRACT_AT_SURFACE\">\n      The public surface documents its contract: inputs, output, and failure modes, at the declaration\n      — not buried in the body. A caller must be able to use the function from its signature plus one\n      doc block, without reading the implementation.\n    </Axiom>\n\n    <Axiom id=\"AX_INTENT_COMMENTS\">\n      Comments carry intent the code cannot: purpose, invariant, side effect, failure mode, non-goal,\n      or why-not. A comment that restates the syntax on the next line is noise and must be removed.\n    </Axiom>\n\n    <Axiom id=\"AX_YAGNI_NO_DEFENSE\">\n      Build only what the task needs. No speculative abstraction (an interface/base class for a single\n      caller with no confirmed second one), no dead code, and no defensive branches against states the\n      types or invariants already exclude. Prefer the simplest shape that satisfies the contract.\n    </Axiom>\n\n    <Axiom id=\"AX_SINGLE_RESPONSIBILITY\">\n      A unit does one thing at one level of abstraction. A function that mixes I/O, policy, and\n      formatting is split. Depth of nesting and length are symptoms; name the extracted piece by its\n      goal.\n    </Axiom>\n  </BeliefState>\n\n  <AntiPatterns>\n    <AntiPattern id=\"AP_SWALLOWED_ERROR\">\n      <Bad>A caught error that is logged-and-ignored, discarded, or replaced by a generic message that\n      drops the original cause — so the failure surfaces later with no trace of its origin.</Bad>\n      <Instead>Handle it (recover with a documented fallback) or propagate it with the cause attached.\n      One or the other, never neither.</Instead>\n    </AntiPattern>\n\n    <AntiPattern id=\"AP_PATTERN_NAMING\">\n      <Bad>`FooManager`, `DataHandler`, `RequestWrapper`, `doWork`, `processItem` — names that describe\n      a code pattern rather than a business goal.</Bad>\n      <Instead>Name the responsibility: `SubscriptionRenewal`, `parseVcsUrl`, `retryWithBackoff`.</Instead>\n    </AntiPattern>\n\n    <AntiPattern id=\"AP_SYNTAX_COMMENT\">\n      <Bad>`// increment i` above `i++`; a doc block that repeats parameter names and types already in\n      the signature.</Bad>\n      <Instead>Comment the why, the invariant, or the non-obvious consequence — or nothing.</Instead>\n    </AntiPattern>\n\n    <AntiPattern id=\"AP_SPECULATIVE_ABSTRACTION\">\n      <Bad>Extracting an interface, factory, or config option for one caller \"in case we need it\".</Bad>\n      <Instead>Inline it; abstract on the second real consumer, when the variance is known.</Instead>\n    </AntiPattern>\n  </AntiPatterns>\n\n  <VerificationHooks>\n    <Hook id=\"HOOK_PROJECT_GATE\">\n      <Purpose>The scope's own quality gate (formatter + linter + type/compile check + tests, as the\n      project declares them) passes on the changed files.</Purpose>\n      <Command>&lt;sdd-path&gt; verify --wip &lt;target-files&gt;</Command>\n      <Expected>Exit 0. If the scope has not declared its gate yet, that is the finding to fix first.</Expected>\n    </Hook>\n    <Hook id=\"HOOK_NO_SCAFFOLD_LEFTOVER\">\n      <Purpose>No placeholder/scaffold markers survive in shipped code.</Purpose>\n      <Command>rg --no-heading -n \"TODO|FIXME|XXX|&lt;[A-Z_]+&gt;|placeholder\" &lt;target-files&gt;</Command>\n      <Expected>Empty on changed lines; a real deferred item belongs in a ticket, not a bare marker.</Expected>\n    </Hook>\n  </VerificationHooks>\n\n  <RewardCriteria>\n    ✅ Names state a goal; precise verbs; no `Manager`/`Handler`/`Data`/`Util`/`do…`/`process…`.\n    ✅ Every failure path raises/returns a specific error with context and preserved cause.\n    ✅ Public entities document inputs, output, and failure modes at the declaration.\n    ✅ Comments carry intent (purpose / invariant / side effect / failure / non-goal), never restate syntax.\n    ✅ Only what the task needs: no speculative abstraction, no dead code, no defense against impossible states.\n    ✅ Each unit has one responsibility at one abstraction level.\n    ❌ An error caught and dropped, or re-raised with the cause lost.\n    ❌ Pattern-shaped names that hide the business goal.\n    ❌ Comments that restate the code, or doc blocks duplicating the signature.\n    ❌ An abstraction introduced for a single caller with no confirmed second consumer.\n    ❌ Placeholder/scaffold markers (`TODO`, `&lt;NAME&gt;`) left in shipped code.\n  </RewardCriteria>\n</BaselineCodingRules>\n",
-      "bodyDigest": "sha256:a07be2aac418f7bca0d13e9d2102f638b1165dbd9202d6797b2347293cca7b1f",
+      "bodyDigest": "sha256:501c5f6ea1c4c2259bbf717be7809e4de4126446bd4094d99ba8ae5ece735048",
       "when": [
         {
-          "language": ["bash", "go", "javascript", "python", "shell", "swift", "typescript"]
+          "language": [
+            "bash",
+            "go",
+            "javascript",
+            "python",
+            "shell",
+            "swift",
+            "typescript"
+          ]
+        },
+        {
+          "role": [
+            "source-code"
+          ]
         }
       ],
       "unless": [],
       "dependsOn": [],
-      "adaptedAxioms": [],
+      "adaptedAxioms": [
+        "AX_SINGLE_RESPONSIBILITY"
+      ],
       "adaptations": [
         "lexical root/Meta header replaces keywords/type and central references",
         "Mission explicitly separates instructions from configured selector/DAG command authority",
         "VerificationHooks are explanatory examples, not defaults or a second command pipeline",
         "source languages exclude documents/styles; public API contract does not impose TS annotations on tests",
-        "decode prompt placeholder markup to literal <NAME>"
+        "decode prompt placeholder markup to literal <NAME>",
+        "Describe decision ownership and add module README and binary native lint guidance.",
+        "Explicit source-code role enables the baseline for project-defined languages."
       ]
     },
     {
@@ -36,11 +53,15 @@
       "bodyDigest": "sha256:05e6d9bfbac23f5183fd2826da08584679ec7226cba67214fd0bc8384a77c63f",
       "when": [
         {
-          "language": ["go"]
+          "language": [
+            "go"
+          ]
         }
       ],
       "unless": [],
-      "dependsOn": ["coding-baseline"],
+      "dependsOn": [
+        "coding-baseline"
+      ],
       "adaptedAxioms": [],
       "adaptations": [
         "lexical root/Meta header replaces keywords/type and central references",
@@ -59,12 +80,20 @@
       "bodyDigest": "sha256:c41a01fe6a6e7171c8c3c2388a01a0245ccd2faa676f70c9fccd2a52d36adb27",
       "when": [
         {
-          "language": ["python"]
+          "language": [
+            "python"
+          ]
         }
       ],
       "unless": [],
-      "dependsOn": ["coding-baseline"],
-      "adaptedAxioms": ["AX_PY_NARROW_EXCEPT", "AX_PY_FORMAT_AND_LINT", "AX_PY_TYPE_HINTS"],
+      "dependsOn": [
+        "coding-baseline"
+      ],
+      "adaptedAxioms": [
+        "AX_PY_NARROW_EXCEPT",
+        "AX_PY_FORMAT_AND_LINT",
+        "AX_PY_TYPE_HINTS"
+      ],
       "adaptations": [
         "lexical root/Meta header replaces keywords/type and central references",
         "Mission explicitly separates instructions from configured selector/DAG command authority",
@@ -81,21 +110,27 @@
       "sourceBlobSha": "5e99b8d3e3a59c467d2290714f085579fb085ffc",
       "sourceDigest": "sha256:040363fdd2d507dbeb0fdfde0c048eec8adc317e8a180b19abcdf04dd761dd63",
       "originalContent": "<BaselineTestingRules keywords=\"baseline, language_agnostic, testing, determinism, isolation, behavior_named, ai_to_ai\" type=\"testing-rules\" ver=\"1.0\">\n  <!--\n    Language-agnostic testing baseline. What a good unit test is in ANY language. Language testing\n    rule files (pytest-rules, gotest-rules, vitest-rules, …) inherit this and add framework idioms;\n    do not restate these axioms there.\n  -->\n\n  <BeliefState>\n    <Axiom id=\"AX_TEST_ONE_BEHAVIOR\">\n      One test proves one behavior, named after that behavior — not after the function. A test named\n      `retries_until_success_then_stops` documents intent; `test_retry_2` documents nothing. The name\n      is the specification a reader trusts without opening the body.\n    </Axiom>\n\n    <Axiom id=\"AX_TEST_DETERMINISM\">\n      A test gives the same verdict on every run. No dependence on wall-clock time, random seeds,\n      ordering between tests, or ambient environment. Inject the clock, fix the seed, control the\n      input. A flaky test is a failing test.\n    </Axiom>\n\n    <Axiom id=\"AX_TEST_ISOLATION\">\n      A unit test touches no network, no real filesystem outside a temp dir, no shared mutable global,\n      and no other test's state. External collaborators are faked at the boundary. What needs the real\n      world is an integration test, named and gated as one.\n    </Axiom>\n\n    <Axiom id=\"AX_TEST_ARRANGE_ACT_ASSERT\">\n      A test reads as arrange → act → assert, with the assertion on the behavior's observable outcome,\n      not on internal calls. Assert the returned value / raised error / recorded effect — not \"method X\n      was invoked\", unless the interaction itself is the contract.\n    </Axiom>\n\n    <Axiom id=\"AX_TEST_COVERS_FAILURE\">\n      The failure paths are tested, not only the happy path. For each documented error mode there is a\n      test that provokes it and asserts the specific error. Untested error handling is unverified\n      error handling.\n    </Axiom>\n  </BeliefState>\n\n  <AntiPatterns>\n    <AntiPattern id=\"AP_TEST_NAMED_AFTER_FUNCTION\">\n      <Bad>`test_parse`, `test_parse_2`, `test_parse_edge` — names that index the function, not the\n      behavior under test.</Bad>\n      <Instead>`rejects_empty_input`, `parses_nested_path`, `keeps_last_value_on_repeat`.</Instead>\n    </AntiPattern>\n\n    <AntiPattern id=\"AP_TEST_NONDETERMINISM\">\n      <Bad>Asserting on `now()`, real `sleep`, unseeded randomness, or the order tests happen to run in.</Bad>\n      <Instead>Inject the clock/seed; assert bounds or exact controlled values.</Instead>\n    </AntiPattern>\n\n    <AntiPattern id=\"AP_TEST_HITS_WORLD\">\n      <Bad>A unit test that opens a socket, calls a live API, or writes outside a temp directory.</Bad>\n      <Instead>Fake the boundary; move a genuine end-to-end check into a separate, gated integration test.</Instead>\n    </AntiPattern>\n\n    <AntiPattern id=\"AP_TEST_ASSERTS_MECHANICS\">\n      <Bad>Asserting a private helper was called, or snapshotting an internal structure, so a valid\n      refactor breaks the test.</Bad>\n      <Instead>Assert the observable outcome the caller depends on.</Instead>\n    </AntiPattern>\n  </AntiPatterns>\n\n  <VerificationHooks>\n    <Hook id=\"HOOK_TESTS_PASS\">\n      <Purpose>The scope's test suite passes via the project's declared test runner.</Purpose>\n      <Command>&lt;sdd-path&gt; verify --wip &lt;target-files&gt;</Command>\n      <Expected>Exit 0; the changed behavior's tests present and green.</Expected>\n    </Hook>\n    <Hook id=\"HOOK_NO_SKIPS\">\n      <Purpose>No silently disabled tests shipped as coverage.</Purpose>\n      <Command>rg --no-heading -n \"skip|xfail|t\\.Skip|it\\.only|fdescribe|\\.only\\(\" &lt;target-files&gt;</Command>\n      <Expected>Empty on changed lines, or each skip carries a comment with a ticket reference.</Expected>\n    </Hook>\n  </VerificationHooks>\n\n  <RewardCriteria>\n    ✅ Each test proves one behavior and is named after that behavior.\n    ✅ Deterministic: clock/seed injected, no cross-test ordering dependence.\n    ✅ Isolated: no network, no real FS outside a temp dir, no shared global; boundaries faked.\n    ✅ Arrange → act → assert; assertion on the observable outcome.\n    ✅ Every documented failure mode has a test that provokes it and asserts the specific error.\n    ❌ Tests named after the function (`test_parse_2`) rather than the behavior.\n    ❌ Dependence on real time, unseeded randomness, or run order.\n    ❌ A unit test that touches the network, live services, or the real filesystem.\n    ❌ Assertions on internal mechanics that a valid refactor would break.\n    ❌ Disabled/skipped tests shipped without a referenced reason.\n  </RewardCriteria>\n</BaselineTestingRules>\n",
-      "bodyDigest": "sha256:cd3c8ce70871ea7fbd752d39f4d2a0076a406bff79ccc9649aa3a8c7e174db63",
+      "bodyDigest": "sha256:1d05cf6ae73fdc5a8347bb96fbe402d8c18c21811d27ebce688b60ce0b2e7a3f",
       "when": [
         {
-          "role": ["test"]
+          "role": [
+            "test"
+          ]
         }
       ],
       "unless": [],
       "dependsOn": [],
-      "adaptedAxioms": ["AX_TEST_ONE_BEHAVIOR"],
+      "adaptedAxioms": [
+        "AX_TEST_ONE_BEHAVIOR"
+      ],
       "adaptations": [
         "lexical root/Meta header replaces keywords/type and central references",
         "Mission explicitly separates instructions from configured selector/DAG command authority",
         "VerificationHooks are explanatory examples, not defaults or a second command pipeline",
         "test-role-only selection, no TypeScript testing-common dependency",
-        "AUTHORING section 13 assurance alignment: AX_TEST_ONE_BEHAVIOR and reward say checks instead of proves; single-behavior intent unchanged"
+        "AUTHORING section 13 assurance alignment: AX_TEST_ONE_BEHAVIOR and reward say checks instead of proves; single-behavior intent unchanged",
+        "Link tests to repo-relative sources, exact consumers and TEST_COVERAGE for targeted feedback.",
+        "Require a search for reusable steps before expanding a suite."
       ]
     }
   ]

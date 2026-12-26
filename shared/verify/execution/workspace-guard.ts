@@ -429,8 +429,37 @@ function describeExternalRefs(externalRefs: readonly string[]): string {
     : ` (external ref changes ignored: ${externalRefs.join(', ')})`;
 }
 
-function repositoryIdentity(root: string): RepositoryIdentity {
-  const rawHeadPath = git(root, ['rev-parse', '--git-path', 'HEAD']).trim();
+/**
+ * @purpose Resolve linked-worktree paths and exact HEAD in one Git invocation.
+ * @param root Canonical checkout.
+ * @returns An unambiguous identity or a hard failure before any operation.
+ */
+function repositoryAnchor(root: string) {
+  const lines = git(root, [
+    'rev-parse',
+    '--git-path',
+    'HEAD',
+    '--git-path',
+    'index',
+    '--verify',
+    'HEAD',
+  ])
+    .trimEnd()
+    .split(/\r?\n/);
+  const [rawHeadPath, rawIndexPath, resolvedHead] = lines;
+  if (
+    lines.length !== 3 ||
+    !rawHeadPath ||
+    !rawIndexPath ||
+    !resolvedHead ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolvedHead)
+  )
+    throw new Error('Ambiguous workspace Git identity');
+  return { rawHeadPath, sourceIndex: path.resolve(root, rawIndexPath), resolvedHead };
+}
+
+function repositoryIdentity(root: string, anchor = repositoryAnchor(root)): RepositoryIdentity {
+  const { rawHeadPath, resolvedHead } = anchor;
   const headPath = path.isAbsolute(rawHeadPath) ? rawHeadPath : path.resolve(root, rawHeadPath);
   const headStat = fs.lstatSync(headPath);
   if (!headStat.isFile() || headStat.isSymbolicLink()) {
@@ -448,7 +477,7 @@ function repositoryIdentity(root: string): RepositoryIdentity {
     headPath,
     headMode: headStat.mode & 0o777,
     headHash: sha256(fs.readFileSync(headPath)),
-    resolvedHead: git(root, ['rev-parse', '--verify', 'HEAD']).trim(),
+    resolvedHead,
     refs,
   };
 }
@@ -486,6 +515,23 @@ function captureCheckpoint(
   previous?: Checkpoint
 ): Checkpoint {
   fs.mkdirSync(path.join(directory, 'blobs'), { recursive: true });
+  const manifest = captureManifest(root, { directory, previous });
+  fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(manifest), { flag: 'wx' });
+  return { id, directory, manifest };
+}
+
+/**
+ * @purpose Observe every guarded path, worktree-owned index, ref and HEAD for one step.
+ * @invariant Read-only steps cannot promote a new rollback point. A changed byte or mode still
+ *   crosses the same mutation classifier. Only initial and repair snapshots need durable payloads.
+ * @param root Canonical guarded workspace.
+ * @param [save] Durable candidate destination, omitted for a read-only postcondition.
+ * @returns A freshly hashed observation manifest.
+ */
+function captureManifest(
+  root: string,
+  save?: { readonly directory: string; readonly previous?: Checkpoint }
+): SnapshotManifest {
   const entries: Record<string, SnapshotEntry> = {};
   for (const relative of listedWorkspacePaths(root)) {
     const absolute = path.join(root, ...relative.split('/'));
@@ -503,6 +549,9 @@ function captureCheckpoint(
     const contents = fs.readFileSync(absolute);
     const hash = sha256(contents);
     const blob = path.join('blobs', sha256(relative));
+    entries[relative] = { kind: 'file', mode, hash, blob };
+    if (!save) continue;
+    const { directory, previous } = save;
     const destination = path.join(directory, blob);
     const prior = previous?.manifest.entries[relative];
     if (previous && prior?.kind === 'file' && prior.hash === hash) {
@@ -526,20 +575,26 @@ function captureCheckpoint(
     } else {
       fs.writeFileSync(destination, contents, { flag: 'wx', mode });
     }
-    entries[relative] = { kind: 'file', mode, hash, blob };
   }
 
-  const sourceIndex = indexPath(root);
+  const anchor = repositoryAnchor(root);
+  const sourceIndex = anchor.sourceIndex;
   const sourceIndexStat = fs.lstatSync(sourceIndex);
   if (!sourceIndexStat.isFile() || sourceIndexStat.isSymbolicLink()) {
     throw new Error(`git index must be a regular non-symlink file: ${sourceIndex}`);
   }
-  const checkpointIndex = path.join(directory, 'index');
-  fs.copyFileSync(sourceIndex, checkpointIndex, fs.constants.COPYFILE_EXCL);
+  const repository = repositoryIdentity(root, anchor);
+  const checkpointIndex = save ? path.join(save.directory, 'index') : sourceIndex;
+  if (save) {
+    fs.copyFileSync(sourceIndex, checkpointIndex, fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(
+      repository.headPath,
+      path.join(save.directory, 'head'),
+      fs.constants.COPYFILE_EXCL
+    );
+  }
   const checkpointIndexContents = fs.readFileSync(checkpointIndex);
-  const repository = repositoryIdentity(root);
-  fs.copyFileSync(repository.headPath, path.join(directory, 'head'), fs.constants.COPYFILE_EXCL);
-  const manifest: SnapshotManifest = {
+  return {
     version: 1,
     root,
     indexPath: sourceIndex,
@@ -549,8 +604,6 @@ function captureCheckpoint(
     repository,
     entries,
   };
-  fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(manifest), { flag: 'wx' });
-  return { id, directory, manifest };
 }
 
 function loadCheckpoint(directory: string, id: string, expectedRoot: string): Checkpoint {
@@ -1642,12 +1695,19 @@ export function acquireWorkspaceGuard(
         };
       }
       const armed = active;
-      const candidateId = randomUUID();
-      const candidateDirectory = path.join(checkpointsRoot, candidateId);
-      temporaryCheckpointDirectories.add(candidateDirectory);
-      let candidate: Checkpoint;
+      let candidate: Checkpoint | undefined;
+      let observation: SnapshotManifest;
       try {
-        candidate = captureCheckpoint(root, candidateDirectory, candidateId, checkpoint);
+        if (armed.boundary === null) {
+          verifyCheckpointPayload(checkpoint);
+          observation = captureManifest(root);
+        } else {
+          const candidateId = randomUUID();
+          const candidateDirectory = path.join(checkpointsRoot, candidateId);
+          temporaryCheckpointDirectories.add(candidateDirectory);
+          candidate = captureCheckpoint(root, candidateDirectory, candidateId, checkpoint);
+          observation = candidate.manifest;
+        }
       } catch (error) {
         const restoreError = restore();
         if (restoreError !== null) {
@@ -1666,11 +1726,11 @@ export function acquireWorkspaceGuard(
       const stepRefDrift =
         stepStartRefs === null
           ? []
-          : attributableStepRefDrift(stepStartRefs, candidate.manifest.repository.refs);
+          : attributableStepRefDrift(stepStartRefs, observation.repository.refs);
       activeStepRefDrift = stepRefDrift;
       const refMutations: VerifyMutation[] = stepRefDrift.map((ref) => {
         const previous = stepStartRefs?.[ref];
-        const current = candidate.manifest.repository.refs[ref];
+        const current = observation.repository.refs[ref];
         return {
           path: `.git/${ref}`,
           stepId: armed.step.id,
@@ -1679,7 +1739,7 @@ export function acquireWorkspaceGuard(
         };
       });
       const mutations = [
-        ...mutationsBetween(checkpoint.manifest, candidate.manifest, armed.step, armed.boundary),
+        ...mutationsBetween(checkpoint.manifest, observation, armed.step, armed.boundary),
         ...refMutations,
       ];
       const unexpected = mutations.filter(
@@ -1690,8 +1750,10 @@ export function acquireWorkspaceGuard(
         if (restoreError !== null) {
           return { kind: 'error', mutations, error: restoreError, restored: false };
         }
-        removeCheckpoint(candidate);
-        temporaryCheckpointDirectories.delete(candidate.directory);
+        if (candidate) {
+          removeCheckpoint(candidate);
+          temporaryCheckpointDirectories.delete(candidate.directory);
+        }
         if (unexpected.length > 0) {
           return {
             kind: 'violation',
@@ -1714,13 +1776,15 @@ export function acquireWorkspaceGuard(
       }
 
       const previous = checkpoint;
-      checkpoint = candidate;
-      temporaryCheckpointDirectories.delete(candidate.directory);
+      if (candidate) {
+        checkpoint = candidate;
+        temporaryCheckpointDirectories.delete(candidate.directory);
+      }
       active = null;
       stepStartRefs = null;
       activeStepRefDrift = [];
       updateLock('ready', checkpoint);
-      removeCheckpoint(previous);
+      if (candidate) removeCheckpoint(previous);
       return { kind: 'accepted', mutations };
     },
     cancel(signal) {

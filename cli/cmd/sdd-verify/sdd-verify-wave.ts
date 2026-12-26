@@ -1,8 +1,13 @@
-// @file: Conservative same-ticket Rust wave over the existing Verify runner and journal.
+// @file: Conservative same-ticket Rust or bounded Swift observation wave over the existing Verify runner and journal.
 // @spec: CLI-SDD-VERIFY
 // @consumers: sdd-verify-batch.ts
 
+import { cancellationCode, type SddExecution } from './progress.ts';
 import fs from 'node:fs';
+import {
+  isSwiftObservation,
+  swiftObservationKey,
+} from '../../../shared/verify/execution/swift-observation.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveTicketArg } from '../../../shared/sdd/ticket-resolve.ts';
@@ -69,6 +74,21 @@ export function isBuiltinRustPlan(root: string, report: VerifyRunReport): boolea
   });
 }
 
+/** @purpose Preserve a failed preflight without opening additional journal attempts. */
+export class WavePreflightFailure extends Error {
+  /**
+   * @purpose Identify the first non-admitted phase without creating a Verify attempt.
+   * @param offset Zero-based index in the proposed wave.
+   * @param outcome The preflight product to propagate without a second execution.
+   */
+  constructor(
+    readonly offset: number,
+    readonly outcome: Outcome
+  ) {
+    super('Wave admission stopped before execution');
+  }
+}
+
 function rulesKey(report: VerifyRunReport): string {
   const category = (items: readonly { readonly id: string }[]) =>
     items.map((item) => {
@@ -94,7 +114,7 @@ function rulesKey(report: VerifyRunReport): string {
 }
 
 /**
- * @purpose Try only a fully prepared, identical-prefix Rust wave.
+ * @purpose Try a fully prepared built-in Rust prefix or exactly equal Swift observation wave.
  * @param root Project root.
  * @param pairs Ordered requested phases.
  * @param options Cancellation and personal configuration.
@@ -103,7 +123,11 @@ function rulesKey(report: VerifyRunReport): string {
 export async function trySddVerifyWave(
   root: string,
   pairs: readonly Pair[],
-  options: { readonly signal?: AbortSignal; readonly homeDirectory?: string }
+  options: SddExecution & {
+    readonly signal?: AbortSignal;
+    readonly homeDirectory?: string;
+    readonly startWave?: () => void;
+  }
 ): Promise<readonly Outcome[] | null> {
   if (
     pairs.length < 2 ||
@@ -121,25 +145,28 @@ export async function trySddVerifyWave(
     )
   )
     return null;
-  const prepare = () =>
-    Promise.all(
-      pairs.map((pair) =>
-        runSddVerifyFacade(canonicalRoot, pair.task, pair.phase, {
-          ...options,
-          internalPlanOnly: true,
-        })
+  const prepare = async () => {
+    const outcomes: Outcome[] = [];
+    for (const pair of pairs) {
+      if (options.signal?.aborted) break;
+      const result = await runSddVerifyFacade(canonicalRoot, pair.task, pair.phase, {
+        ...options,
+        internalPlanOnly: true,
+      });
+      outcomes.push(result);
+      if (
+        result.exitCode !== 0 ||
+        result.report === undefined ||
+        result.report.readiness.status !== 'READY'
       )
-    );
+        break;
+    }
+    return outcomes;
+  };
   const initial = await prepare();
-  if (
-    initial.some(
-      (outcome) =>
-        outcome.exitCode !== 0 ||
-        outcome.report === undefined ||
-        outcome.report.readiness.status !== 'READY'
-    )
-  )
-    return null;
+  const last = initial.at(-1);
+  if (last && last.exitCode !== 0) throw new WavePreflightFailure(initial.length - 1, last);
+  if (initial.length !== pairs.length || last?.report?.readiness.status !== 'READY') return null;
   const reports = initial.map((outcome) => outcome.report!);
   const longest = reports.reduce((best, report) =>
     report.plan.steps.length > best.plan.steps.length ? report : best
@@ -152,7 +179,7 @@ export async function trySddVerifyWave(
     'rust:clippy',
     'rust:test',
   ];
-  if (
+  const rustWave = !(
     !reports.every((report) => isBuiltinRustPlan(canonicalRoot, report)) ||
     longest.plan.trust.level !== 'local-runner' ||
     longest.plan.steps.length > allowed.length ||
@@ -169,8 +196,26 @@ export async function trySddVerifyWave(
         JSON.stringify(report.plan.steps) !==
           JSON.stringify(longest.plan.steps.slice(0, report.plan.steps.length))
     )
-  )
-    return null;
+  );
+  // Swift selectors may differ by phase. Only direct whole-tree observations on the exact same
+  // inputs qualify. Preserve each independently prepared scope, rule dispatch and coverage boundary.
+  const swiftInputs = () =>
+    longest.plan.steps.map((step) => swiftObservationKey(canonicalRoot, step));
+  const swiftWave =
+    !rustWave &&
+    longest.plan.steps.length > 0 &&
+    longest.plan.steps.every(isSwiftObservation) &&
+    reports.every(
+      (report) =>
+        report.plan.trust.level === 'local-runner' &&
+        report.context.headSha === longest.context.headSha &&
+        JSON.stringify(report.plan.steps) === JSON.stringify(longest.plan.steps)
+    );
+  if (!rustWave && !swiftWave) return null;
+  const admitted = swiftWave ? swiftInputs() : [];
+  if (admitted.includes(null)) return null;
+  if (cancellationCode(options.signal)) return null;
+  options.startWave?.();
   return runWithSddAttemptJournalWave({
     root: canonicalRoot,
     ticketPath: first.path,
@@ -185,6 +230,7 @@ export async function trySddVerifyWave(
     run: async () => {
       const prepared = await prepare();
       if (
+        prepared.length !== reports.length ||
         prepared.some(
           (outcome, index) =>
             outcome.exitCode !== 0 ||
@@ -195,16 +241,26 @@ export async function trySddVerifyWave(
         )
       ) {
         return pairs.map(() => ({
-          exitCode: 1,
+          exitCode: cancellationCode(options.signal) || 1,
           stdout: '',
           stderr: '[sdd-verify] wave preparation changed before execution\n',
         }));
       }
+      const unchanged = () =>
+        !swiftWave || JSON.stringify(swiftInputs()) === JSON.stringify(admitted);
+      const changed = () =>
+        pairs.map(() => ({
+          exitCode: cancellationCode(options.signal) || 1,
+          stdout: '',
+          stderr: '[sdd-verify] read-only Swift inputs changed during wave\n',
+        }));
+      if (!unchanged()) return changed();
       const actual = await runVerifyCommand(
         canonicalRoot,
         { phase: longest.plan.phase, planOnly: false, format: 'text' },
         {
           ...options,
+          failFast: true,
           expectedPlan: longest.plan,
           request: {
             scope: longest.context.request.scope,
@@ -219,6 +275,22 @@ export async function trySddVerifyWave(
       );
       if (actual.report === undefined) return pairs.map(() => actual);
       const executed = actual.report;
+      if (
+        swiftWave &&
+        actual.exitCode === 0 &&
+        (!unchanged() ||
+          executed.mutations.length !== 0 ||
+          executed.results.length !== longest.plan.steps.length ||
+          executed.results.some(
+            (result, index) =>
+              result.stepId !== longest.plan.steps[index]!.id ||
+              result.status !== 'pass' ||
+              result.exitCode !== 0 ||
+              result.process?.termination !== 'completed' ||
+              !result.process.commandIdentity
+          ))
+      )
+        return changed();
       return reports.map((planned) => {
         const ids = new Set(planned.plan.steps.map((step) => step.id));
         const report: VerifyRunReport = {

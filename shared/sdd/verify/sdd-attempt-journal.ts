@@ -350,7 +350,8 @@ function exactGitDigest(root: string, args: readonly string[]): Buffer {
   });
 }
 
-function withoutAttemptJournal(content: Buffer): Buffer {
+/** @purpose Normalize only well-formed runner-owned attempt records for freshness. | @param content Ticket bytes. | @returns Semantic ticket bytes. */
+export function withoutAttemptJournal(content: Buffer): Buffer {
   const marker = '\u0000SDD_VERIFY_ATTEMPT\u0000';
   const source = content.toString('utf8');
   const broad = [...source.matchAll(/<!--SDD_VERIFY_ATTEMPT:[\s\S]*?(?:-->|$)/g)];
@@ -1053,6 +1054,16 @@ export function inspectSddPhaseAttempt(
   }
 }
 
+/** @purpose Identify the latest completed recheck, never an earlier PASS. | @param ticket Exact ticket bytes. | @param phase Selected phase. | @returns Record hash or null. */
+export function latestRecheckId(ticket: string, phase: string): string | null {
+  const rows = parseRecords(ticket);
+  if (rows.some((r) => r.state === 'RUNNING')) return null;
+  const last = rows.filter((r) => r.sddPhase === phase).at(-1);
+  return last?.mode === 'recheck' && last.state === 'PASS' && last.reportState === 'complete'
+    ? sha256(JSON.stringify(last))
+    : null;
+}
+
 /**
  * @purpose Bind fallback to the last failed recheck's recorded workspace and HEAD.
  * @param ticket Exact ticket contents.
@@ -1159,47 +1170,68 @@ export function validateCurrentSddPhaseAttempt(
   ticketPath: string,
   sddPhase: string
 ): { readonly ok: true } | { readonly ok: false; readonly issue: string } {
-  try {
-    const ticket = fs.readFileSync(ticketPath, 'utf8');
-    const records = parseRecords(ticket).filter((record) => record.sddPhase === sddPhase);
-    const latest = records.at(-1);
-    if (latest === undefined) {
-      return { ok: false, issue: `phase ${sddPhase} has no runner-owned Verify attempt` };
+  return inspectSddTicketAttempts(root, ticketPath)(sddPhase);
+}
+
+/**
+ * @purpose Read one synchronous ticket audit snapshot. Never share it across commands or writes.
+ * @invariant Only recheck hashes the same complete tree for every phase. Ordinary attempts
+ *   have phase-specific downstream exclusions and must always compute their own digest.
+ * @param root Canonical repository root.
+ * @param ticketPath Current ticket path.
+ * @returns Phase proof reader local to this audit.
+ */
+export function inspectSddTicketAttempts(root: string, ticketPath: string) {
+  let latestByPhase: Map<string, AttemptRecord> | undefined;
+  let ticket: string;
+  let ticketDigest: string | undefined;
+  let recheckDigest: string | undefined;
+  return (sddPhase: string): ReturnType<typeof validateCurrentSddPhaseAttempt> => {
+    try {
+      if (!latestByPhase) {
+        ticket = fs.readFileSync(ticketPath, 'utf8');
+        latestByPhase = new Map(parseRecords(ticket).map((record) => [record.sddPhase, record]));
+      }
+      const latest = latestByPhase.get(sddPhase);
+      if (latest === undefined) {
+        return { ok: false, issue: `phase ${sddPhase} has no runner-owned Verify attempt` };
+      }
+      if (latest.state !== 'PASS') {
+        return {
+          ok: false,
+          issue: `phase ${sddPhase} latest Verify attempt is ${latest.state}, not PASS`,
+        };
+      }
+      if (
+        latest.mode === 'recheck' &&
+        (latest.recheckTicketDigest === undefined ||
+          latest.recheckTicketDigest !==
+            (ticketDigest ??= sha256(withoutAttemptJournal(Buffer.from(ticket)))))
+      ) {
+        return {
+          ok: false,
+          issue: `phase ${sddPhase} recheck is stale after ticket or execution log changed`,
+        };
+      }
+      if (
+        latest.identity.worktreeDigest !==
+        (latest.mode === 'recheck'
+          ? (recheckDigest ??= currentSddRecheckWorktreeDigest(root, ticketPath, sddPhase))
+          : currentSddPhaseWorktreeDigest(root, ticketPath, sddPhase))
+      ) {
+        return {
+          ok: false,
+          issue:
+            `phase ${sddPhase} PASS is stale after worktree changed — re-run ` +
+            `\`npx gennady sdd-verify --task <ticket> --phase ${sddPhase}\` after the last ` +
+            `spec/decision edit; one-shot payloads under \`.claude/tmp/\` are excluded from freshness`,
+        };
+      }
+      return { ok: true };
+    } catch (cause) {
+      return { ok: false, issue: cause instanceof Error ? cause.message : String(cause) };
     }
-    if (latest.state !== 'PASS') {
-      return {
-        ok: false,
-        issue: `phase ${sddPhase} latest Verify attempt is ${latest.state}, not PASS`,
-      };
-    }
-    if (
-      latest.mode === 'recheck' &&
-      (latest.recheckTicketDigest === undefined ||
-        latest.recheckTicketDigest !== sha256(withoutAttemptJournal(Buffer.from(ticket))))
-    ) {
-      return {
-        ok: false,
-        issue: `phase ${sddPhase} recheck is stale after ticket or execution log changed`,
-      };
-    }
-    if (
-      latest.identity.worktreeDigest !==
-      (latest.mode === 'recheck'
-        ? currentSddRecheckWorktreeDigest(root, ticketPath, sddPhase)
-        : currentSddPhaseWorktreeDigest(root, ticketPath, sddPhase))
-    ) {
-      return {
-        ok: false,
-        issue:
-          `phase ${sddPhase} PASS is stale after worktree changed — re-run ` +
-          `\`npx gennady sdd-verify --task <ticket> --phase ${sddPhase}\` after the last ` +
-          `spec/decision edit; one-shot payloads under \`.claude/tmp/\` are excluded from freshness`,
-      };
-    }
-    return { ok: true };
-  } catch (cause) {
-    return { ok: false, issue: cause instanceof Error ? cause.message : String(cause) };
-  }
+  };
 }
 
 function captureTicketIdentity(
@@ -1976,7 +2008,7 @@ export async function runWithSddAttemptJournal(input: {
     readonly beforeOwnerRename?: (temporaryPath: string) => void;
     readonly beforeTicketRename?: (ticketPath: string, temporaryPath: string) => void;
   };
-  readonly run: () => Promise<SddAttemptOutcome>;
+  readonly run: (identity: AttemptIdentity) => Promise<SddAttemptOutcome>;
 }): Promise<SddAttemptOutcome> {
   assertPersistedScalar(input.sddPhase, 'sddPhase');
   const runId = randomUUID();
@@ -2030,7 +2062,7 @@ export async function runWithSddAttemptJournal(input: {
     let outcome: SddAttemptOutcome;
     let runnerFailure: Error | undefined;
     try {
-      outcome = await input.run();
+      outcome = await input.run(running.identity);
     } catch (cause) {
       runnerFailure = cause instanceof Error ? cause : new Error(String(cause));
       outcome = {

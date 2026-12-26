@@ -648,9 +648,49 @@ An explicit `--recheck` option for a batch selects a separate read-only Rust pla
 DONE phase with a historical successful full built-in run. The new attempt must identify its mode,
 preserve the phase, scope, rules and coverage checks, and record only processes actually executed.
 An old PASS only establishes eligibility and cannot be copied as current evidence. A missing,
-custom or unproven plan falls back to ordinary Verify; failures remain in the journal and trigger a
-full Verify while the batch reports failure. No change is made to ordinary Verify, hooks or historical
+custom or unproven plan falls back to ordinary Verify; failed and interrupted attempts remain terminal in the journal
+and fail the batch. A new full run requires an explicit invocation after cause resolution, e.g.
+`gennady sdd-verify --task <ticket> --phase P1`. Historical failures remain visible on retry.
+
+Within the same ordered, distinct-phase ticket group only, current read-only Rust rechecks may
+consume one observed fmt/check/clippy prefix. Each recipient independently resolves approval,
+historical eligibility, scope, dispatch, DAG and runner readiness, then obtains its own journal
+lease. The proof binds exact built-in commands, workspace, HEAD, runtime and prior terminal ticket
+bytes. The original process identity and timestamps stay visible in every consuming receipt.
+Different package scope independently executes its prefix. Tests and mutable steps always run.
+The group clears on failed, interrupted, ineligible or changed input. No process evidence persists
+as a reusable object across CLI invocations. No change is made to ordinary Verify, hooks or historical
 receipt validation.
+
+### Current proofs and local feedback
+
+For the bundled CLI, an eligible Rust recheck may report an already-current proof. It
+must first resolve approval, scope, coverage, rules and the exact built-in plan. Require a
+local match for the same successful record, complete worktree, HEAD, runtime, environment
+and command plan. A local hint alone grants nothing. Revalidate the journal at batch exit.
+Report currentProofs separately with zero new processes and no new attempt. Missing context
+runs the check. GENNADY_FORCE_RECHECK=1 requests a fresh execution.
+
+The read-only --batch <pairs> --impact view compares the working tree with the last successful
+recheck of that selection. Paths are repo-relative. A test header may declare @tests: path
+and a module may list paths in @consumers. TEST_COVERAGE joins scenarios and concrete tests.
+Do not execute commands parsed from a ticket. Report unlinked paths. This advisory view
+cannot authorize skipping required gates. Local metadata only accelerates change reporting.
+
+## Managed synchronous scratch
+
+On macOS, a parent `sdd-verify` CLI invocation owns one registered private scratch for its phases,
+waves and fallback. `GENNADY_SDD_SCRATCH` is available to synchronous consumers only. It is not a
+general temporary directory or a shared Cargo, SwiftPM or Clang cache. Existing project and user
+paths remain external. The runner registers local child process groups before relying on their
+completion, and conservatively retains a resource if ownership, group liveness, open-file inspection
+or cleanup is uncertain. A retained cleanup is reported separately from the Verify result and makes
+an otherwise successful CLI invocation nonzero. Other platforms do not allocate managed scratch.
+
+`sdd-artifacts status --json` is read-only. `sdd-artifacts run --disposable-cargo -- cargo ...` is an
+explicit, synchronous, direct-argv external adapter. It uses a disposable Cargo target only when
+`CARGO_TARGET_DIR` is absent; an inherited target stays external. SwiftPM and Clang caches remain
+external because their output can contain symbolic links. This mechanism never reuses Verify PASS.
 
 ## 8. Open Risks
 
@@ -671,3 +711,23 @@ receipt validation.
 - **Provides to:** `gennady.ts`; вызывается из `phase-execution-protocol` (STEP_5), `reconcile` (STEP_7)
 
 <!--/SECTION:INTER_MODULE_DEPENDENCIES-->
+
+## Ordered failure and operator-controlled beta
+
+Single, batch and batch recheck emit bounded, one-line JSON progress on stderr before phase and step execution and after each observed outcome. Only terminal COMPLETE, an exit code of zero and the final current-proof audit establish success. A plan, progress, provisional phase output or prior proof alone cannot confirm a run. STEP_START.stepIndex is the one-based step invocation ordinal within the executing plan. No command arguments, raw diagnostics or ticket paths belong in live events.
+
+The first failed step stops even independent successors. The first rejection, operator approval gate, exception or cancellation stops later phases. Each member of an admitted wave must terminate in the journal. A failed wave yields no partial PASS. Preview is read-only and a failed preview starts no phases. Summaries distinguish requested, attempted, notStarted and confirmed. STOP carries a bounded reason, action STOP and exit code. SIGINT returns 130 and SIGTERM 143. Invalid invocation returns 4. A failed recheck never retries or promotes its baseline.
+
+The operator may set GENNADY_SDD_BETA=1 for the installed CLI. Use the exact authorized sdd-verify --task ... --phase ... or sdd-verify --batch ... --recheck once. A tester reports known command, job ID, last event and log reference on STOP, failed command, approval request, timeout or absent result. Await notification or one blocking job_output(wait=true) only. No self-diagnosis, polling, automatic retry, rollback, bypass, self-approval, commit or delegation. Only the operator may authorize a new run. A developer outside this mode may repair an identified product defect within declared scope. An uncertain tool failure requires an operator decision. This role is a CLI guardrail, not an OS sandbox.
+
+### Explicit local completion
+
+Only an explicit `--batch <pairs> --recheck --commit <message>` requests a local commit.
+Start at the repository root with staged work on a branch and no other changes.
+Confirm every requested phase. Reject a changed branch, HEAD, index, unrelated edits,
+or removal of prior journal entries. Stage only newly recorded ticket evidence and run
+Git commit with its normal hooks once. A failed hook stops the operation. Do not retry.
+The append-only JSONL under Git's gennady/runs records phase and step events, elapsed
+time, reuse and final commit identity without raw command output. It is diagnostic only.
+GENNADY_REPEATABLE_STEPS is a comma-separated project opt-in for deterministic local
+observations with identical ordered inputs in one batch. Never share repairs.

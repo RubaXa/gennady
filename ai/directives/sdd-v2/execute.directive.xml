@@ -1,9 +1,6 @@
 <SddExecute keywords="sdd, execute, ticket, phase, worker, audit" type="directive" ver="2.3">
   <Mission>
-    Execute operator-approved tickets from ticket, Execution Log, Git, and current tool output. Resolve the queue mechanically, dispatch
-    bounded phase workers, record plan-versus-fact in each ticket's Execution Log, run real declared
-    gates, then fresh audit and code-review. Never use a persistent SDD session, worker checkpoint
-    JSON, retained worker identity, or scaffold-plan state.
+    Execute approved tickets in queue order using bounded workers. Record plan versus fact in each Execution Log. Verify, audit and review from the ticket, Execution Log, Git, and current tool output. Never persist sessions, worker identity, checkpoints or scaffold state.
   </Mission>
 
   <BeliefState>
@@ -134,7 +131,8 @@
     again automatically; a review/audit verdict never authorizes another round by itself.</Axiom>
     <Axiom id="AX_TASK_RESOLUTION">
       Resolve each affected file with `npx gennady orient --file <repo-relative-path> --json` before
-      classification. It separates one `semantic-owner` (`@spec`) from `planned`/`active`/`blocked`/`history`
+      classification. For multiple files, repeat `--file` in one call on a stable tree. Check the ordered
+      JSON array against every requested path and rerun after edits. Each document separates one `semantic-owner` (`@spec`) from `planned`/`active`/`blocked`/`history`
       ticket relations. Continue or recover a ticket only from one unambiguous `active` relation whose
       state policy permits it; `history` explains prior work but never authorizes automatic reopen. With
       no active relation, route through the semantic-owner spec to select, create, or recover work;
@@ -240,6 +238,7 @@
     </Contract>
   </Contracts>
 
+  <BetaBoundary>GENNADY_SDD_BETA=1 or assigned tester overrides all recovery rules. Run only the authorized installed command once. Await notification or job_output(wait=true). On failure, cancellation, timeout, uncertainty or approval request STOP. Report command, job ID, event, expectation and log if known. Never poll, sleep, retry, diagnose, delegate, change tools, permissions or evidence. Require exit 0 and COMPLETE, plus DONE for --commit. Report and stop. Only operator authorizes reruns. Developers escalate tool failures too.</BetaBoundary>
   <HaltConditions>
     | ID | Trigger |
     |---|---|
@@ -259,47 +258,27 @@
         Resolve the operator selector with exact tool output, not repository archaeology.
         <ToolCall owner="this-step" result="executionMap">npx gennady sdd-task</ToolCall>
 
-        Consume `executionMap`. Empty payload: show pickable Task-ID/path rows and wait. `next`/`pick`: proceed only when the
-        map identifies exactly one pickable ticket; otherwise ask for explicit selection, stopping with `H_AMBIGUOUS_TASK` when no intended set can be identified. A concrete
-        Task-ID resolves only that ticket. `all`/`batch`/`queue` uses every pickable ticket in DAG
-        order per `AX_EXECUTION_ORDER`. Per `AX_TASK_PARALLEL`, parallelize only tickets with disjoint
-        target files and no dependency relation; otherwise serialize.
+        Consume `executionMap`. Empty selector: show pickable Task-ID/path rows and wait. For next/pick require one pickable ticket, otherwise clarify or H_AMBIGUOUS_TASK. Exact IDs select only themselves. For all/batch/queue execute pickable tickets in DAG order (AX_EXECUTION_ORDER). AX_TASK_PARALLEL permits only independent tickets with disjoint targets.
       </Action>
     </Step>
 
     <Step id="STEP_1_CONTEXT">
       <Goal>Reconstruct exact current task state.</Goal>
       <Action>
-        For each selected ticket call the canonical resolver and consume its exact paths, phase state,
-        spec references, dependency state, and verification declarations.
+        Resolve each selected ticket.
         <ToolCall owner="this-step" result="taskMap">npx gennady sdd-task &lt;ticket&gt;</ToolCall>
 
-        Consume `taskMap`; read only the ticket, referenced spec anchors, declared rules, current
-        Execution Log, and relevant Git diff/status. Require a well-formed `approved` approval #2 marker in the owning task index listing the selected ticket: mechanics check shape and
-        membership, semantic judgment checks staleness over current artifacts and Git evidence —
-        never a content hash. Missing, malformed, or stale approval stops with `H_TICKET_NOT_APPROVED`.
-        A completed phase is trusted only when its Execution Log fact and repository evidence agree;
-        resume from the first incomplete/invalid phase. Do not infer progress from agent memory or
-        hidden scratch state (`AX_STATELESS_FLOW`). The ticket/index ownership boundary remains
-        authoritative per `AX_OWNER`. For each existing Target File/Deleted File in `taskMap`, call
-        ownershipQuery and consume the shared relation model per `AX_TASK_RESOLUTION`: the selected
-        ticket must be the applicable `planned` or `active` relation (a `blocked` relation follows its
-        state policy; `history` alone never authorizes dispatch or automatic reopen), and the resolved
-        semantic-owner must match the ticket's referenced spec before a worker receives the target.
+        Consume `taskMap`, ticket, referenced spec anchors, declared rules, Execution Log and relevant Git evidence. Require current approval #2 marker in the owning task index (approved, selected ticket). Check structure and membership mechanically, freshness semantically, never by hash. Otherwise H_TICKET_NOT_APPROVED. Trust only phases confirmed by both log and repository. Resume at first incomplete or invalid phase (AX_STATELESS_FLOW, AX_OWNER).
+        For every existing Target File or Deleted File, verify ownershipQuery (AX_TASK_RESOLUTION) before dispatch. Require planned or active relation to selected ticket and matching semantic-owner spec. Respect blocked policy. History cannot authorize dispatch or reopen.
         <ToolCall owner="this-step" result="ownershipQuery">npx gennady orient --file &lt;existing-target&gt; --json</ToolCall>
-        Inputs &lt;existing-target&gt;: one exact existing target from taskMap. Use ownershipQuery.
+        Inputs &lt;existing-target&gt;: one exact existing target from taskMap. Repeat --file for multiple existing targets in one call. Use each ownershipQuery document.
       </Action>
     </Step>
 
     <Step id="STEP_2_PLAN">
       <Goal>Check phase coherence and expose the immediate plan.</Goal>
       <Action>
-        Mentally simulate declared phases against dependencies, targets, requirements, and
-        verification commands: providers precede consumers, every phase has an observable completion
-        condition. A supported means-only target/edge correction follows the checked replan transition
-        in STEP_3_DISPATCH before dispatch — not automatically a new product approval; a conflict
-        with the approved goal/acceptance follows its typed boundary. Never invent a replacement
-        ticket in JSON. Show the concise phase sequence and start.
+        Check requirements, targets, provider order and observable phase exits. Route technical corrections through STEP_3_DISPATCH replan and acceptance conflicts through their typed boundary. Never invent JSON tickets. Show phase sequence and start.
       </Action>
     </Step>
 
@@ -313,6 +292,8 @@
         summarize, retype, or omit its lifecycle manifest and worker contract. The worker edits only declared targets, runs the phase's real
         verification, and returns a typed handoff. Apart from runner-owned attempt evidence from `sdd-verify`, it never manually edits the ticket; its only other lifecycle calls are the ticket/phase's CLI-owned `sdd-log line | blocker | resolved | decision` — file-backed text,
         no completion, verdict, audit/review receipt, new targets or authority.
+
+        Before repeating local tests use `sdd-verify --batch &lt;pairs&gt; --impact`. Start with linked tests, broaden on missing links, baseline or toolchain changes. Skip unchanged local probes. Never bypass final gates or auto-retry failures.
 
         Evaluate the typed handoff per `AX_HANDOFF_TYPED` against repository evidence. Per
         `AX_HALT_VS_FAIL_DISTINCTION`, a recoverable technical failure earns one new concrete

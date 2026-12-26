@@ -40,7 +40,8 @@
 | sdd-check         | [cmd/sdd-check/](cmd/sdd-check/)                 | SDD checks; --all --authoring permits pending headers; --coverage is not Verify evidence         |
 | sdd-extract       | [cmd/sdd-extract/](cmd/sdd-extract/)             | Извлечение одной anchored-секции SDD-артефакта                                                   |
 | sdd-new           | [cmd/sdd-new/](cmd/sdd-new/)                     | Scaffold одного SDD v2 артефакта                                                                 |
-| sdd-verify        | [cmd/sdd-verify/](cmd/sdd-verify/)               | SDD task/phase facade and ordered batch over universal Verify                                    |
+| sdd-verify        | [cmd/sdd-verify/](cmd/sdd-verify/)               | Live phase/batch progress, STOP on first failure, operator-controlled beta                       |
+| sdd-artifacts     | [cmd/sdd-artifacts/](cmd/sdd-artifacts/)         | Read-only resource status and explicit synchronous disposable subprocess adapter                 |
 | verify            | [cmd/verify/](cmd/verify/)                       | SDD-agnostic unified phase runner; `--plan` strictly read-only                                   |
 | rules             | [cmd/rules/](cmd/rules/)                         | Read-only embedded rule inventory/detail and explicit-scope resolver                             |
 | sdd-log           | [cmd/sdd-log/](cmd/sdd-log/)                     | V2 lifecycle, canonical ticket/module proposals + bounded technical replan; history read-only    |

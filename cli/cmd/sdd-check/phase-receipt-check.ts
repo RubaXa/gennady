@@ -6,9 +6,13 @@ import { relative } from 'node:path';
 import { extractSection } from '../../../shared/sdd/section.ts';
 import { parsePhaseReceipts } from '../../../shared/sdd/phase-receipt.ts';
 import { parsePhasesOverview } from '../../../shared/sdd/ticket.ts';
-import { validateCurrentSddPhaseAttempt } from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
-import type { Finding } from '../../../shared/sdd/check.ts';
+import {
+  inspectSddTicketAttempts,
+  type validateCurrentSddPhaseAttempt,
+} from '../../../shared/sdd/verify/sdd-attempt-journal.ts';
+import { checkTicket, type Finding } from '../../../shared/sdd/check.ts';
 import { PHASE_RECEIPTS_SCHEMA_MARKER as SCHEMA_MARKER } from '../../../shared/sdd/execution-log.ts';
+import type { FlowVersion } from '../../../shared/sdd/flow.ts';
 import { phaseReceiptIssue } from '../sdd-verify/phase-receipt-validation.ts';
 
 function finding(file: string, code: string, message: string): Finding {
@@ -33,12 +37,65 @@ function receiptIssueFinding(file: string, phase: string, issue: string): Findin
   return finding(file, 'SDD_PHASE_RECEIPT_INVALID', `Phase ${phase}: ${issue}.`);
 }
 
+/**
+ * @purpose Derive log warnings and receipt errors from one current proof per ticket phase.
+ * @invariant One synchronous ticket audit owns the evidence. Verify, mutations, other tickets
+ *   and later calls always take fresh observations. Each phase has its own dependency scope.
+ * @param file Finding display path.
+ * @param ticketPath Canonical ticket path.
+ * @param content Inspected ticket bytes.
+ * @param root Project root.
+ * @param flow Ticket generation.
+ * @param [authoring] Draft mode has no completion receipt gate.
+ * @returns Structural findings followed by receipt findings, in original order.
+ */
+export function checkTicketWithReceipts(
+  file: string,
+  ticketPath: string,
+  content: string,
+  root: string,
+  flow: FlowVersion,
+  authoring = false
+): Finding[] {
+  const inspect = inspectSddTicketAttempts(root, ticketPath);
+  const proofs = new Map<string, ReturnType<typeof validateCurrentSddPhaseAttempt>>();
+  const proofFor = (phase: string) => {
+    const previous = proofs.get(phase);
+    if (previous) return previous;
+    const proof = inspect(phase);
+    proofs.set(phase, proof);
+    return proof;
+  };
+  const findings = checkTicket(file, content, flow, (phase) => {
+    const proof = proofFor(phase);
+    return proof.ok ? null : proof.issue;
+  });
+  if (!authoring) findings.push(...receiptFindings(file, ticketPath, content, root, proofFor));
+  return findings;
+}
+
 /** @purpose Reject completed phases whose CLI-owned proof is absent, incomplete, or stale. | @param file Finding display path. | @param ticketPath Actual ticket path. | @param content Full ticket content. | @param root Project root. | @returns Receipt findings. */
 export function checkPhaseReceipts(
   file: string,
   ticketPath: string,
   content: string,
   root: string
+): Finding[] {
+  return receiptFindings(
+    file,
+    ticketPath,
+    content,
+    root,
+    inspectSddTicketAttempts(root, ticketPath)
+  );
+}
+
+function receiptFindings(
+  file: string,
+  ticketPath: string,
+  content: string,
+  root: string,
+  proofFor: (phase: string) => ReturnType<typeof validateCurrentSddPhaseAttempt>
 ): Finding[] {
   const parsed = parsePhaseReceipts(content);
   if (!parsed.ok)
@@ -61,7 +118,7 @@ export function checkPhaseReceipts(
     if (!phase.status.includes('[x]')) continue;
     if (!schemaAware && !receipts.has(phase.id)) continue;
     if (!receipts.has(phase.id)) {
-      const attempt = validateCurrentSddPhaseAttempt(root, ticketPath, phase.id);
+      const attempt = proofFor(phase.id);
       if (!attempt.ok) {
         const stale = /stale after/.test(attempt.issue);
         const nonPass = /latest Verify attempt is .*not PASS/.test(attempt.issue);

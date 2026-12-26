@@ -10,7 +10,8 @@
 // Delegated approvals never disable independent review, audit, BDD, coverage, pre-commit or DoD.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { extractSection } from './section.ts';
 import { nextMarkdownFence, type MarkdownFence } from './markdown-fence.ts';
@@ -25,7 +26,7 @@ export const DELEGATION_FILE = 'specs/DELEGATION.md';
 export type DelegationRecord = {
   /** @purpose Delegation-ID token referenced by delegated approval markers. */
   readonly id: string;
-  /** @purpose Project path the delegation is bound to (must resolve to this repository root). */
+  /** @purpose Canonical project root or the primary checkout that registered this linked worktree. */
   readonly project: string;
   /** @purpose Raw Status field value. */
   readonly statusRaw: string;
@@ -72,6 +73,7 @@ type DelegatedDecision = {
   readonly basis: string;
   readonly artifacts: readonly string[];
   readonly commit: string | null;
+  readonly snapshot: string | null;
   readonly raw: string;
 };
 
@@ -340,6 +342,7 @@ function parseDelegatedDecision(
   let basis = '';
   let artifactsText = '';
   let commit: string | null = null;
+  let snapshot: string | null = null;
   for (const part of parts) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(part)) {
       date = part;
@@ -349,7 +352,11 @@ function parseDelegatedDecision(
     if (!kv) continue;
     const key = kv[1]!.trim().toLowerCase();
     const rawValue = kv[2]!.trim();
-    if (key === 'basis') basis = rawValue;
+    if (key === 'snapshot') {
+      if (snapshot !== null || !/^(?:[0-9a-f]{64}|staged)$/.test(rawValue))
+        return { ok: false, detail: 'invalid or duplicate delegated snapshot' };
+      snapshot = rawValue;
+    } else if (key === 'basis') basis = rawValue;
     else if (key === 'artifacts' || key === 'артефакты') artifactsText = rawValue;
     else if (key === 'commit') commit = /^[0-9a-f]{7,40}$/i.test(rawValue) ? rawValue : null;
   }
@@ -366,6 +373,8 @@ function parseDelegatedDecision(
       /@\s*([0-9a-f]{7,40})\b/.exec(body) ?? /\bcommit\s*[:=]\s*([0-9a-f]{7,40})\b/i.exec(body);
     commit = at?.[1] ?? null;
   }
+  if (snapshot !== null && (commit !== null || parts.some((part) => /^commit\s*:/i.test(part))))
+    return { ok: false, detail: 'use either a delegated snapshot or a commit, never both' };
   if (!basis)
     return {
       ok: false,
@@ -377,7 +386,10 @@ function parseDelegatedDecision(
       ok: false,
       detail: 'delegated decision must list the reviewed artifacts (`artifacts: `path`, ...`)',
     };
-  return { ok: true, decision: { id, date, basis, artifacts, commit, raw: value.trim() } };
+  return {
+    ok: true,
+    decision: { id, date, basis, artifacts, commit, snapshot, raw: value.trim() },
+  };
 }
 
 function parseDecision(value: string | undefined): DecisionParse {
@@ -634,6 +646,60 @@ function normalizedArtifact(path: string, content: string): string {
   return content;
 }
 
+// Share canonical rows only inside the supplied delegation snapshot. Always reopen the file,
+// prove its path and compare exact bytes before reuse, including same-size and preserved-time edits.
+const reviewedRows = new WeakMap<DelegationState, Map<string, { source: Buffer; row: string }>>();
+/**
+ * @purpose Reproduce the installed sdd-review-r1 binding over the grant, reviewed fields and exact artifact set.
+ * @param context Live checkout and approved file.
+ * @param section Approval with its ordered, original fields.
+ * @param paths Reviewed paths after the normal scope and membership gates.
+ * @returns Lower-case SHA-256. A placeholder alone can never authorize execution.
+ */
+function reviewSnapshot(
+  context: ApprovalContext,
+  section: ApprovalSection,
+  paths: readonly string[]
+): string {
+  const folder = realpathSync(context.root);
+  const rows =
+    reviewedRows.get(context.delegation) ?? new Map<string, { source: Buffer; row: string }>();
+  reviewedRows.set(context.delegation, rows);
+  const fields = section.fields.map(({ name, value }) => [
+    name,
+    /^Operator decision$/i.test(name)
+      ? value.replace(/snapshot: (?:staged|[a-f0-9]{64})(?=;|\))/, 'snapshot: staged')
+      : value,
+  ]);
+  const hash = createHash('sha256').update(
+    JSON.stringify(['sdd-review-r1', context.artifact, section.kind, fields])
+  );
+  for (const path of [...new Set([...paths, DELEGATION_FILE])].sort()) {
+    const absolute = resolve(folder, path);
+    if (
+      !/^[a-zA-Z0-9_./-]+$/.test(path) ||
+      path.split('/').some((segment) => segment.toLowerCase() === '.git') ||
+      repoRelative(folder, path) !== path ||
+      !lstatSync(absolute).isFile() ||
+      realpathSync(absolute) !== absolute
+    )
+      throw new Error('unsafe snapshot path');
+    const bytes = readFileSync(absolute);
+    const current = rows.get(path);
+    if (current?.source.equals(bytes)) {
+      hash.update(current.row);
+      continue;
+    }
+    const text = bytes.toString('utf8');
+    if (!Buffer.from(text, 'utf8').equals(bytes))
+      throw new Error('reviewed artifact is not valid UTF-8: ' + path);
+    const row = JSON.stringify([path, normalizedArtifact(path, text)]);
+    rows.set(path, { source: bytes, row });
+    hash.update(row);
+  }
+  return hash.digest('hex');
+}
+
 function showAtCommit(root: string, commit: string, path: string): string | null {
   const shown = gitText(root, ['show', `${commit}:${path}`]);
   return shown.ok ? shown.text : null;
@@ -647,6 +713,97 @@ type ApprovalContext = {
   readonly delegation: DelegationState;
   readonly ticketCorpus?: () => readonly { file: string; content: string }[];
 };
+
+/**
+ * @purpose Prove a linked checkout using Git's reciprocal worktree registration.
+ * @param root Canonical execution checkout.
+ * @param primary Canonical operator-declared primary checkout.
+ * @returns True only for a live bidirectional registration under the primary Git directory.
+ * @invariant The primary backlink must name this exact Git file. Copied pointers, matching
+ *   remotes and inherited Git variables cannot establish registration.
+ */
+function registeredLinkedCheckout(root: string, primary: string): boolean {
+  const common = resolve(primary, '.git');
+  const pointer = resolve(root, '.git');
+  if (!lstatSync(common).isDirectory() || !lstatSync(pointer).isFile()) return false;
+  const gitdir = /^gitdir: ([^\0\r\n]+)\r?\n?$/.exec(readFileSync(pointer, 'utf8'))?.[1];
+  if (!gitdir) return false;
+  const admin = resolve(root, gitdir);
+  if (
+    !lstatSync(resolve(common, 'worktrees')).isDirectory() ||
+    !lstatSync(resolve(admin, 'HEAD')).isFile()
+  )
+    return false;
+  if (
+    dirname(admin) !== resolve(common, 'worktrees') ||
+    !lstatSync(admin).isDirectory() ||
+    realpathSync(admin) !== admin
+  )
+    return false;
+  const backlink = resolve(admin, 'gitdir');
+  const shared = resolve(admin, 'commondir');
+  if (!lstatSync(backlink).isFile() || !lstatSync(shared).isFile()) return false;
+  const registered = readFileSync(backlink, 'utf8').replace(/\r?\n$/, '');
+  const commonPath = readFileSync(shared, 'utf8').replace(/\r?\n$/, '');
+  return (
+    !!registered &&
+    !!commonPath &&
+    realpathSync(resolve(admin, registered)) === pointer &&
+    realpathSync(resolve(admin, commonPath)) === common
+  );
+}
+
+/**
+ * @purpose Require an identical live grant in the primary project and the linked checkout.
+ * @param root Executing checkout.
+ * @param record Existing parsed grant.
+ * @param now Clock used to evaluate both grants.
+ * @returns A refusal or null if the delegation's project binding holds.
+ */
+function projectBindingIssue(root: string, record: DelegationRecord, now: Date): string | null {
+  const mismatch = `delegation ${record.id} Project ${JSON.stringify(record.project)} does not match this repository root ${JSON.stringify(root)}`;
+  try {
+    const current = realpathSync(root);
+    const project = realpathSync(resolve(root, record.project));
+    if (current === project) {
+      // Rewriting Project to the linked checkout itself cannot bypass the primary record.
+      const dotGit = resolve(current, '.git');
+      if (
+        existsSync(dotGit) &&
+        lstatSync(dotGit).isFile() &&
+        /(?:^|[/\\])worktrees[/\\][^/\\\r\n]+\r?\n?$/.test(readFileSync(dotGit, 'utf8'))
+      )
+        return mismatch;
+      return null;
+    }
+    if (!isAbsolute(record.project) || !registeredLinkedCheckout(current, project)) return mismatch;
+    const localPath = resolve(current, DELEGATION_FILE);
+    const mainPath = resolve(project, DELEGATION_FILE);
+    const changed = `delegation ${record.id} is missing, revoked or changed in the primary checkout; the linked worktree cannot authorize it`;
+    if (
+      realpathSync(localPath) !== localPath ||
+      realpathSync(mainPath) !== mainPath ||
+      !lstatSync(localPath).isFile() ||
+      !lstatSync(mainPath).isFile()
+    )
+      return changed;
+    const local = readFileSync(localPath);
+    if (!local.equals(readFileSync(mainPath))) return changed;
+    const authority = parseDelegationBlocks(local.toString('utf8'), now);
+    const matching = authority.records.filter((row) => row.id === record.id);
+    const active = matching[0];
+    if (
+      authority.issues.length ||
+      matching.length !== 1 ||
+      active?.state !== 'active' ||
+      JSON.stringify(active) !== JSON.stringify(record)
+    )
+      return changed;
+    return null;
+  } catch {
+    return mismatch;
+  }
+}
 
 function delegateErrors(
   context: ApprovalContext,
@@ -669,17 +826,8 @@ function delegateErrors(
     errors.push(
       `delegated approval references inactive delegation ${record.id}: ${record.stateDetail}`
     );
-  const project = resolve(root, record.project);
-  let projectOk = false;
-  try {
-    projectOk = realpathSync(project) === realpathSync(root);
-  } catch {
-    projectOk = false;
-  }
-  if (!projectOk)
-    errors.push(
-      `delegation ${record.id} Project ${JSON.stringify(record.project)} does not match this repository root ${JSON.stringify(realpathSync(root))}`
-    );
+  const bindingIssue = projectBindingIssue(root, record, context.now);
+  if (bindingIssue) return { errors: [...errors, bindingIssue], effective: false };
   const self = artifact;
   const scopeDir = artifact.includes('/') ? artifact.slice(0, artifact.lastIndexOf('/')) : '';
   // Module specs may be named briefly in a Reviewed set (`facts`); resolve the exact path from the
@@ -760,7 +908,27 @@ function delegateErrors(
     errors.push(
       'delegated approval requires `Status: approved` (pending review is not an approval)'
     );
-  if (statusApproved && reviewStrict) {
+  if (statusApproved && reviewStrict && result.snapshot !== null) {
+    if (result.snapshot === 'staged') {
+      errors.push(
+        'unbound delegated snapshot: return to the operator for independent review and binding'
+      );
+    } else if (errors.length === 0) {
+      try {
+        const actual = reviewSnapshot(context, section, [
+          ...allReviewed,
+          ...reviewedSet,
+          ...reviewedTickets,
+        ]);
+        if (actual !== result.snapshot)
+          errors.push(
+            'delegated approval is stale: reviewed snapshot changed; re-review the affected set'
+          );
+      } catch {
+        errors.push('delegated approval has an unreadable or unsafe reviewed snapshot');
+      }
+    }
+  } else if (statusApproved && reviewStrict) {
     // Bind the reviewed artifacts to the commit whose content was reviewed. The approval-only field
     // edits are normalized away; any semantic edit after that commit invalidates the delegated decision.
     const commit =
@@ -949,8 +1117,28 @@ export function validateApprovalMarkers(
   content: string,
   options: { readonly now?: Date; readonly delegation?: DelegationState } = {}
 ): Finding[] {
+  return evaluateMarkers(root, artifact, content, options).findings;
+}
+
+/**
+ * @purpose Evaluate each marker exactly once for findings and the terminal dispatch gate.
+ * @param root Executing checkout.
+ * @param artifact Relative artifact name.
+ * @param content Current markdown.
+ * @param options Clock and preloaded grant.
+ * @param [latestKind] Latest section kind needed for dispatch.
+ * @returns Every finding and the last outcome of that kind.
+ */
+function evaluateMarkers(
+  root: string,
+  artifact: string,
+  content: string,
+  options: { readonly now?: Date; readonly delegation?: DelegationState },
+  latestKind?: 1 | 2
+): { findings: Finding[]; latest: ApprovalOutcome | null } {
   const sections = approvalSections(content);
-  if (sections.length === 0) return [];
+  let latest: ApprovalOutcome | null = null;
+  if (sections.length === 0) return { findings: [], latest };
   const now = options.now ?? new Date();
   const delegation = options.delegation ?? loadDelegation(root, { now });
   const kind = artifactKindOf(artifact);
@@ -966,6 +1154,7 @@ export function validateApprovalMarkers(
   const findings: Finding[] = [];
   for (const section of sections) {
     const outcome = evaluateApprovalSection(context, section, kind);
+    if (section.kind === latestKind) latest = outcome;
     for (const reason of outcome.reasons) {
       findings.push({
         severity: 'error',
@@ -979,7 +1168,7 @@ export function validateApprovalMarkers(
       });
     }
   }
-  return findings;
+  return { findings, latest };
 }
 
 /**
@@ -1001,30 +1190,6 @@ export function validateDelegationRecord(
     file: DELEGATION_FILE,
     message: issue,
   }));
-}
-
-/** @purpose Latest approval marker of one kind in an artifact, if any. */
-function latestApproval(
-  root: string,
-  artifact: string,
-  content: string,
-  kind: 1 | 2,
-  options: { readonly now?: Date; readonly delegation?: DelegationState } = {}
-): { outcome: ApprovalOutcome; section: ApprovalSection } | null {
-  const sections = approvalSections(content).filter((section) => section.kind === kind);
-  if (sections.length === 0) return null;
-  const section = sections[sections.length - 1]!;
-  const now = options.now ?? new Date();
-  const delegation = options.delegation ?? loadDelegation(root, { now });
-  const context: ApprovalContext = {
-    root,
-    artifact,
-    content,
-    now,
-    delegation,
-    ticketCorpus: () => ticketCorpusFor(root),
-  };
-  return { outcome: evaluateApprovalSection(context, section, artifactKindOf(artifact)), section };
 }
 
 /** @purpose Tracker indexes that may hold Approval #2 for a ticket: its scope/module indexes, narrowest first. */
@@ -1083,17 +1248,18 @@ export function approvalExecutionIssue(
     } catch {
       continue;
     }
-    const findings = validateApprovalMarkers(root, entry.rel, content, { now, delegation });
+    const { findings, latest } = evaluateMarkers(
+      root,
+      entry.rel,
+      content,
+      { now, delegation },
+      entry.kind
+    );
     if (findings.length > 0)
       return `approval is not valid for ${entry.rel}: ${findings.map((finding) => finding.message).join('; ')}`;
-    const latest = latestApproval(root, entry.rel, content, entry.kind, { now, delegation });
     if (latest === null) continue;
-    if (
-      latest.outcome.state !== 'manual-approved' &&
-      latest.outcome.state !== 'delegated-approved'
-    ) {
-      const reasons =
-        latest.outcome.reasons.length > 0 ? ` (${latest.outcome.reasons.join('; ')})` : '';
+    if (latest.state !== 'manual-approved' && latest.state !== 'delegated-approved') {
+      const reasons = latest.reasons.length > 0 ? ` (${latest.reasons.join('; ')})` : '';
       return `Approval #${entry.kind} in ${entry.rel} is not effective${reasons}; complete the independent review and operator/delegated approval, or return to the operator`;
     }
   }

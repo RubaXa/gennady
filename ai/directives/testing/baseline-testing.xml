@@ -40,6 +40,22 @@
       test that provokes it and asserts the specific error. Untested error handling is unverified
       error handling.
     </Axiom>
+
+    <Axiom id="AX_TEST_SOURCE_LINK">
+      During test authoring, tie the scenario in TEST_COVERAGE to an exact repo-relative test file.
+      For a file-level dependency the runner cannot infer, use a test header comment in the
+      native syntax, e.g. @tests: src/parser.rs, src/token.rs. Use exact repo-relative file paths
+      in @consumers for transitive links. Never treat an unresolved consumer or an empty match
+      as evidence that no tests are needed. Reuse existing coverage rows and helpers.
+    </Axiom>
+    <Axiom id="AX_REUSE_TEST_STEPS">
+      Before adding a test, inspect the nearest suite, shared support, fixture builders and
+      existing arrange, act and assert steps. Search by behavior and inputs before creating a helper.
+      Reuse matching steps. If a required reusable operation is missing, add a named step to
+      the nearest shared test support. Keep inputs and expected outcomes visible in the scenario.
+      Do not copy setup loops or launch a second harness for the same operation. Keep independent
+      oracles separate from production logic. Check for duplicate setup in the final diff review.
+    </Axiom>
   </BeliefState>
 
   <AntiPatterns>
