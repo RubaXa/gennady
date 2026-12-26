@@ -2,6 +2,7 @@
 // @spec: CLI-SDD-CHECK
 // @consumers: gennady.ts
 
+import { swiftCases } from '../../../shared/sdd/swift-cases.ts';
 import { readFileSync, readdirSync, existsSync, lstatSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, isAbsolute, join, resolve, relative, dirname, sep } from 'node:path';
@@ -137,7 +138,6 @@ import {
   isSddSourceFile,
   isSddTestFile,
   SDD_SOURCE_EXTENSIONS,
-  sourceEvidenceLevel,
 } from '../../../shared/sdd/source-extensions.ts';
 
 const SKIP_DIRS = new Set([
@@ -581,12 +581,7 @@ function getTestCaseNames(absPath: string): string[] {
   } catch {
     // fall through with empty content
   }
-  const names = extractTestCaseNames(content);
-  if (sourceEvidenceLevel(absPath) === 'approximate' && absPath.endsWith('.swift')) {
-    for (const match of content.matchAll(/^\s*func\s+(test[A-Za-z0-9_]+)\s*\(/gm)) {
-      if (match[1]) names.push(match[1]);
-    }
-  }
+  const names = absPath.endsWith('.swift') ? swiftCases(content) : extractTestCaseNames(content);
   if (absPath.endsWith('.rs')) names.push(...extractRustTestCaseNames(content));
   testCaseNamesCache.set(absPath, names);
   return names;
