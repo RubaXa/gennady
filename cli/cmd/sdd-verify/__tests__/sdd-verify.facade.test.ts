@@ -252,6 +252,28 @@ describe('runSddVerifyFacade RuleSnapshot integration', () => {
     }
   });
 
+  it('observes space without allocating or deleting scratch by default', () => {
+    const { root, cleanup } = fixture();
+    const before = process.env.GENNADY_SDD_MANAGE_SCRATCH;
+    delete process.env.GENNADY_SDD_MANAGE_SCRATCH;
+    try {
+      const marker = join(root, 'untouched.txt');
+      writeFileSync(marker, 'keep');
+      const run = runCli(
+        ['sdd-verify', '--task', 'specs/app/app.task.APP-rules.md', '--phase', 'P1'],
+        root
+      );
+      assert.equal(run.exitCode, 0, run.stderr);
+      const report = JSON.parse(run.stderr.match(/\[sdd-artifacts\] (\{[^\n]+\})/)![1]!);
+      assert.equal(report.state, 'observation-only');
+      assert.equal(report.managedResources, 0);
+      assert.equal(readFileSync(marker, 'utf8'), 'keep');
+    } finally {
+      if (before !== undefined) process.env.GENNADY_SDD_MANAGE_SCRATCH = before;
+      cleanup();
+    }
+  });
+
   for (const [childCode, expectedExit] of [
     [0, 0],
     [7, 1],
@@ -303,6 +325,7 @@ describe('runSddVerifyFacade RuleSnapshot integration', () => {
             env: {
               ...process.env,
               GENNADY_TEST_NOTIFY: notice,
+              GENNADY_SDD_MANAGE_SCRATCH: '1',
               GENNADY_TEST_STATUS: String(childCode),
             },
             stdio: ['ignore', 'ignore', 'pipe'],
@@ -346,7 +369,13 @@ describe('runSddVerifyFacade RuleSnapshot integration', () => {
   it(
     'recovers a killed owner only after its worker and detached file holder exit',
     { skip: process.platform !== 'darwin' },
-    async () => {
+    async (t) => {
+      const previous = process.env.GENNADY_SDD_MANAGE_SCRATCH;
+      process.env.GENNADY_SDD_MANAGE_SCRATCH = '1';
+      t.after(() => {
+        if (previous === undefined) delete process.env.GENNADY_SDD_MANAGE_SCRATCH;
+        else process.env.GENNADY_SDD_MANAGE_SCRATCH = previous;
+      });
       const { root, ticket, cleanup } = fixture();
       const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sdd-recovery-control-')));
       const notice = join(outside, 'started');

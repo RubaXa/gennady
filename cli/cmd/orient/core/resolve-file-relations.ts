@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, type Dirent } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import {
   fileRelationTicketFromContent,
-  resolveFileRelations,
+  createFileRelationScan,
 } from '../../../../shared/sdd/file-relations.ts';
 import { collectSpecIdEntries, type SpecIdEntry } from '../../../../shared/sdd/spec-id.ts';
 import { detectFlowVersion, ticketFlowVersion } from '../../../../shared/sdd/flow.ts';
@@ -94,6 +94,8 @@ function ticketCorpus(root: string, entries: readonly SpecIdEntry[]): FileRelati
 
 /** @purpose Invocation-local, read-only ownership corpus reused by multi-file CLI adapters. */
 export type OrientFileRelationsContext = {
+  /** @purpose Per-scan lookup, never persisted across commands. */
+  readonly query: ReturnType<typeof createFileRelationScan>;
   /** @purpose Repository-level flow detected once for this invocation. */
   readonly repositoryFlow: FlowVersion;
   /** @purpose Canonical Spec-ID index collected once from the V2 spec corpus. */
@@ -110,6 +112,7 @@ export type OrientFileRelationsContext = {
 export function prepareOrientFileRelationsContext(root: string): OrientFileRelationsContext {
   const specEntries = collectSpecIdEntries(resolve(root, 'specs'));
   return {
+    query: createFileRelationScan(root),
     repositoryFlow: detectFlowVersion(root),
     specEntries,
     tickets: ticketCorpus(root, specEntries),
@@ -144,7 +147,7 @@ export function resolveOrientFileRelations(
       ? 'v2'
       : 'v1';
   if (flow === 'v1') {
-    const targetProbe = resolveFileRelations({
+    const targetProbe = prepared.query({
       repoRoot: root,
       file: relative(root, file).split(sep).join('/'),
       flow: 'v2',
@@ -160,7 +163,7 @@ export function resolveOrientFileRelations(
       flow = 'v2';
     }
   }
-  return resolveFileRelations({
+  return prepared.query({
     repoRoot: root,
     file: relative(root, file).split(sep).join('/'),
     flow,

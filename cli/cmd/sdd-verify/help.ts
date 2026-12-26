@@ -70,7 +70,7 @@ export function printHelp(): void {
   console.info('');
   console.info('  Whole-project verification is `npx gennady verify --phase full`.');
   console.info(
-    '  macOS synchronous scratch and retained cleanup are reported on stderr; see sdd-artifacts --help.'
+    '  Default: observe space only. Explicit GENNADY_SDD_MANAGE_SCRATCH=1 on macOS creates and cleans a private scratch directory.'
   );
   console.info('');
   console.info(

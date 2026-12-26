@@ -4,6 +4,7 @@
     router writes no artifacts and maintains no persistent session. Durable artifacts and current
     repository state are the only continuation context.
   </Mission>
+  <ParallelTasks>For feature, fix and execution work, use the entry skill's WORKSPACE step once per new task. Reuse an existing task checkout. Keep read-only routing and non-Git projects independent of worktree setup. Check affected specifications during edits. Reserve a repository-wide scan for the final review when required, reusing existing results for identical inputs.</ParallelTasks>
   <BeliefState>
     <Axiom id="AX_OPERATOR_LANGUAGE" cross-cutting="true">
       **Directive text (axioms, halt names, step procedures, contract identifiers, structural

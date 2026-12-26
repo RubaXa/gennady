@@ -472,9 +472,18 @@ async function runProcess(
     try {
       markSddScratchSpawnPending();
       pending = true;
+      const childEnv = { ...process.env, ...env };
+      // Different aliases of one Cargo registry invalidate dependency fingerprints in linked tasks.
+      if (childEnv.CARGO_HOME && path.isAbsolute(childEnv.CARGO_HOME)) {
+        try {
+          childEnv.CARGO_HOME = fs.realpathSync(childEnv.CARGO_HOME);
+        } catch {
+          // Preserve Cargo's own first-use and error handling for an absent or inaccessible home.
+        }
+      }
       child = spawn(argv[0]!, [...argv.slice(1)], {
         cwd,
-        env: env === undefined ? process.env : { ...process.env, ...env },
+        env: childEnv,
         shell: false,
         detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],

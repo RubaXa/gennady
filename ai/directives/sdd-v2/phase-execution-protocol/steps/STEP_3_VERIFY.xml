@@ -6,11 +6,10 @@
         within `AX_PERMITTED_BASH_COMMANDS`. Tests implementing a mandatory requirement include
         its Requirement-ID in the test source. Implement applicable negative/failure cases, not only
         the happy path. Report command, exit status, and concise result without suppressing errors.
-        Managed macOS scratch is synchronous only; preserve the `[sdd-artifacts]` outcome and any
-        retained-resource debt. For disposable Cargo work outside Verify use
-        <ToolLiteral role="example">npx gennady sdd-artifacts run --disposable-cargo -- cargo test --locked</ToolLiteral>; existing targets remain external.
-        Keep SwiftPM scratch and Clang module caches external and reusable; never hand managed scratch
-        to a background process. Inspect <ToolLiteral role="example">npx gennady sdd-artifacts status --json</ToolLiteral> without deleting.
+        Reuse the project's build caches. Before committing, check whether this task left
+        unexpected generated files, temporary copies or duplicate build directories. If something
+        looks excessive, report its path, size and purpose in the normal handoff. Ask before deleting.
+        Do not create an inventory file or require a cleanup command to finish verification.
         A successful CLI-owned receipt is evidence to return, not permission to edit phase status,
         DONE, or Handoff. If the tool rejects the transition, return its exact diagnostic to the
         orchestrator; never inspect Gennady source or bundled chunks to reinterpret it. A stop that

@@ -10,6 +10,9 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info(
+    '  npx gennady sdd-state --prepare-worktree PATH   (from clean main/master, reuse dependencies in a fresh linked checkout on macOS)'
+  );
+  console.info(
     '  npx gennady sdd-state --start|--contract|--scope <manifest.json> <sha256> (clean base or changed files and protected base lines)'
   );
   console.info('  npx gennady sdd-state [project-root]   (root defaults to current directory)');

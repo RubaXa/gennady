@@ -796,6 +796,24 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
     });
   });
 
+  it('accepts a sibling checkout created and advanced during verification', () => {
+    withRepo((root) => {
+      const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel task '));
+      try {
+        const guard = acquire(root);
+        guard.beginStep(step(root, 'observe'));
+        git(root, 'worktree', 'add', '-q', '-b', 'other-task', linked);
+        assert.equal(guard.finishStep('node:format-fix', { succeeded: true }).kind, 'accepted');
+        guard.beginStep(step(root, 'observe'));
+        git(linked, 'commit', '--allow-empty', '-qm', 'parallel task');
+        assert.equal(guard.finishStep('node:format-fix', { succeeded: true }).kind, 'accepted');
+        assert.deepEqual(guard.release(), { kind: 'released' });
+      } finally {
+        fs.rmSync(linked, { recursive: true, force: true });
+      }
+    });
+  });
+
   it('does not attribute a branch created between steps to the next guarded step', () => {
     withRepo((root) => {
       const guard = acquire(root);

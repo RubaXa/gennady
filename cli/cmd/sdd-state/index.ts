@@ -2,7 +2,16 @@
 // @spec: CLI-SDD-STATE
 // @consumers: gennady.ts
 
-if (['--review-patch', '--approvals'].includes(process.argv[3])) {
+if (process.argv[3] === '--prepare-worktree') {
+  try {
+    if (process.argv.length !== 5) throw new Error('Supply one task worktree path');
+    const { prepareWorktree } = await import('./worktree.ts');
+    console.info(JSON.stringify(prepareWorktree(process.cwd(), process.argv[4]!)));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Worktree preparation failed');
+    process.exitCode = 1;
+  }
+} else if (['--review-patch', '--approvals'].includes(process.argv[3])) {
   const { stagedReviewPatch, approvalReport } = await import('../../../shared/sdd/delegation.ts');
   try {
     if (process.argv[3] === '--review-patch')

@@ -403,13 +403,14 @@ function indexPath(root: string): string {
 
 /**
  * @purpose List local refs the active guarded step may have written; remote-tracking refs stay external.
- * @invariant Local refs mutated inside a step window belong to that step; only fetch/push writes
- *   `refs/remotes/**`, which stays external parallel activity.
+ * @invariant Only registered sibling branch tips at the observed oid qualify as parallel writes.
+ * @param root Active checkout, excluded from the sibling set.
  * @param before Refs captured immediately before the step process started.
  * @param after Refs observed when the step finished.
  * @returns Ref names whose local value changed during the step, sorted.
  */
 function attributableStepRefDrift(
+  root: string,
   before: Readonly<Record<string, string>>,
   after: Readonly<Record<string, string>>
 ): readonly string[] {
@@ -419,7 +420,18 @@ function attributableStepRefDrift(
     if (ref.startsWith('refs/remotes/')) continue;
     changed.push(ref);
   }
-  return changed.sort(compareText);
+  if (!changed.some((ref) => ref.startsWith('refs/heads/') && after[ref]))
+    return changed.sort(compareText);
+  const siblings = new Set<string>();
+  for (const record of git(root, ['worktree', 'list', '--porcelain', '-z']).split('\0\0')) {
+    const fields = record.split('\0');
+    const dir = fields[0]?.slice('worktree '.length);
+    const branch = fields.find((field) => field.startsWith('branch refs/heads/'))?.slice(7);
+    if (!dir || !branch || !after[branch] || !fields.includes('HEAD ' + after[branch])) continue;
+    if (fields.some((field) => field.startsWith('prunable')) || !fs.existsSync(dir)) continue;
+    if (fs.realpathSync(dir) !== fs.realpathSync(root)) siblings.add(branch);
+  }
+  return changed.filter((ref) => !siblings.has(ref)).sort(compareText);
 }
 
 /** @purpose Render ignored parallel ref activity as diagnostic context for a fatal HEAD drift. */
@@ -1559,7 +1571,11 @@ export function acquireWorkspaceGuard(
     }
     try {
       if (stepStartRefs !== null && activeStepRefDrift.length > 0) {
-        const unresolved = attributableStepRefDrift(stepStartRefs, repositoryIdentity(root).refs);
+        const unresolved = attributableStepRefDrift(
+          root,
+          stepStartRefs,
+          repositoryIdentity(root).refs
+        );
         if (unresolved.length > 0) {
           return problem(
             'VERIFY_WORKSPACE_REPOSITORY_MUTATION',
@@ -1726,7 +1742,7 @@ export function acquireWorkspaceGuard(
       const stepRefDrift =
         stepStartRefs === null
           ? []
-          : attributableStepRefDrift(stepStartRefs, observation.repository.refs);
+          : attributableStepRefDrift(root, stepStartRefs, observation.repository.refs);
       activeStepRefDrift = stepRefDrift;
       const refMutations: VerifyMutation[] = stepRefDrift.map((ref) => {
         const previous = stepStartRefs?.[ref];

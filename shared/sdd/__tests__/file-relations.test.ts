@@ -3,11 +3,15 @@
 // @consumers: N/A
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { fileRelationTicketFromContent, resolveFileRelations } from '../file-relations.ts';
+import {
+  createFileRelationScan,
+  fileRelationTicketFromContent,
+  resolveFileRelations,
+} from '../file-relations.ts';
 import type {
   FileRelationFindingCode,
   FileRelationPhaseInput,
@@ -529,6 +533,47 @@ describe('structured boundary and flow grandfathering', () => {
       assert.strictEqual(result.active.length, 2);
       assert.strictEqual(result.planned.length, 1);
       assert.deepStrictEqual(result.findings, []);
+    });
+  });
+});
+
+describe('file ownership in an isolated scan', () => {
+  it('preserves findings for repeated, deleted, invalid and missing targets without caching decisions', () => {
+    isolatedRoot((root) => {
+      const scan = createFileRelationScan(root);
+      const data = input(root, [
+        ticket('A', [
+          phase({
+            state: 'in-progress',
+            targetFiles: ['src/existing.ts', 'src/future.ts', '../bad', 'src/*.ts'],
+            deletedFiles: ['src/old.ts'],
+          }),
+        ]),
+      ]);
+      for (const file of [
+        'src/existing.ts',
+        'src/old.ts',
+        'src/future.ts',
+        '../bad',
+        'src/existing.ts',
+      ]) {
+        const query = { ...data, file };
+        assert.deepEqual(scan(query), resolveFileRelations(query));
+      }
+      const other = { ...data, hasLegacyTasks: true };
+      assert.deepEqual(scan(other), resolveFileRelations(other));
+      assert.ok(codes(scan(other)).includes('SDD_FILE_V2_TASKS_FORBIDDEN'));
+    });
+  });
+  it('rechecks a target replaced by an escaping symlink in the next scan', () => {
+    isolatedRoot((root) => {
+      const data = input(root, [ticket('A', [phase({ targetFiles: ['src/link/file.ts'] })])]);
+      const first = createFileRelationScan(root)(data);
+      assert.ok(!codes(first).includes('SDD_FILE_TARGET_PATH_INVALID'));
+      symlinkSync(tmpdir(), join(root, 'src/link'), 'dir');
+      const second = createFileRelationScan(root)(data);
+      assert.deepEqual(second, resolveFileRelations(data));
+      assert.ok(codes(second).includes('SDD_FILE_TARGET_PATH_INVALID'));
     });
   });
 });

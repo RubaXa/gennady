@@ -677,15 +677,9 @@ and a module may list paths in @consumers. TEST_COVERAGE joins scenarios and con
 Do not execute commands parsed from a ticket. Report unlinked paths. This advisory view
 cannot authorize skipping required gates. Local metadata only accelerates change reporting.
 
-## Managed synchronous scratch
+## Disk space during development
 
-On macOS, a parent `sdd-verify` CLI invocation owns one registered private scratch for its phases,
-waves and fallback. `GENNADY_SDD_SCRATCH` is available to synchronous consumers only. It is not a
-general temporary directory or a shared Cargo, SwiftPM or Clang cache. Existing project and user
-paths remain external. The runner registers local child process groups before relying on their
-completion, and conservatively retains a resource if ownership, group liveness, open-file inspection
-or cleanup is uncertain. A retained cleanup is reported separately from the Verify result and makes
-an otherwise successful CLI invocation nonzero. Other platforms do not allocate managed scratch.
+On macOS only an explicit `GENNADY_SDD_MANAGE_SCRATCH=1` requests private scratch allocation and cleanup with orphan protection. Ordinary `sdd-verify` observes free space only. It does not allocate a scratch registry, create an ownership marker, delete files or turn disk telemetry into a failed verification. Before handoff the developer inspects outputs created by this task. Reuse build caches. Report suspicious growth with the path, size and reason. Ask the operator before deleting anything. This check requires no separate log file or approval to commit.
 
 `sdd-artifacts status --json` is read-only. `sdd-artifacts run --disposable-cargo -- cargo ...` is an
 explicit, synchronous, direct-argv external adapter. It uses a disposable Cargo target only when

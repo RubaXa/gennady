@@ -241,6 +241,31 @@ function exactPath(
  * @returns Stable typed relations and only finding codes fixed by the FO-1 ADR.
  */
 export function resolveFileRelations(input: FileRelationsInput): FileRelationsResult {
+  return resolveInSnapshot(input, exactPath);
+}
+
+/** @purpose Resolve ownership across a single read-only source scan. Inspect repeated ticket
+ * targets once per spelling. Each queried source still gets a fresh path check.
+ * @param root Repository of this scan. Do not retain the resolver between invocations or writes.
+ * @returns Resolver sharing only target path checks, never task results or approvals.
+ */
+export function createFileRelationScan(root: string): typeof resolveFileRelations {
+  const targets = new Map<string, ReturnType<typeof exactPath>>();
+  function lookup(input: FileRelationsInput, raw: string) {
+    if (input.repoRoot !== root) return exactPath(input, raw);
+    const hit = targets.get(raw);
+    if (hit) return hit;
+    const result = exactPath(input, raw);
+    targets.set(raw, result);
+    return result;
+  }
+  return (input) => resolveInSnapshot(input, lookup);
+}
+
+function resolveInSnapshot(
+  input: FileRelationsInput,
+  lookup: typeof exactPath
+): FileRelationsResult {
   const query = exactPath(input, input.file);
   const file = query.ok ? query.path : input.file;
   const strictV2 = input.flow === 'v2';
@@ -295,7 +320,7 @@ export function resolveFileRelations(input: FileRelationsInput): FileRelationsRe
           ...phase.deletedFiles.map((path) => ({ path, targetKind: 'deleted' as const })),
         ];
         for (const claim of claims) {
-          const target = exactPath(input, claim.path);
+          const target = lookup(input, claim.path);
           if (!target.ok) {
             if (strictV2 && ticket.flow === 'v2') {
               findings.push(
@@ -317,7 +342,7 @@ export function resolveFileRelations(input: FileRelationsInput): FileRelationsRe
 
           const evidence: FileRelationEvidenceInput[] = [];
           for (const candidate of phase.evidence ?? []) {
-            const candidatePath = exactPath(input, candidate.path);
+            const candidatePath = lookup(input, candidate.path);
             if (candidatePath.ok && candidatePath.path === query.path) evidence.push(candidate);
           }
           const classified = strongestEvidence(baseEvidence(kind), evidence);

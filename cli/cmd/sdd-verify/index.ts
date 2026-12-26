@@ -88,9 +88,18 @@ if (parsed.ok) {
         (e) => {
           artifact = e;
         },
-        { manageScratch: process.platform === 'darwin' }
+        {
+          manageScratch:
+            process.platform === 'darwin' && process.env.GENNADY_SDD_MANAGE_SCRATCH === '1',
+        }
       );
-      if (artifact) record?.({ event: 'SCRATCH_' + artifact.cleanup.toUpperCase() });
+      if (artifact)
+        record?.({
+          event:
+            artifact.state === 'managed-scratch'
+              ? 'SCRATCH_' + artifact.cleanup.toUpperCase()
+              : 'SPACE_OBSERVED',
+        });
       if (artifact?.cleanup === 'retained') throw new Error('SDD_SCRATCH_RETAINED');
       if (result.stdout !== '' && !beta) process.stdout.write(result.stdout);
       if (batch && beta) {
