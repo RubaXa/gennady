@@ -1,6 +1,7 @@
 // @file: Local, opt-in reuse of successful development checks. No SDD evidence is issued.
 // @spec: CLI-VERIFY
 // @consumers: verify/index
+import { isPlainObject, loadConfigSection } from '../../../services/config/config-loader.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -92,6 +93,32 @@ function runtime(root: string, argv: string[]) {
     return [fs.realpathSync(bin), String(s.ino), String(s.ctimeNs), String(s.size)];
   });
 }
+// Only a project with a dedicated specification gate can opt in. An absent
+// file, a symlink or any other change keeps the project's ordinary ready plan.
+function specsOnly(root: string, files: string[]) {
+  if (
+    !files.length ||
+    !files.every(
+      (file) =>
+        /^specs\/.+\.md$/.test(file) &&
+        fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()
+    )
+  )
+    return false;
+  const config = loadConfigSection(root, 'verify', { personalPriority: 'highest' });
+  const presets = config.section?.['presets'];
+  return (
+    !config.errors.length &&
+    isPlainObject(presets) &&
+    Object.values(presets).some(
+      (preset) =>
+        isPlainObject(preset) &&
+        isPlainObject(preset['phases']) &&
+        Object.hasOwn(preset['phases'], 'ready-specs')
+    )
+  );
+}
+
 /** @purpose Reuse a local text result only for an unchanged successful candidate and plan.
  * @param request Developer invocation.
  * @param staged Require index equality when invoked from a hook.
@@ -116,7 +143,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
   const repo = repository(root);
   if (staged && !repo) throw Error('A staged check needs a repository.');
   let scope: VerifyScope = { mode: 'all', files: [] };
-  if (repo && ['code', 'unit'].includes(request.phase)) {
+  if (repo && ['code', 'unit', 'ready'].includes(request.phase)) {
     const files = [
       ...new Set(
         [
@@ -125,7 +152,15 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         ].filter(Boolean)
       ),
     ].sort();
-    if (
+    if (request.phase === 'ready') {
+      if (specsOnly(root, files)) {
+        console.log(
+          '[verify] Only specification files changed. Using ready-specs.',
+          JSON.stringify(files.slice(0, 12))
+        );
+        request = { ...request, phase: 'ready-specs' };
+      }
+    } else if (
       files.length &&
       files.every(
         (file) =>
@@ -139,8 +174,9 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
   const planning = resolveMultistackVerifyPlan(root, request.phase, { scope });
   if (planning.plan.steps.some((s) => s.executor !== 'local') || !planning.plan.steps.length)
     throw Error('Incremental requires a nonempty local plan.');
-  const directory = path.join(os.homedir(), '.cache', 'gennady', 'development');
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const directory = repo
+    ? path.join(git(root, ['rev-parse', '--absolute-git-dir']).trimEnd(), 'gennady', 'development')
+    : path.join(os.homedir(), '.cache', 'gennady', 'development');
   const key = path.join(directory, hash(JSON.stringify([root, request.phase])));
   const entry = () => {
     const paths = inputs(root, repo, staged);
@@ -209,7 +245,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     console.log('[verify] No changes. Reused successful local verification. 0 checks started.');
     return 0;
   }
-  fs.rmSync(key, { force: true });
+  if (prior) fs.rmSync(key, { force: true });
   const changed = Object.keys({ ...prior?.paths, ...before.paths }).filter(
     (p) => before.paths[p] !== prior?.paths?.[p]
   );
@@ -239,10 +275,19 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
   }
   const tmp = key + '.' + randomUUID();
   try {
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.writeFileSync(tmp, JSON.stringify(before), { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, key);
-  } finally {
-    fs.rmSync(tmp, { force: true });
+  } catch (error) {
+    console.error(
+      '[verify] Checks passed. Reuse unavailable:',
+      (error as NodeJS.ErrnoException).code
+    );
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* Cache directory is not writable. */
+    }
   }
   return 0;
 }
