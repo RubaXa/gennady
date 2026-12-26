@@ -4,7 +4,7 @@
 
 import { BatchObservations } from '../../../shared/verify/execution/batch-observations.ts';
 import { RustRecheckObservations } from '../../../shared/verify/execution/rust-recheck-observations.ts';
-import { approvalExecutionIssue } from '../../../shared/sdd/delegation.ts';
+import { approvalExecutionIssue, approvalReport } from '../../../shared/sdd/delegation.ts';
 import { extractSection } from '../../../shared/sdd/section.ts';
 import { parsePhasesOverview } from '../../../shared/sdd/ticket.ts';
 import { inspectDelta } from './test-impact.ts';
@@ -309,7 +309,22 @@ export async function runSddVerifyBatch(
     exitCode = 1;
     reason = 'UNCONFIRMED';
   }
+  let approvals;
+  if (reason === 'APPROVAL_REQUIRED') {
+    try {
+      const report = approvalReport(root);
+      approvals = report.counts;
+      if (report.guidance)
+        stderr +=
+          '[sdd-verify] project approval diagnostics (not an execution grant)\n' +
+          report.guidance +
+          '\n';
+    } catch {
+      stderr += '[sdd-verify] approval diagnostics unavailable; original refusal retained\n';
+    }
+  }
   emit({
+    ...(approvals ? { approvals } : {}),
     event: exitCode === 0 ? 'COMPLETE' : 'STOP',
     confirmed,
     exitCode,

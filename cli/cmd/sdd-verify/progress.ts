@@ -28,6 +28,13 @@ export type SddProgress = (event: {
   readonly exitCode?: number;
   readonly durationMs: number;
   readonly action?: 'STOP';
+  readonly approvals?: {
+    stale: number;
+    pending: number;
+    invalid: number;
+    unbound: number;
+    changedInputs: number;
+  };
   readonly confirmed?: number;
 }) => void;
 

@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { stagedReader } from './review-index.ts';
 import { extractSection } from './section.ts';
 import { nextMarkdownFence, type MarkdownFence } from './markdown-fence.ts';
 import { isGroupReceipt } from './group-receipt.ts';
@@ -711,6 +712,7 @@ type ApprovalContext = {
   readonly content: string;
   readonly now: Date;
   readonly delegation: DelegationState;
+  readonly onSnapshot?: (paths: readonly string[]) => void;
   readonly ticketCorpus?: () => readonly { file: string; content: string }[];
 };
 
@@ -909,6 +911,10 @@ function delegateErrors(
       'delegated approval requires `Status: approved` (pending review is not an approval)'
     );
   if (statusApproved && reviewStrict && result.snapshot !== null) {
+    if (errors.length === 0)
+      context.onSnapshot?.([
+        ...new Set([...allReviewed, ...reviewedSet, ...reviewedTickets, DELEGATION_FILE]),
+      ]);
     if (result.snapshot === 'staged') {
       errors.push(
         'unbound delegated snapshot: return to the operator for independent review and binding'
@@ -1374,4 +1380,205 @@ export function formatDelegationState(
     }
   }
   return lines.length > 0 ? lines.join('\n') : null;
+}
+
+/**
+ * @purpose Bind only an independently reviewed, explicitly delegated staged placeholder. Never set decision or status.
+ * @param root Canonical checkout
+ * @param names Selected staged approval documents
+ * @returns Unified patch on stdout, applied by the caller
+ */
+export function stagedReviewPatch(root: string, names: string[]): string {
+  const fail = (why: string): never => {
+    throw new Error(why);
+  };
+  if (!names.length || names.length !== new Set(names).size)
+    fail('Select distinct staged approval documents');
+  const now = new Date(),
+    delegation = loadDelegation(root, { now });
+  if (delegation.issues.length) fail('Invalid delegation record');
+  const staged = stagedReader(root);
+  return names
+    .map((path) => {
+      const kind = artifactKindOf(path);
+      if (kind === 'other' || !path.startsWith('specs/')) fail('Expected spec or task index');
+      const content = staged(path);
+      const previous = showAtCommit(root, 'HEAD', path) ?? '';
+      if (content === previous) fail('Expected a newly staged marker');
+      const sections = approvalSections(content);
+      const section = sections.at(-1);
+      if (!section) return fail('Missing approval');
+      const field = fieldOf(section, /^Operator decision$/i);
+      if (!field || !field.value.includes('snapshot: staged') || field.value.includes('\n'))
+        return fail('Expected new snapshot: staged');
+      const ctx = {
+        root,
+        artifact: path,
+        content,
+        now,
+        delegation,
+        ticketCorpus: () => ticketCorpusFor(root),
+      };
+      let paths: readonly string[] = [];
+      const outcome = evaluateApprovalSection(
+        {
+          ...ctx,
+          onSnapshot: (items) => {
+            paths = items;
+          },
+        },
+        section,
+        kind
+      );
+      if (
+        !paths.length ||
+        outcome.reasons.length !== 1 ||
+        !outcome.reasons[0]?.startsWith('unbound delegated snapshot')
+      )
+        fail(
+          'Requires active delegation, complete independent review and explicit approved decision with full reviewed set'
+        );
+      for (const item of paths) staged(item);
+      const hash = reviewSnapshot(ctx, section, paths);
+      const lines = content.split('\n'),
+        idx = field.line - 1;
+      const before = lines[idx]!;
+      if (!lines[idx + 1] || !idx || previous.split('\n').includes(before))
+        fail('Expected a new decision with context lines');
+      lines[idx] = before.replace('snapshot: staged', 'snapshot: ' + hash);
+      const check = evaluateMarkers(
+        root,
+        path,
+        lines.join('\n'),
+        { now, delegation },
+        section.kind
+      );
+      if (check.findings.length || check.latest?.state !== 'delegated-approved')
+        fail('Result does not pass approval validation');
+      return [
+        'diff --git a/' + path + ' b/' + path,
+        '--- a/' + path,
+        '+++ b/' + path,
+        '@@ -' + idx + ',3 +' + idx + ',3 @@',
+        ' ' + lines[idx - 1],
+        '-' + before,
+        '+' + lines[idx],
+        ' ' + lines[idx + 1],
+        '',
+      ].join('\n');
+    })
+    .join('');
+}
+
+/**
+ * @purpose Explain all current project approval blockers, separately from execution admission.
+ * @param root Canonical checkout
+ * @returns Public paths for local guidance and bounded numeric telemetry
+ */
+export function approvalReport(root: string) {
+  const now = new Date(),
+    delegation = loadDelegation(root, { now });
+  const list = gitText(root, [
+    'ls-files',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    '-z',
+    '--',
+    'specs',
+  ]);
+  const delta = gitText(root, ['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--']);
+  if (!list.ok || !delta.ok) throw new Error('Git inventory unavailable');
+  const changed = new Set(delta.text.split('\0'));
+  const compared = new Map<string, boolean>();
+  const semantic = (path: string) => {
+    if (!changed.has(path)) return false;
+    if (!compared.has(path)) {
+      const head = showAtCommit(root, 'HEAD', path);
+      const current = reviewedRows.get(delegation)?.get(path);
+      compared.set(
+        path,
+        head === null ||
+          !current ||
+          current.row !== JSON.stringify([path, normalizedArtifact(path, head)])
+      );
+    }
+    return compared.get(path);
+  };
+  const issues = [];
+  let corpus: readonly { file: string; content: string }[] | undefined;
+  for (const path of new Set(list.text.split('\0'))) {
+    const kind = artifactKindOf(path);
+    if (kind === 'other' || !/^specs\/[a-zA-Z0-9_./-]+$/.test(path)) continue;
+    const full = resolve(root, path);
+    if (!existsSync(full) || realpathSync(full) !== full || !lstatSync(full).isFile()) continue;
+    const content = readFileSync(full, 'utf8');
+    const sections = approvalSections(content);
+    for (const section of sections) {
+      let paths: readonly string[] = [];
+      const outcome = evaluateApprovalSection(
+        {
+          root,
+          artifact: path,
+          content,
+          now,
+          delegation,
+          ticketCorpus: () => (corpus ??= ticketCorpusFor(root)),
+          onSnapshot: (p) => {
+            paths = p;
+          },
+        },
+        section,
+        kind
+      );
+      if (outcome.state === 'pending' && section !== sections.at(-1)) continue;
+      if (outcome.state !== 'pending' && outcome.state !== 'invalid') continue;
+      const stale = outcome.reasons.some((r) => r.includes('reviewed snapshot changed'));
+      const unbound = outcome.reasons.some((r) => r.startsWith('unbound delegated snapshot'));
+      issues.push({
+        path,
+        line: section.line,
+        kind: section.kind,
+        state: stale ? 'stale' : unbound ? 'unbound' : outcome.state,
+        reviewed: paths.length,
+        inputs: stale ? paths.filter(semantic) : [],
+      });
+    }
+  }
+  const inputs = [...new Set(issues.flatMap((i) => i.inputs))].sort();
+  const counts = {
+    stale: issues.filter((i) => i.state === 'stale').length,
+    pending: issues.filter((i) => i.state === 'pending').length,
+    unbound: issues.filter((i) => i.state === 'unbound').length,
+    invalid: issues.filter((i) => i.state === 'invalid').length,
+    changedInputs: inputs.length,
+  };
+  const guidance = [
+    ...issues.map(
+      (i) =>
+        i.path +
+        ':' +
+        i.line +
+        ' #' +
+        i.kind +
+        ' ' +
+        i.state +
+        (i.state === 'stale'
+          ? ' (' + i.inputs.length + '/' + i.reviewed + ' reviewed inputs changed vs HEAD)'
+          : '')
+    ),
+    ...(inputs.length ? ['Changed reviewed inputs vs HEAD: ' + inputs.join(', ')] : []),
+    ...(counts.stale || counts.pending
+      ? [
+          'Review these changed inputs together. Record a current independent review and operator or authorized delegated decision for each affected set. Use scoped sets for new decisions. For new delegated snapshot: staged markers see sdd-state --help. Existing decisions cannot be auto-renewed.',
+        ]
+      : []),
+    ...(counts.unbound
+      ? [
+          'For approved staged placeholders: npx --no-install gennady sdd-state --review-patch <spec-or-index...> | git apply --index',
+        ]
+      : []),
+    ...(counts.invalid ? ['Correct invalid markers using the findings in sdd-state.'] : []),
+  ].join('\n');
+  return { counts, issues, guidance };
 }

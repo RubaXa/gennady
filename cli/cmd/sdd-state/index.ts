@@ -2,4 +2,25 @@
 // @spec: CLI-SDD-STATE
 // @consumers: gennady.ts
 
-import './sdd-state.cmd.ts';
+if (['--review-patch', '--approvals'].includes(process.argv[3])) {
+  const { stagedReviewPatch, approvalReport } = await import('../../../shared/sdd/delegation.ts');
+  try {
+    if (process.argv[3] === '--review-patch')
+      process.stdout.write(stagedReviewPatch(process.cwd(), process.argv.slice(4)));
+    else {
+      const report = approvalReport(process.cwd());
+      console.info(JSON.stringify(report));
+      if (report.issues.length) process.exitCode = 1;
+    }
+  } catch (error) {
+    console.error(
+      '[sdd-state] ' + (error instanceof Error ? error.message : 'Approval check unavailable')
+    );
+    process.exitCode = 1;
+  }
+} else if (['--start', '--contract', '--scope'].includes(process.argv[3])) {
+  const { checkScope } = await import('./scope.ts');
+  const result = checkScope(process.cwd(), process.argv.slice(3));
+  console.info(JSON.stringify(result));
+  if (result.status === 'STOP') process.exitCode = 1;
+} else await import('./sdd-state.cmd.ts');

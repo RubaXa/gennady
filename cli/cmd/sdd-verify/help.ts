@@ -19,6 +19,12 @@ export function printHelp(): void {
   console.info(
     '  Live progress on stderr. Stop at the first failed step, approval gate, error or cancellation.'
   );
+  console.info(
+    '  APPROVAL_REQUIRED: see grouped affected sets and changed inputs printed automatically. A single review can cover multiple decisions.'
+  );
+  console.info(
+    '  Example: pending requires a decision, stale requires review of changed inputs, unbound requires sdd-state --review-patch after review.'
+  );
   console.info('  Batch summary counts requested, attempted, notStarted and confirmed phases.');
   console.info('  A shared wave already admitted is finalized together. No later wave starts.');
   console.info('  GENNADY_SDD_BETA=1: use only the operator-authorized installed command once.');

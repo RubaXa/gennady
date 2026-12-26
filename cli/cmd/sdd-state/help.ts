@@ -9,8 +9,18 @@ export function printHelp(): void {
   console.info('gennady sdd-state — Deterministic snapshot of SDD project state (for the router)');
   console.info('');
   console.info('Usage:');
+  console.info(
+    '  npx gennady sdd-state --start|--contract|--scope <manifest.json> <sha256> (clean base or changed files and protected base lines)'
+  );
   console.info('  npx gennady sdd-state [project-root]   (root defaults to current directory)');
   console.info('');
+  console.info(
+    '  npx gennady sdd-state --approvals   (local project report, exit 1 for blockers or unavailable diagnostics)'
+  );
+  console.info('  npx gennady sdd-state --review-patch specs/app/app.spec.md | git apply --index');
+  console.info(
+    '  Only for new staged delegated decisions with snapshot: staged after independent review. Does not grant approval.'
+  );
   console.info('Reports:');
   console.info('  FLOW_VERSION — v1 (tasks/ layout) or v2');
   console.info('  PORTAL       — whether specs/README.md exists (absent → project-setup route)');
