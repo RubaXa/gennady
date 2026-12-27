@@ -14,9 +14,10 @@ compatibility: opencode
   <Workspace id="WORKSPACE">
     For new implementation work in Git, start in a dedicated linked worktree before GATHER.
     Locate the clean main/master checkout with git worktree list. Check the upstream tip, fast-forward the base if authorized, and create a task branch from that tip. Example from the base:
+    For a suggested free PATH run ./node_modules/.bin/gennady sdd-state --prepare-worktree before creating the branch. Keep existing worktrees. Scratch files are separate.
     git worktree add -b BRANCH PATH HEAD
     ./node_modules/.bin/gennady sdd-state --prepare-worktree PATH
-    Continue inside PATH with its local CLI. For a prepared .tmp/cargo-home use its physical path (cd -P .tmp/cargo-home then pwd) as CARGO_HOME for Cargo commands, respecting explicit environment settings. Prefer an ignored .tmp/worktrees/NAME or a sibling directory. Keep existing task worktrees. If a changed lock requires reinstalling, use the package manager and its default cache (npm ci --offline in an isolated npm checkout), never transplant individual packages. Never replace another agent's checkout or reuse an unrelated CLI. Agree dependency changes before updating the base. Review the preparation report before any large cold build. Outside Git and for read-only work, proceed directly to GATHER.
+    Continue inside PATH with its local CLI. For a prepared .tmp/cargo-home use its physical path (cd -P .tmp/cargo-home then pwd) as CARGO_HOME for Cargo commands, respecting explicit environment settings. Keep existing task worktrees. If a changed lock requires reinstalling, use the package manager and its default cache (npm ci --offline in an isolated npm checkout), never transplant individual packages. Never replace another agent's checkout or reuse an unrelated CLI. Agree dependency changes before updating the base. Review the preparation report before any large cold build. Outside Git and for read-only work, proceed directly to GATHER.
   </Workspace>
   <Delivery>Compare the final behaviour with the original request, including side effects. Review only actual inputs of each module. A failed verification is a blocker, not approval to bypass hooks. Return the failing input if no supported recovery is available. A running preview alone does not prove merge readiness.</Delivery>
   <ExecutionPlan>

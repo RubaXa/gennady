@@ -2,7 +2,16 @@
 // @spec: CLI-SDD-STATE
 // @consumers: gennady.ts
 
-if (process.argv[3] === '--parallel') {
+if (process.argv[3] === '--handoff') {
+  try {
+    if (process.argv.length !== 5) throw new Error('Supply the integration ref');
+    const { handoff } = await import('./handoff.ts');
+    console.info(JSON.stringify(handoff(process.cwd(), process.argv[4]!)));
+  } catch (error) {
+    console.error('STOP: ' + (error instanceof Error ? error.message : 'Handoff unavailable'));
+    process.exitCode = 1;
+  }
+} else if (process.argv[3] === '--parallel') {
   try {
     if (process.argv.length !== 5) throw new Error('Supply the integration ref');
     const { parallelChanges } = await import('./parallel.ts');
@@ -13,9 +22,15 @@ if (process.argv[3] === '--parallel') {
   }
 } else if (process.argv[3] === '--prepare-worktree') {
   try {
-    if (process.argv.length !== 5) throw new Error('Supply one task worktree path');
-    const { prepareWorktree } = await import('./worktree.ts');
-    console.info(JSON.stringify(prepareWorktree(process.cwd(), process.argv[4]!)));
+    if (process.argv.length > 5) throw new Error('Supply one task worktree path');
+    const { prepareWorktree, suggestWorktree } = await import('./worktree.ts');
+    console.info(
+      JSON.stringify(
+        process.argv[4]
+          ? prepareWorktree(process.cwd(), process.argv[4])
+          : suggestWorktree(process.cwd())
+      )
+    );
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Worktree preparation failed');
     process.exitCode = 1;

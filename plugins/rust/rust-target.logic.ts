@@ -84,7 +84,14 @@ const RUST_ENV_FAIL: readonly VerifyEnvironmentFailureRule[] = RUST_ENV_FAIL_SIG
   })
 );
 
-const WRITE_EXCLUDES = ['.git/**', 'target/**', '**/target/**', 'node_modules/**'] as const;
+const WRITE_EXCLUDES = [
+  '.git/**',
+  'target/**',
+  '**/target/**',
+  'node_modules/**',
+  '.tmp/**',
+  '**/.build/**',
+] as const;
 
 function factsOf(detection: StackDetection): RustProject {
   return detection.details as RustProject;

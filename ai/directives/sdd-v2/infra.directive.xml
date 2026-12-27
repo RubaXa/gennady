@@ -420,9 +420,8 @@
         (and the legacy v1 `tasks/`, when present mid-migration) — agent-authored markdown; formatter churn there breaks table alignment
         and produces noisy diffs unrelated to the change. Record the exclusion in the spec's own
         Effective Rules so it is not a silent tool-config fact. `.gitignore` MUST also default to
-        cover `.claude/tmp/` — the shared scratch directory execution workers use for temp/trial
-        files (`AX_PERMITTED_BASH_COMMANDS`), reused across roles and unrelated to any one tool
-        choice — recorded in the same Effective Rules entry, never a silent omission. Verification
+        cover `.tmp/` for task scratch and `.claude/tmp/` for one-shot CLI inputs
+        (`AX_PERMITTED_BASH_COMMANDS`). Record both in the same Effective Rules entry. Verification
         Commands table — one row per active tool command. STOP.
       </Action>
     </Step>

@@ -3,6 +3,7 @@
 // @consumers: verify/index
 import { isPlainObject, loadConfigSection } from '../../../services/config/config-loader.ts';
 import fs from 'node:fs';
+import { parse as parseYaml } from 'yaml';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -95,16 +96,7 @@ function runtime(root: string, argv: string[]) {
 }
 // Only a project with a dedicated specification gate can opt in. An absent
 // file, a symlink or any other change keeps the project's ordinary ready plan.
-function specsOnly(root: string, files: string[]) {
-  if (
-    !files.length ||
-    !files.every(
-      (file) =>
-        /^specs\/.+\.md$/.test(file) &&
-        fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()
-    )
-  )
-    return false;
+function configured(root: string, phase: string) {
   const config = loadConfigSection(root, 'verify', { personalPriority: 'highest' });
   const presets = config.section?.['presets'];
   return (
@@ -114,9 +106,41 @@ function specsOnly(root: string, files: string[]) {
       (preset) =>
         isPlainObject(preset) &&
         isPlainObject(preset['phases']) &&
-        Object.hasOwn(preset['phases'], 'ready-specs')
+        Object.hasOwn(preset['phases'], phase)
     )
   );
+}
+
+// Opt in with an explicit phase. Unknown inputs, deleted files and mixed stacks retain full checks.
+function focusedPhase(root: string, files: string[], phase: string) {
+  if (
+    !files.length ||
+    !files.every((file) => fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isFile())
+  )
+    return;
+  const sources = files.filter((file) => !/^specs\/.+\.md$/.test(file));
+  if (!sources.length && phase === 'ready' && configured(root, 'ready-specs')) return 'ready-specs';
+  const swift = phase + '-swift';
+  if (
+    !sources.length ||
+    !sources.every((file) => file.endsWith('.swift')) ||
+    !configured(root, swift)
+  )
+    return;
+  const config = path.join(root, 'gennady.yaml');
+  if (!fs.existsSync(config)) return;
+  const pkg = parseYaml(fs.readFileSync(config, 'utf8'), { maxAliasCount: 10 })?.delivery
+    ?.swiftPackage;
+  if (
+    typeof pkg === 'string' &&
+    sources.every(
+      (file) =>
+        file.startsWith(pkg + '/') &&
+        /^(Sources|Tests)\/.+\.swift$/.test(file.slice(pkg.length + 1))
+    )
+  )
+    return swift;
+  return undefined;
 }
 
 /** @purpose Reuse a local text result only for an unchanged successful candidate and plan.
@@ -127,10 +151,11 @@ function specsOnly(root: string, files: string[]) {
  */
 export async function incremental(request: VerifyInvocation, staged: boolean, signal: AbortSignal) {
   const root = fs.realpathSync(process.cwd());
-  if (staged && process.env.GIT_EXEC_PATH)
-    process.env.PATH = process.env.PATH?.split(path.delimiter)
-      .filter((d) => d !== process.env.GIT_EXEC_PATH)
-      .join(path.delimiter);
+  // Git prepends its helpers for the hook. Preserve a caller's own later entry
+  // (for example when verifying inside another Git-driven test runner).
+  const prefix = process.env.GIT_EXEC_PATH + path.delimiter;
+  if (staged && process.env.GIT_EXEC_PATH && process.env.PATH?.startsWith(prefix))
+    process.env.PATH = process.env.PATH.slice(prefix.length);
   if (process.platform === 'darwin' && !process.env.SDKROOT && fs.existsSync('/usr/bin/xcrun')) {
     const captured = execFileSync('/usr/bin/xcrun', ['/usr/bin/env', '-0'], { encoding: 'utf8' });
     for (const line of captured.split('\0')) {
@@ -140,8 +165,30 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         process.env[name] = line.slice(i + 1);
     }
   }
+  if (fs.existsSync(path.join(root, 'Cargo.toml'))) {
+    process.env.RUSTUP_AUTO_INSTALL = '0';
+    const bin = path.join(os.homedir(), '.cargo', 'bin');
+    const search = (process.env.PATH ?? '').split(path.delimiter);
+    if (
+      !search.some((dir) => fs.existsSync(path.join(dir, 'cargo'))) &&
+      fs.existsSync(path.join(bin, 'cargo'))
+    )
+      process.env.PATH = [bin, ...search].join(path.delimiter);
+  }
   const repo = repository(root);
   if (staged && !repo) throw Error('A staged check needs a repository.');
+  const directory = repo
+    ? path.join(git(root, ['rev-parse', '--absolute-git-dir']).trimEnd(), 'gennady', 'development')
+    : path.join(os.homedir(), '.cache', 'gennady', 'development');
+  const keyFor = (phase: string) => path.join(directory, hash(JSON.stringify([root, phase])));
+  const readCache = (file: string) => {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+  let committed: { parent: string; tree: string } | undefined;
   let scope: VerifyScope = { mode: 'all', files: [] };
   if (repo && ['code', 'unit', 'ready'].includes(request.phase)) {
     const files = [
@@ -153,14 +200,32 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
       ),
     ].sort();
     if (request.phase === 'ready') {
-      if (specsOnly(root, files)) {
-        console.log(
-          '[verify] Only specification files changed. Using ready-specs.',
-          JSON.stringify(files.slice(0, 12))
-        );
-        request = { ...request, phase: 'ready-specs' };
+      if (!files.length && !staged) {
+        const [parent, tree] = git(root, ['show', '-s', '--format=%P%n%T', 'HEAD'])
+          .trim()
+          .split('\n');
+        if (parent && tree && !parent.includes(' ')) {
+          committed = { parent, tree };
+          if (
+            ['ready-specs', 'ready-swift'].some((name) => {
+              const ref = readCache(keyFor(name))?.stagedRef;
+              return ref?.parent === parent && ref.tree === tree;
+            })
+          )
+            files.push(
+              ...git(root, ['diff', '--no-renames', '--name-only', '-z', parent, 'HEAD', '--'])
+                .split('\0')
+                .filter(Boolean)
+            );
+        }
       }
+    }
+    const selected = focusedPhase(root, files, request.phase);
+    if (selected) {
+      console.log('[verify] Using ' + selected, JSON.stringify(files.slice(0, 12)));
+      request = { ...request, phase: selected };
     } else if (
+      request.phase !== 'ready' &&
       files.length &&
       files.every(
         (file) =>
@@ -174,10 +239,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
   const planning = resolveMultistackVerifyPlan(root, request.phase, { scope });
   if (planning.plan.steps.some((s) => s.executor !== 'local') || !planning.plan.steps.length)
     throw Error('Incremental requires a nonempty local plan.');
-  const directory = repo
-    ? path.join(git(root, ['rev-parse', '--absolute-git-dir']).trimEnd(), 'gennady', 'development')
-    : path.join(os.homedir(), '.cache', 'gennady', 'development');
-  const key = path.join(directory, hash(JSON.stringify([root, request.phase])));
+  const key = keyFor(request.phase);
   const entry = () => {
     const paths = inputs(root, repo, staged);
     const env = Object.entries(process.env)
@@ -189,6 +251,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
             'SHLVL',
             '_',
             'OLDPWD',
+            'PWD',
             'GIT_PREFIX',
             'GIT_INDEX_FILE',
             'GIT_EDITOR',
@@ -218,30 +281,61 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
       ),
     ]);
     const toolPaths = [...new Set((process.env.PATH ?? '').split(path.delimiter))];
-    const identity = hash(
-      JSON.stringify([
-        root,
-        repo ? git(root, ['rev-parse', 'HEAD']) : null,
-        scope,
-        planning.plan,
-        planning.readiness,
-        env,
-        tools,
-        toolPaths,
-        process.version,
-        paths,
-      ])
-    );
-    return { identity, paths };
+    const fingerprint = (head: string | null) =>
+      hash(
+        JSON.stringify([
+          root,
+          head,
+          scope,
+          planning.plan,
+          planning.readiness,
+          env,
+          tools,
+          toolPaths,
+          process.version,
+          paths,
+        ])
+      );
+    const identity = fingerprint(repo ? git(root, ['rev-parse', 'HEAD']) : null);
+    const previous = committed && fingerprint(committed.parent + '\n');
+    return { identity, paths, previous };
   };
   const before = entry();
-  let prior;
-  try {
-    prior = JSON.parse(fs.readFileSync(key, 'utf8'));
-  } catch {
-    prior = null;
-  }
-  if (prior?.identity === before.identity && !signal.aborted) {
+  // The hook checks the index against its parent. The new HEAD has a different id
+  // even though it contains that exact tree. Retain the association on cache hits too.
+  const stagedRef = () =>
+    staged && ['ready', 'ready-specs', 'ready-swift'].includes(request.phase)
+      ? { parent: git(root, ['rev-parse', 'HEAD']).trim(), tree: git(root, ['write-tree']).trim() }
+      : undefined;
+  const save = () => {
+    const tmp = key + '.' + randomUUID();
+    try {
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(tmp, JSON.stringify({ ...before, stagedRef: stagedRef() }), {
+        mode: 0o600,
+        flag: 'wx',
+      });
+      fs.renameSync(tmp, key);
+    } catch (error) {
+      console.error(
+        '[verify] Checks passed. Reuse unavailable:',
+        (error as NodeJS.ErrnoException).code
+      );
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* Cache directory is not writable. */
+      }
+    }
+  };
+  const prior = readCache(key);
+  const justCommitted =
+    committed &&
+    prior?.stagedRef?.parent === committed.parent &&
+    prior.stagedRef.tree === committed.tree &&
+    prior.identity === before.previous;
+  if ((prior?.identity === before.identity || justCommitted) && !signal.aborted) {
+    if (staged) save();
     console.log('[verify] No changes. Reused successful local verification. 0 checks started.');
     return 0;
   }
@@ -273,21 +367,6 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     console.error('[verify] Inputs changed during verification. Verify the new inputs.');
     return 1;
   }
-  const tmp = key + '.' + randomUUID();
-  try {
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(tmp, JSON.stringify(before), { mode: 0o600, flag: 'wx' });
-    fs.renameSync(tmp, key);
-  } catch (error) {
-    console.error(
-      '[verify] Checks passed. Reuse unavailable:',
-      (error as NodeJS.ErrnoException).code
-    );
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      /* Cache directory is not writable. */
-    }
-  }
+  save();
   return 0;
 }

@@ -10,10 +10,13 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info(
+    '  npx gennady sdd-state --handoff origin/main (verify a clean committed feature before opening its MR)'
+  );
+  console.info(
     '  npx gennady sdd-state --parallel BASE   (read-only peer changes, decision IDs and Markdown conflicts, after git add)'
   );
   console.info(
-    '  npx gennady sdd-state --prepare-worktree PATH   (from clean main/master, reuse dependencies in a fresh linked checkout on macOS)'
+    '  npx gennady sdd-state --prepare-worktree [PATH]   (omit for a suggestion, supply a fresh linked checkout to reuse dependencies from clean main/master)'
   );
   console.info(
     '  npx gennady sdd-state --start|--contract|--scope <manifest.json> <sha256> (clean base or changed files and protected base lines)'

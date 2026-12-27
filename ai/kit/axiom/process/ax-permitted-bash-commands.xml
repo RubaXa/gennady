@@ -50,24 +50,20 @@
       required fact needs permission outside the checkout; ordinary missing project configuration is
       `RECOVERABLE_TECHNICAL`.
 
-      **Temp files stay under `.claude/tmp/`, nowhere else.** Any scratch or trial file this role
-      needs — a throwaway script, an intermediate probe output — is created ONLY under `.claude/tmp/`
-      inside the project root: create the directory when it does not yet exist, and remove what was
-      created once it stops being needed (shared, reused across roles and other purposes — not
-      this phase's private space to leave dirty). The system `/tmp`, `$TMPDIR`, and the repository
-      root are closed for this: a root-level scratch file pollutes the diff and gets caught by the
-      same inventory/lint gates meant for real `Target Files`, and `/tmp`/`$TMPDIR` sit outside the
-      checkout this role's recon is scoped to above.
+      **Temporary files.** Use the current checkout's ignored `.tmp/` for task-local probes.
+      Keep them separate from worktrees, shared caches and other agents' data. Remove only files
+      created for this probe. Reserve `.claude/tmp/` for the one-shot CLI inputs described above.
+      Keep probes inside the checkout, outside the repository root and tracked files.
 
       **Forbidden:** any npm/network command outside the exact bootstrap-only forms above; `npm run fix`; `npm run check`; `npm run lint` alone (overkill — use the SDD facade or `tsc --noEmit` for narrower checks); `npm run format`; `prettier` directly — repair and verification both live INSIDE the universal Verify engine invoked by the facade, never called piecemeal; any recursive or project-wide file scan; any command that reads unrelated files for «context».
 
       **Named exception — throwaway fixture repository for a guard-test phase.** A phase whose
       Objective is to prove a guard script, lint gate, or CI step against real Git plumbing may
-      create exactly ONE throwaway repository strictly under `.claude/tmp/<fixture>/`: `mkdir -p
-      .claude/tmp/<fixture>` is this role's `mktemp` equivalent, scoped to the project's own scratch
+      create exactly ONE throwaway repository strictly under `.tmp/<fixture>/`: `mkdir -p
+      .tmp/<fixture>` is this role's `mktemp` equivalent, scoped to the project's own scratch
       area rather than the closed system `/tmp`/`$TMPDIR`; then `git init`, `git add`, and `git
       commit` inside that path ONLY — never the checkout's own `.git`, never a path outside
-      `.claude/tmp/`. Record the fixture path in the phase's Handoff so the orchestrator and audit
+      `.tmp/<fixture>/`. Record the fixture path in the phase's Handoff so the orchestrator and audit
       can find it, and remove the fixture directory before returning Handoff: it is scratch, not a
       Target File, and does not survive the phase. This is the one case where `git init`/`add`/`commit`
       is legal outside the step that owns publish/commit; it does not relax the ban on mutating the

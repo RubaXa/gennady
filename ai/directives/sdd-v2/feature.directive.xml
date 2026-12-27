@@ -17,8 +17,7 @@
     `STEP_6_CHECK`, plus a read-only search agent when the touch point spans many files.
 
     Input — operator intent: what to add or change, constraints, what stays untouched.
-    Output — spec delta, tests and code in the working tree, uncommitted; a report listing the
-    agent's own decisions and a «На потом» list.
+    Output — an independently reviewable change and interactive delivery or one actionable blocker.
   </Mission>
 
   <BeliefState deps="AX_READER_WITHOUT_SESSION_CONTEXT">
@@ -27,19 +26,14 @@
     <Axiom id="AX_REUSE_FIRST">Orchestrator holds full project context — the ONLY actor able to detect duplication against existing code/specs (the isolated critic cannot). For every entity/type/method/contract the artifact introduces, reconcile before accepting it: REUSE existing (adapt artifact to it) > EXTEND existing > JUSTIFY new (record one-line rationale in artifact: why existing surface is insufficient) > ESCALATE to operator. Unjustified new surface is a finding to resolve, not to wave through. Bias toward consolidation — do not let the system grow a duplicate entity each round.</Axiom>
 
     <Axiom id="AX_SIZE_CONFIRMED">
-      The operator confirms the size before any design question. A size trigger is any of: a new
-      scope or module; a new public entity in a spec inventory; an architecture alternative that
-      must be chosen; a change to a contract another scope consumes; a new external dependency; an
-      owning scope whose task index holds tickets not yet DONE; a
-      spec delta beyond about 60 lines or three spec files; an expected diff beyond about 15 code
-      files. A trigger found at any step is reported as it is, with its evidence; the operator may
-      still answer «делаем здесь», and that answer is recorded in the report.
+      Derive scope from explicit intent. Document count and diff size are review hints only.
+      A new module, cross-scope contract, external dependency or unresolved architecture choice
+      triggers H_TOO_BIG. Never ask the operator to choose a route just because files overlap.
     </Axiom>
 
     <Axiom id="AX_SCOPE_FREEZE">
       The boundary is fixed before the first question: a «Не делаем» list built from the operator's
-      own words plus the obvious neighbours (other entry points, renames, old debts), confirmed
-      together with the size. After that the boundary moves only by the operator's explicit words.
+      own words plus the obvious neighbours (other entry points, renames, old debts), derived from the request. After that the boundary moves only by the operator's explicit words.
       An answer to a question, a reference project, or a gap the agent noticed leaves the boundary
       where it is; whatever turns up outside goes to «На потом».
     </Axiom>
@@ -94,10 +88,8 @@
     </Axiom>
 
     <Axiom id="AX_DEVIATIONS_AT_END">
-      A decision the agent made alone while implementing (an unlisted default, a helper it had to
-      add, a scenario it could not automate, an old defect it worked around) is noted as it happens
-      and shown to the operator once, in the report, with the choices «принять как есть ·
-      переделать · откатить». Implementation continues without stopping for it.
+      Keep implementation notes in telemetry. Ask only for unresolved behaviour, a necessary
+      permission or a blocker. Never treat silence as approval. Reuse explicit prior decisions.
     </Axiom>
   </BeliefState>
 
@@ -113,7 +105,7 @@
 
   <ExecutionPlan>
     <Step id="STEP_0_SIZE_AND_BOUNDARY">
-      <Goal>One confirmation: what is done, what is left out, and that it is small.</Goal>
+      <Goal>Determine the boundary from the request without a confirmation round.</Goal>
       <Action>
         Consume `routerState` from the entry skill; do not repeat `sdd-state`. Restate the request in
         at most three lines, per `AX_OPERATOR_DIALOGUE_STYLE` and `AX_OPERATOR_OUTPUT_LIVE_TEXT`,
@@ -121,10 +113,10 @@
         `AX_SCOPE_FREEZE` and check the triggers of `AX_SIZE_CONFIRMED`. A defect → `H_NOT_A_FEATURE`.
         A trigger → `H_TOO_BIG`.
 
-        Ask ONE `AskUserQuestion`: «Делаю как доработку: <одна строка>. Не трогаю: <список>. Верно?»
-        with options «Да (рекомендую)» · «Поправить границы» · «Это крупнее — полный флоу». This is
-        the size confirmation the router skipped for this route; design questions wait for
-        `STEP_2_SHORT_INTERVIEW`.
+        Carry genuine product ambiguities to STEP_2_SHORT_INTERVIEW. Check the base and tool
+        version before writing. Preserve an existing task checkout. Use the project workspace
+        helper from the matching clean base. If inaccessible, offer an interactive recovery.
+        Never reset a checkout, clone caches manually or change the base to work around setup.
       </Action>
     </Step>
 
@@ -175,6 +167,10 @@
     <Step id="STEP_3_SPEC_DELTA">
       <Goal>The agreed behaviour is written down and approved once.</Goal>
       <Action>
+        Use the owning requirement and a stable feature-local scenario key. Never allocate a
+        project-wide next number. Compare peer changes with sdd-state --parallel before review.
+        Give each independent change its own reviewed set in the narrowest owning spec supported
+        by the schema. Preserve unrelated approval history. Shared files do not block delivery.
         Write the delta into the owning spec per `AX_DELTA_BEFORE_CODE`, as a surgical `Edit`
         (a new thin spec is the one `Write` defined in `STEP_1_NARROW_RECON`). Keep
         it readable per `AX_READER_WITHOUT_SESSION_CONTEXT`: the delta names behaviour, not this
@@ -182,7 +178,7 @@
         <ToolCall owner="this-step" result="deltaReceipt">npx gennady sdd-check --spec <spec-path> --authoring</ToolCall> Inputs <spec-path>: exact path of the spec edited in this step. Use deltaReceipt.
         Fix only findings on the lines this step wrote; findings on older lines go to «На потом».
 
-        Show ONE approval card: the scenarios (title plus one line each), the changed requirement
+        Reuse an existing valid approval for unchanged scope. Otherwise show ONE approval card: the scenarios (title plus one line each), the changed requirement
         lines, the test plan (scenario → level → test file), the files expected to change, «Не
         делаем», «На потом». Each item states its meaning in plain words with its ID in parentheses.
         Then `AskUserQuestion`: «Утверждаете?» — «Да, пишу тесты и код (рекомендую)» · «Есть правки».
@@ -200,6 +196,11 @@
     <Step id="STEP_4_RED">
       <Goal>Failing tests that state the new behaviour.</Goal>
       <Action>
+        Before selecting tests use gennady verify --related on the touched sources and tests.
+        Check the result against the scenarios. Exercise related cases with the native selector.
+        For Swift use swift test with the project package, scratch path and --filter. An empty
+        selection is a gap. Include fixture consumers. Ask before changing old expectations.
+
         Per `AX_RED_BEFORE_GREEN`, write the tests of the plan with names that mirror the scenario
         titles, using the test level and commands the project already uses for the touched area. Run
         them and confirm each fails because the behaviour is absent; otherwise `H_RED_NOT_RED` —
@@ -212,9 +213,8 @@
       <Action>
         Implement with reuse first per `AX_REUSE_FIRST`. A new or touched code file carries the
         project's file header pointing at the owning spec; this flow has no Task-ID, so none is
-        written. Run the targeted tests until green, then the project's own gates for the touched
-        area (its test and lint commands as the repository defines them). Note every own decision
-        for `AX_DEVIATIONS_AT_END` as it is made.
+        written. Run verify --phase code --incremental where configured. Run the affected tests
+        until green. Defer the integrated suite to the final configured verification after review.
       </Action>
     </Step>
 
@@ -244,36 +244,27 @@
     <Step id="STEP_7_REPORT">
       <Goal>The operator knows what is true now and what is theirs to decide.</Goal>
       <Action>
-        Send one message per `FEATURE_REPORT_FORMAT`. When own decisions or open behaviour choices
-        exist, follow it with ONE `AskUserQuestion` over them per `AX_DEVIATIONS_AT_END` and apply
-        the answers. The flow ends at the report: commit, push and merge request wait for the
-        operator's word, and the full-flow menu (critic, scaffold, audit) is not offered.
+        Recheck affected scenarios after review fixes. Run final configured verification once
+        (gennady verify --phase ready --incremental) on the staged change. Reuse checks through
+        the normal hook. Follow project delivery permissions. When authorized, commit on the
+        task branch, check gennady sdd-state --handoff origin/main (or origin/master) for projects
+        with ready, push the feature branch and open its MR. Do not wait for another task.
+        Never bypass a failed hook. If blocked or missing authority, use AskUserQuestion now with
+        a concrete resolution and defer option. No Git or MR workflow: use the agreed local handoff.
+        Apply FEATURE_REPORT_FORMAT. For an MR ask via AskUserQuestion to install this demo or
+        defer. On consent check the exact MR revision and use the project preview command. On
+        failure ask interactively how to resolve it. After launch ask for acceptance. No automatic merge.
       </Action>
     </Step>
   </ExecutionPlan>
 
   <Contracts>
     <Contract id="FEATURE_REPORT_FORMAT">
-      ```
-      ✅ <что теперь умеет продукт — одна строка>
-
-      **Что сделано**
-      - Спека: <файл> — <N сценариев>, <что изменено>
-      - Тесты: <файлы> — <N новых>, были красными по причине <…>, теперь зелёные
-      - Код: <N файлов>, +<a>/−<b>; переиспользовано: <…>
-
-      **Проверки**
-      - <команда> → <результат>   (каждая запущенная; незапущенные — отдельной строкой с причиной)
-      - Ревью диффа: <CLEAN | N находок: K исправлено, M отклонено>
-
-      **Решил сам** (если есть)
-      1. <что> — <почему> — <где>
-
-      **На потом** (если есть)
-      - <что> — <где видно>
-
-      Ничего не закоммичено.
-      ```
+      First line exactly one verdict in the operator language. НЕ ВЫПОЛНЕНО with the blocker
+      while required steps remain. ГОТОВО К ПРИЁМКЕ with linked MR after checks and delivery.
+      ВЫПОЛНЕНО only after explicit acceptance. Give the visible result and two or three achievable
+      actions with expected outcomes. Keep command lists, timings and resource details in logs.
+      A text-only client asks the same question in plain language. Never end with a silent report.
     </Contract>
   </Contracts>
 </SddFeature>

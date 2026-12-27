@@ -4,7 +4,8 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { parallelChanges } from './parallel.ts';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { homedir } from 'node:os';
 
 /** @purpose Query local Git metadata without switching branches. */
 function git(dir: string, ...args: string[]): string {
@@ -157,4 +158,36 @@ export function prepareWorktree(basePath: string, taskPath: string): string[] {
     report.push('Peer comparison unavailable. Inspect shared documents before integration.');
   }
   return report;
+}
+
+/** @purpose Suggest a free checkout location without creating directories or touching caches.
+ * @param root Base checkout.
+ * @returns A location hint, never a mandatory project layout.
+ */
+export function suggestWorktree(root: string) {
+  const base = fs.realpathSync(root);
+  const local = join(base, '.tmp', 'worktrees');
+  const external = join(homedir(), '.gennady', 'sdd-v2', basename(base));
+  const probe = '.tmp/worktrees/task';
+  let ignored = false;
+  try {
+    ignored =
+      git(base, 'check-ignore', '--', probe) === probe &&
+      ['.tmp', '.tmp/worktrees'].every((rel) => {
+        const info = fs.lstatSync(join(base, rel), { throwIfNoEntry: false });
+        return !info || info.isDirectory();
+      });
+  } catch {
+    /* No ignore rule. Use the external suggestion. */
+  }
+  const parent = ignored ? local : external;
+  let index = 1;
+  while (present(join(parent, 'task-' + index))) index++;
+  return {
+    suggestedPath: join(parent, 'task-' + index),
+    reason: ignored
+      ? 'Project ignores task worktrees'
+      : 'Keep the project free of nested checkouts',
+    hint: 'Pick another unused path if preferred. Use task-local scratch for temporary files.',
+  };
 }
