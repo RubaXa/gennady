@@ -2,6 +2,7 @@
 // @consumers: thin sdd-verify facade
 // @spec: CLI-SDD-VERIFY
 
+import { parse as parseYaml } from 'yaml';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -773,6 +774,21 @@ export function currentSddRecheckWorktreeDigest(
   return currentSddPhaseWorktreeDigestInternal(root, ticketPath, sddPhase, undefined, true);
 }
 
+// Opt-in applies only to dated reports and their index. The policy itself remains an input.
+// Unreadable, linked or malformed configuration keeps full verification.
+function reportsAreBookkeeping(root: string): boolean {
+  try {
+    const config = path.join(root, 'gennady.yaml');
+    return (
+      fs.lstatSync(config).isFile() &&
+      parseYaml(fs.readFileSync(config, 'utf8'), { maxAliasCount: 10 })?.delivery?.taskReports ===
+        true
+    );
+  } catch {
+    return false;
+  }
+}
+
 function currentSddPhaseWorktreeDigestInternal(
   root: string,
   ticketPath: string,
@@ -804,6 +820,8 @@ function currentSddPhaseWorktreeDigestInternal(
     .filter((file) => file === ticketRelative || !downstream.has(file))
     .sort((left, right) => left.localeCompare(right));
   const digestPaths = new Set(files);
+  const reports = reportsAreBookkeeping(root);
+  const owner = reports ? fs.readFileSync(ticketPath, 'utf8') : '';
   for (const file of files) {
     const absolute = path.join(root, file);
     let entry: fs.Stats;
@@ -816,6 +834,16 @@ function currentSddPhaseWorktreeDigestInternal(
       // when that already-verified tombstone is staged and committed.
       continue;
     }
+    if (
+      reports &&
+      file !== ticketRelative &&
+      entry.isFile() &&
+      !(entry.mode & 0o111) &&
+      /^docs\/tasks\/(?:README|\d{4}-\d{2}-\d{2}-[a-z0-9-]+)\.md$/.test(file) &&
+      !owner.includes(path.basename(file)) &&
+      !owner.includes('docs/tasks/')
+    )
+      continue;
     hash.update(`path\0${file}\0${normalizedDigestMode(entry)}\0`);
     if (entry.isSymbolicLink()) hash.update(fs.readlinkSync(absolute));
     else if (entry.isFile()) {

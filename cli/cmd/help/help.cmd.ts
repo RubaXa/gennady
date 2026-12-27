@@ -40,6 +40,7 @@ console.info(
   '  orient            Navigate file headers/DBC; --coverage queries declared SDD obligations'
 );
 console.info('  sdd-orient        Show one spec or scope neighbourhood in the SDD graph');
+console.info('  preview           Launch one verified macOS preview through the project adapter');
 console.info('  sdd-state         Report deterministic project SDD state and readiness');
 console.info('  sdd-check         Check SDD artifacts; --coverage diagnoses declared ownership');
 console.info('  sdd-extract       Extract one anchored section from an SDD artifact');

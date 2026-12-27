@@ -2,7 +2,16 @@
 // @spec: CLI-SDD-STATE
 // @consumers: gennady.ts
 
-if (process.argv[3] === '--prepare-worktree') {
+if (process.argv[3] === '--parallel') {
+  try {
+    if (process.argv.length !== 5) throw new Error('Supply the integration ref');
+    const { parallelChanges } = await import('./parallel.ts');
+    console.info(JSON.stringify(parallelChanges(process.cwd(), process.argv[4]!)));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Parallel status unavailable');
+    process.exitCode = 1;
+  }
+} else if (process.argv[3] === '--prepare-worktree') {
   try {
     if (process.argv.length !== 5) throw new Error('Supply one task worktree path');
     const { prepareWorktree } = await import('./worktree.ts');

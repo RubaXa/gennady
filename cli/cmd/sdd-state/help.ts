@@ -10,6 +10,9 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info(
+    '  npx gennady sdd-state --parallel BASE   (read-only peer changes, decision IDs and Markdown conflicts, after git add)'
+  );
+  console.info(
     '  npx gennady sdd-state --prepare-worktree PATH   (from clean main/master, reuse dependencies in a fresh linked checkout on macOS)'
   );
   console.info(

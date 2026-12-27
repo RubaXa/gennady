@@ -3,6 +3,7 @@
 // @consumers: sdd-state
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import { parallelChanges } from './parallel.ts';
 import { join } from 'node:path';
 
 /** @purpose Query local Git metadata without switching branches. */
@@ -144,6 +145,16 @@ export function prepareWorktree(basePath: string, taskPath: string): string[] {
       { cwd: '/' }
     );
     report.push(...clones.map((name) => name + ' shared via copy-on-write'));
+  }
+  try {
+    const active = parallelChanges(task, baseBranch);
+    if (active.peers.length)
+      report.push(
+        JSON.stringify(active),
+        'After staging shared documents compare again: gennady sdd-state --parallel ' + baseBranch
+      );
+  } catch {
+    report.push('Peer comparison unavailable. Inspect shared documents before integration.');
   }
   return report;
 }

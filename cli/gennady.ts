@@ -221,6 +221,12 @@ if (helpArgs.some((a) => helpFlags.has(a))) {
       await import('./cmd/vcs-react/help.ts').then((m) => m.printHelp());
       helpLoaded = true;
       break;
+    case 'preview':
+      console.info(
+        'gennady preview BUNDLE_ID PATH.app — macOS npm preview:local adapter. Exit 3 when another preview owns the slot.'
+      );
+      helpLoaded = true;
+      break;
     case 'sdd-state':
       await import('./cmd/sdd-state/help.ts').then((m) => m.printHelp());
       helpLoaded = true;
@@ -444,6 +450,20 @@ switch (command) {
     await import('./cmd/vcs-react/index.ts');
     break;
 
+  case 'preview': {
+    try {
+      if (process.argv.length !== 5) throw new Error('Usage: gennady preview BUNDLE_ID PATH.app');
+      const { preview } = await import('./cmd/preview/index.ts');
+      const result = preview(process.cwd(), process.argv[3]!, process.argv[4]!);
+      console.info(JSON.stringify(result));
+      if (result.status === 'FAILED') process.exitCode = 1;
+      if (result.status === 'WAITING') process.exitCode = 3;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : 'Preview unavailable');
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'sdd-state':
     await import('./cmd/sdd-state/index.ts');
     break;

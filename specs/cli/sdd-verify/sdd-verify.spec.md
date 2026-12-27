@@ -71,6 +71,8 @@ Standalone Verify и область выполнения проектных ге
 
 ## 2. Module Usage Example
 
+При явном `delivery.taskReports: true` в gennady.yaml обычные отчёты `docs/tasks/YYYY-MM-DD-slug.md` и их README не меняют актуальность фазы. Ссылки из тикета, исполняемые файлы, симлинки и изменения требований сохраняют проверку. По умолчанию учитываются все отчёты.
+
 ```bash
 # профиль full (по умолчанию) — всё прошло
 $ npx gennady sdd-verify
