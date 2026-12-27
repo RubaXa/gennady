@@ -111,3 +111,17 @@ for (const digest of [currentSddPhaseWorktreeDigest, currentSddRecheckWorktreeDi
     assert.notEqual(id(), explicit);
   });
 }
+
+test('parallel changes detect different decisions assigned the same inline approval ID', (t) => {
+  const { dir, root, git, put } = fixture(t);
+  put('panel.md', 'Original WHA-DL-72\n');
+  git('add', 'panel.md');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', 'commit', '-qm', 'base');
+  const other = join(dir, 'other');
+  git('worktree', 'add', '-qb', 'feat/notifications', other);
+  const approval = (feature: string) =>
+    'Related WHA-DL-72\n- **Operator decision:** approved — ' + feature + ' (дельта WHA-DL-99)\n';
+  fs.writeFileSync(join(other, 'panel.md'), approval('notifications'));
+  put('panel.md', approval('copy'));
+  assert.deepEqual(parallelChanges(root, 'main').peers[0]?.duplicateIds, ['WHA-DL-99']);
+});

@@ -38,6 +38,13 @@ function changes(root: string, base: string) {
       (m) => m[1]!
     )
   );
+  // Feature decisions may be declared inline in Approval #1, with no standalone heading.
+  // Ignore incidental references to old decisions elsewhere on the requirement line.
+  for (const line of patch.split('\n')) {
+    if (!/^\+[-* ]*\**Operator decision\s*:/i.test(line)) continue;
+    const declared = line.match(/(?:дельта|delta)\s+[*`]*([A-Z][A-Z0-9-]*-DL-\d+)\b/iu);
+    if (declared) ids.add(declared[1]!.toUpperCase());
+  }
   const paths = git(root, 'diff', '--name-only', '--no-renames', '-z', base, '--', '*.md')
     .split('\0')
     .filter(Boolean);
