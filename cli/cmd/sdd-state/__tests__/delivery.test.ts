@@ -1,5 +1,5 @@
 // @file: Concurrent documentation, verification identity and exclusive preview controls.
-// @spec: CLI-SDD-STATE, CLI-SDD-VERIFY
+// @spec: CLI-SDD-STATE
 // @consumers: node:test
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
