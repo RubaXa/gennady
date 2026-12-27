@@ -49,7 +49,7 @@ export function printHelp(): void {
     '  --authoring: exact path returned by sdd-new; full ticket structure/owner/phase/BDD feedback before the next ticket; max 12 shown; no receipts, coverage execution, siblings, trackers, or global scan'
   );
   console.info(
-    '  --spec --authoring: validates skeleton sections/headings/markers/lists/REQ IDs; auto-fixes only trivial whitespace and indentation; content gaps remain warn-only'
+    '  --spec --authoring: validates skeleton sections/headings/markers/lists/REQ IDs; auto-fixes only trivial whitespace and indentation; content gaps are errors'
   );
   console.info(
     '  --format json: machine-readable findings with code, file, section, reason, next step, and example; filter directly without a shell pipe'
@@ -85,7 +85,7 @@ export function printHelp(): void {
     '  --changed: V2 FILE_RELATIONS (canonical @spec owner; legacy headers are migration evidence) ·'
   );
   console.info(
-    '             CONSUMERS_RESOLVABLE (@consumers: identifiers resolve elsewhere in the repo, warn-only)'
+    '             CONSUMERS_RESOLVABLE (@consumers: identifiers resolve elsewhere in the repo)'
   );
   console.info(
     '             unborn HEAD checks untracked sources; corrupt/unavailable git fails with preserved status/stderr (never empty-clean)'
@@ -104,10 +104,8 @@ export function printHelp(): void {
   console.info(
     '  --authoring: `repo-relative-file:line: severity: stable-code  [SECTION] Fix: …`.'
   );
+  console.info('  --all: an empty project is clean (exit 0)');
   console.info(
-    '  --all: zero resolvable tickets under [project-root] is an informational SDD_NO_TICKETS_FOUND (pre-scaffold state, exit 0)'
-  );
-  console.info(
-    'Exit codes: 0 clean (warnings/info allowed)   1 error(s) found   2 --task named an unknown or ambiguous Task-ID (ERR_CLI_SDD_CHECK_UNKNOWN_ID / ERR_CLI_SDD_CHECK_AMBIGUOUS_ID)   4 bad invocation'
+    'Exit codes: 0 clean (including an empty project)   1 error(s) found   2 --task named an unknown or ambiguous Task-ID (ERR_CLI_SDD_CHECK_UNKNOWN_ID / ERR_CLI_SDD_CHECK_AMBIGUOUS_ID)   4 bad invocation'
   );
 }

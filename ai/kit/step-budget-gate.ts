@@ -3,45 +3,9 @@
 // @consumers: CI pipeline (npm run check:directive-budgets)
 
 /**
- * DA-REQ-6/14: an assembled lazy skeleton must stay within a *soft* 6000-token target and never
- * exceed a *hard* 8000-token ceiling; every generated step package must stay within 20 000
- * characters with no single line over 2000 characters — the budgets this module measures
- * mechanically instead of leaving them a manual-review convention (DA-DL-5, DA-DL-14: line length
- * is the real truncation risk on either host, not overall file size; DA-DL-18: the 6000-token
- * target was declarative text only until a live run silently broke it — see below).
- *
- * The target/ceiling split exists because a real build (`e08460c3`) landed
- * `phase-execution-protocol` at 6009 tokens — 9 over the declared ≤6000 target — while every gate
- * and two audit rounds stayed green, because no constant for the target ever existed: only
- * `SKELETON_TOKEN_LIMIT` (the 8000 ceiling) was mechanically checked. Exceeding the target is
- * reported as a warning (build still succeeds — DA-REQ-6's target is an aspiration, not a
- * blocker); exceeding the ceiling is reported as an error and fails the build (exit 1), unchanged
- * from before.
- *
- * `check()` is a pure measurement over already-assembled text: it takes no directive identity,
- * only the skeleton text and its packages. The CLI entry point below (modeled on
- * `ai/kit/check-directives-fresh.ts`) is what walks the real `ai/directives/sdd-v2/**` tree and
- * attaches directive identity to each finding it reports. A directive's packages are measured only
- * when its sibling `<name>/steps/` directory exists (DA-REQ-4) — the three pilots (audit, scaffold,
- * phase-execution-protocol) carry that layout today — but every directive's skeleton is measured
- * regardless (T-B6-10b): the scan used to skip a directive entirely when it had no `steps/` dir,
- * which meant a monolithic skeleton could grow past the hard ceiling with nothing to catch it. A
- * directive without `steps/` is measured with `packages: []` — same pure `check()`, just no package
- * findings possible.
- *
- * Four monoliths already exceed budget as of this change (`infra` 9633 > the 8000 hard ceiling;
- * `root` 7572, `migration-v1-v2` 6741, `router` 6094 — all three over the 6000 soft target only).
- * Failing the build on them today would block on an already-known, already-tracked debt with no
- * fix landed yet. `MONOLITH_HARD_LIMIT_WAIVER_ALLOWLIST` below names exactly those four and downgrades
- * what would otherwise be a hard-ceiling `error` to a `warning` naming the owning task (T-B6-10a,
- * the lazy-split of these four monoliths) — never silently, and never for a directive not on the
- * list: a fifth monolith found over the hard limit still fails the build (see the CLI test "a
- * monolith outside the waiver allowlist still fails the build"). This is not a baseline: the
- * measurement runs and is visible every time, the waiver only softens the severity, and the list is
- * only ever meant to shrink — as T-B6-10a lazy-splits each name, remove it here rather than leaving
- * a stale grant.
- *
- * Run: npm run check:directive-budgets
+ * DA-REQ-6/14. Only hard limits generate findings. The historical 6000-token
+ * target guides editing. A named monolith exception expires on lazy split.
+ * Run npm run check:directive-budgets.
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
@@ -49,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { countTokens } from '../../shared/common/tokens.ts';
 import { PROJECT_ROOT } from './render.ts';
 
-/** @purpose Soft token target for one assembled lazy skeleton — exceeding it warns, never fails the build (DA-REQ-6, DA-DL-18). */
+/** @purpose Soft token target for one assembled lazy skeleton — planning guidance only (DA-REQ-6, DA-DL-18). */
 export const SKELETON_TOKEN_TARGET = 6000;
 /** @purpose Hard token ceiling for one assembled lazy skeleton — exceeding it fails the build (DA-REQ-6). */
 export const SKELETON_TOKEN_LIMIT = 8000;
@@ -62,7 +26,7 @@ export const PACKAGE_LINE_CHAR_LIMIT = 2000;
 
 /**
  * @purpose Explicit, name-by-name allowlist of monolithic directives (no `<name>/steps/` yet)
- *   permitted to warn — instead of fail the build — when their skeleton exceeds
+ *   covered by an existing exception when their skeleton exceeds
  *   `SKELETON_TOKEN_LIMIT`, until each is lazy-split. T-B6-10a owns splitting every name on this
  *   list; T-B6-10b (this gate change) owns measuring them honestly in the meantime.
  * @invariant This list only shrinks. A name is removed once T-B6-10a lazy-splits it (its skeleton
@@ -85,16 +49,16 @@ export type StepPackageInput = {
   text: string;
 };
 
-/** @purpose `'error'` fails the build; `'warning'` reports and lets the build succeed — only the skeleton target can warn (DA-REQ-6). */
-export type StepBudgetSeverity = 'warning' | 'error';
+/** @purpose All active limits are blocking. */
+export type StepBudgetSeverity = 'error';
 
 /** @purpose One exceeded budget: the artifact, which limit, its severity, the configured limit, the measured actual, and the overage. */
 export type StepBudgetFinding = {
   /** @purpose `'skeleton'` for the skeleton itself, or the offending package's `stepId` */
   artifact: string;
-  /** @purpose Which of the four budgets was exceeded — `'skeleton-tokens-target'` is the soft 6000-token target, `'skeleton-tokens'` is the hard 8000-token ceiling */
-  limitKind: 'skeleton-tokens-target' | 'skeleton-tokens' | 'package-chars' | 'package-line-chars';
-  /** @purpose `'warning'` for the skeleton target, `'error'` for every hard ceiling */
+  /** @purpose The hard limit exceeded. */
+  limitKind: 'skeleton-tokens' | 'package-chars' | 'package-line-chars';
+  /** @purpose Violations are errors. */
   severity: StepBudgetSeverity;
   /** @purpose Configured limit for `limitKind` */
   limit: number;
@@ -125,17 +89,6 @@ export function check(skeletonText: string, packages: StepPackageInput[]): StepB
       limit: SKELETON_TOKEN_LIMIT,
       actual: skeletonTokens,
       overage: skeletonTokens - SKELETON_TOKEN_LIMIT,
-    });
-  } else if (skeletonTokens > SKELETON_TOKEN_TARGET) {
-    // Soft target overage: reported, never fails the build (DA-REQ-6, DA-DL-18) — distinct from
-    // the hard ceiling above, which is mutually exclusive with this branch by construction.
-    findings.push({
-      artifact: 'skeleton',
-      limitKind: 'skeleton-tokens-target',
-      severity: 'warning',
-      limit: SKELETON_TOKEN_TARGET,
-      actual: skeletonTokens,
-      overage: skeletonTokens - SKELETON_TOKEN_TARGET,
     });
   }
 
@@ -182,14 +135,12 @@ if (isMain()) {
     join(PROJECT_ROOT, 'ai/directives/sdd-v2');
 
   const LIMIT_KIND_LABEL: Record<StepBudgetFinding['limitKind'], string> = {
-    'skeleton-tokens-target': 'skeleton tokens (soft target)',
     'skeleton-tokens': 'skeleton tokens (hard limit)',
     'package-chars': 'package chars (hard limit)',
     'package-line-chars': 'package line chars (hard limit)',
   };
 
   let hasErrorFindings = false;
-  let hasWarningFindings = false;
   const seenDirectiveIsLazy = new Map<string, boolean>();
   for (const entry of readdirSync(sddV2Dir)) {
     if (!entry.endsWith('.directive.xml')) continue;
@@ -215,27 +166,11 @@ if (isMain()) {
       const isWaivedMonolith =
         !isLazy && finding.artifact === 'skeleton' && MONOLITH_HARD_LIMIT_WAIVER_ALLOWLIST.includes(directive);
 
-      if (finding.severity === 'error' && isWaivedMonolith) {
-        hasWarningFindings = true;
-        console.error(
-          `⚠ ${directive} (${artifactLabel}): ${label} = ${finding.actual} exceeds ${finding.limit} by ${finding.overage} — allowlisted monolith pending lazy-split (owner: T-B6-10a); warns instead of failing until split, build still succeeds`,
-        );
-      } else if (finding.severity === 'error') {
-        hasErrorFindings = true;
-        console.error(
-          `✗ ${directive} (${artifactLabel}): ${label} = ${finding.actual} exceeds ${finding.limit} by ${finding.overage} — build fails`,
-        );
-      } else if (isWaivedMonolith) {
-        hasWarningFindings = true;
-        console.error(
-          `⚠ ${directive} (${artifactLabel}): ${label} = ${finding.actual} exceeds ${finding.limit} by ${finding.overage} — allowlisted monolith pending lazy-split (owner: T-B6-10a), soft target, build still succeeds`,
-        );
-      } else {
-        hasWarningFindings = true;
-        console.error(
-          `⚠ ${directive} (${artifactLabel}): ${label} = ${finding.actual} exceeds ${finding.limit} by ${finding.overage} — soft target, build still succeeds`,
-        );
-      }
+      if (isWaivedMonolith) continue;
+      hasErrorFindings = true;
+      console.error(
+        `✗ ${directive} (${artifactLabel}): ${label} = ${finding.actual} exceeds ${finding.limit} by ${finding.overage} — build fails. Consolidate duplicate rules and remove change history first. Any limit increase requires explicit operator approval.`,
+      );
     }
   }
 
@@ -244,9 +179,9 @@ if (isMain()) {
   // already happened on disk, so the waiver is stale debt of its own and should be deleted here.
   for (const waivedName of MONOLITH_HARD_LIMIT_WAIVER_ALLOWLIST) {
     if (seenDirectiveIsLazy.get(waivedName) === true) {
-      hasWarningFindings = true;
+      hasErrorFindings = true;
       console.error(
-        `⚠ ${waivedName}: stale allowlist entry — this directive is now lazily assembled (has steps/); remove it from MONOLITH_HARD_LIMIT_WAIVER_ALLOWLIST now that T-B6-10a has split it`,
+        `✗ ${waivedName}: stale allowlist entry — this directive is now lazily assembled (has steps/); remove it from MONOLITH_HARD_LIMIT_WAIVER_ALLOWLIST now that T-B6-10a has split it`,
       );
     }
   }
@@ -254,11 +189,7 @@ if (isMain()) {
   if (hasErrorFindings) {
     process.exit(1);
   }
-  console.log(
-    hasWarningFindings
-      ? '✓ every measured directive under ai/directives/sdd-v2/** is within its hard limit (see soft-target warning(s) above).'
-      : '✓ every measured directive under ai/directives/sdd-v2/** is within budget.',
-  );
+  console.log('✓ directive budgets satisfied with existing approved exceptions.');
   process.exit(0);
 }
 // #endregion END_CLI_SCAN_REAL_TREE

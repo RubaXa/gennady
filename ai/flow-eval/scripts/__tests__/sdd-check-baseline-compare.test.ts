@@ -137,3 +137,15 @@ describe('countsByCode', () => {
     });
   });
 });
+
+it('charges each approved historical violation once and rejects a changed reason', () => {
+  const row = {
+    code: 'SDD_TABLE_CELL_TOO_LONG',
+    file: 'spec.md',
+    severity: 'error' as const,
+    reason: 'first',
+  };
+  assert.equal(zeroNewErrorVerdict({ findings: [row] }, [row]).ok, true);
+  assert.equal(zeroNewErrorVerdict({ findings: [row] }, [row, row]).ok, false);
+  assert.equal(zeroNewErrorVerdict({ findings: [row] }, [{ ...row, reason: 'second' }]).ok, false);
+});

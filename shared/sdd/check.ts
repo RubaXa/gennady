@@ -15,7 +15,13 @@ import { legacyHeaderBody } from './anchor-inject.ts';
 import { parseGraphEdges } from './portal.ts';
 import type { Scope, GraphEdge } from './portal.ts';
 import type { FlowVersion } from './flow.ts';
-import { SCOPE_KINDS, TEMPLATES, loadBearingSections, foldSections } from './templates.ts';
+import {
+  BLOCKER_TRAIL_HINT,
+  SCOPE_KINDS,
+  TEMPLATES,
+  loadBearingSections,
+  foldSections,
+} from './templates.ts';
 import {
   validateTaskId,
   findPrefixClashes,
@@ -585,7 +591,7 @@ export function checkTicket(
   // #endregion END_REOPENS
 
   // #region START_DONE_PLACEHOLDERS — a DONE ticket has no scaffold placeholders left
-  if (isDone && hasPlaceholder(content)) {
+  if (isDone && hasPlaceholder(content.replace(BLOCKER_TRAIL_HINT, ''))) {
     warn(
       'SDD_DONE_WITH_PLACEHOLDERS',
       'Status is DONE but unreplaced <…> scaffold placeholders remain.'

@@ -33,8 +33,8 @@ import { authoringProtocolIdentity, readAuthoringRuntimeVersion } from './author
 import { collectAuthoringReflection } from './authoring-reflection.ts';
 import { selectedAuthoringTransfer } from './authoring-transfer.ts';
 import { resolveBasePrompt } from './prompts.ts';
+import { binaryStructure, checkR1Structure } from './live-structure.ts';
 import {
-  checkR1Structure,
   checkAuthoringReadiness,
   checkCompletion,
   checkCheckpointResults,
@@ -579,6 +579,7 @@ export async function runAndReportBody(
         pass: false,
         detail: 'host execution evidence unavailable',
       };
+      quality = binaryStructure(quality);
     } else if (!interrupted && scenario?.authoringBenchmark && scenario.directory) {
       quality = checkAuthoringBenchmark(scenario.directory, scenario.authoringBenchmark.caseId);
       console.log(

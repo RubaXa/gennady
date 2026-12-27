@@ -158,7 +158,7 @@ describe('SddCheckCommand', () => {
     assert.match(r.text, /✅ clean/);
   });
 
-  it('--spec --authoring returns non-blocking section-local hints for a fresh skeleton', async () => {
+  it('--spec --authoring returns blocking section-local errors for a fresh skeleton', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sdd-check-spec-authoring-'));
     try {
       mkdirSync(join(root, 'specs', 'generic'), { recursive: true });
@@ -168,12 +168,12 @@ describe('SddCheckCommand', () => {
         TEMPLATES.library.skeleton.replaceAll('<scope-name>', 'generic')
       );
       const result = await mod.run(argv('--spec', path, '--authoring'), root);
-      assert.strictEqual(result.exitCode, 0, result.text);
-      assert.match(result.text, /warn: SDD_SPEC_SECTION_MISSING/);
-      assert.match(result.text, /warn: SDD_AUTHORING_PLACEHOLDER/);
+      assert.strictEqual(result.exitCode, 1, result.text);
+      assert.match(result.text, /error: SDD_SPEC_SECTION_MISSING/);
+      assert.match(result.text, /error: SDD_AUTHORING_PLACEHOLDER/);
       assert.match(result.text, /local skeleton comment/);
       assert.doesNotMatch(result.text, /MODULE_MAP is not filled/);
-      assert.match(result.text, /draft hints do not block/);
+      assert.match(result.text, /all findings block completion/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -199,8 +199,9 @@ describe('SddCheckCommand', () => {
         };
         findings: Array<Record<string, unknown>>;
       };
-      assert.strictEqual(result.exitCode, 0, result.text);
+      assert.strictEqual(result.exitCode, 1, result.text);
       assert.strictEqual(report.schema, 'gennady.sdd-check.findings.v1');
+      assert.ok(report.findings.every((f) => f.severity === 'error'));
       assert.strictEqual(report.authoring.writeMode, 'whole-document');
       assert.strictEqual(report.authoring.completion, 'blocked');
       assert.match(report.authoring.requirement, /zero remaining findings/);
@@ -264,7 +265,7 @@ describe('SddCheckCommand', () => {
       const result = await mod.run(argv('--spec', path, '--authoring'), root);
       const written = readFileSync(join(root, path), 'utf8');
 
-      assert.strictEqual(result.exitCode, 0, result.text);
+      assert.strictEqual(result.exitCode, 1, result.text);
       assert.match(result.text, /SDD_AUTHORING_AUTO_FIXED/);
       assert.match(written, /^## Vision & Primary Goal$/m);
       assert.match(written, /^- explicit exclusion$/m);
@@ -360,7 +361,7 @@ describe('SddCheckCommand', () => {
     try {
       process.chdir(parent);
       const result = await mod.run(argv('--changed', repo));
-      assert.strictEqual(result.exitCode, 0, result.text);
+      assert.strictEqual(result.exitCode, 1, result.text);
       assert.match(result.text, /CONSUMERS_UNRESOLVED/);
       assert.throws(() => readFileSync(marker, 'utf-8'));
     } finally {
@@ -761,7 +762,7 @@ describe('SddCheckCommand', () => {
     assert.match(r.text, /SDD_BROKEN_SPEC_REF/);
   });
 
-  it('--task: spec anchor resolving to a heading is clean; a missing one warns', async () => {
+  it('--task: spec anchor resolving to a heading is clean; a missing one fails', async () => {
     writeFileSync(join(dir, 'ref.spec.md'), '# Ref\n\n### RealEntity\nbody', 'utf-8');
     const ok = join(dir, 'good-anchor.md');
     writeFileSync(ok, specRefTicket('./ref.spec.md#realentity'), 'utf-8');
@@ -1488,7 +1489,7 @@ describe('SddCheckCommand', () => {
     }
   });
 
-  it('--task warns SDD_BDD_TESTFILE_AMBIGUOUS when a declared basename matches >1 file', async () => {
+  it('--task reports SDD_BDD_TESTFILE_AMBIGUOUS when a declared basename matches >1 file', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'sdd-check-cwd-'));
     const prevCwd = process.cwd();
     try {
@@ -1602,7 +1603,7 @@ describe('SddCheckCommand', () => {
     assert.strictEqual(r.exitCode, 1, 'clean-sheet registry corruption must block');
   });
 
-  it('--all before authoring ignores unrelated Markdown when specs/ and tasks/ are absent, and zero tickets is informational SDD_NO_TICKETS_FOUND (exit 0), not a red check', async () => {
+  it('--all before authoring ignores unrelated Markdown when specs/ and tasks/ are absent, and zero tickets is clean (exit 0), not a red check', async () => {
     const root = join(dir, 'empty-pre-authoring-proj');
     mkdirSync(join(root, 'ai', 'directives'), { recursive: true });
     writeFileSync(
@@ -1615,8 +1616,8 @@ describe('SddCheckCommand', () => {
       process.chdir(root);
       const r = await mod.run(argv('--all'));
       assert.strictEqual(r.exitCode, 0);
-      assert.match(r.text, /SDD_NO_TICKETS_FOUND/);
-      assert.doesNotMatch(r.text, /error: SDD_NO_TICKETS_FOUND/);
+      assert.doesNotMatch(r.text, /SDD_NO_TICKETS_FOUND/);
+      assert.match(r.text, /✅ clean/);
       // the unrelated bundled-example.md outside specs/tasks is still not walked/reported.
       assert.doesNotMatch(r.text, /bundled-example/);
     } finally {
@@ -1624,14 +1625,14 @@ describe('SddCheckCommand', () => {
     }
   });
 
-  it('--all: zero tickets is informational SDD_NO_TICKETS_FOUND (warn, exit 0) even when specs/ exists with a spec but no ticket', async () => {
+  it('--all: zero tickets is clean (exit 0) even when specs/ exists with a spec but no ticket', async () => {
     const root = join(dir, 'no-tickets-proj');
     const scopeDir = join(root, 'specs', 'cli');
     mkdirSync(scopeDir, { recursive: true });
     writeFileSync(join(scopeDir, 'cli.spec.md'), '# cli\n\nno tickets scaffolded yet.\n', 'utf-8');
     const r = await mod.run(argv('--all', root));
     assert.strictEqual(r.exitCode, 0);
-    assert.match(r.text, /warn: SDD_NO_TICKETS_FOUND/);
+    assert.doesNotMatch(r.text, /SDD_NO_TICKETS_FOUND/);
   });
 
   it('--all: at least one ticket resolved (even a legacy one) does not trigger SDD_NO_TICKETS_FOUND', async () => {
@@ -1676,7 +1677,8 @@ describe('SddCheckCommand', () => {
     const viaAll = await mod.run(argv('--all', root));
     const viaTask = await mod.run(argv('--task', legacyPath));
     assert.strictEqual(viaTask.exitCode, viaAll.exitCode);
-    assert.strictEqual(viaTask.exitCode, 0);
+    assert.strictEqual(viaTask.exitCode, 1, viaTask.text);
+    assert.match(viaTask.text, /error: SDD_LEGACY_TICKET_UNANCHORED/);
     assert.doesNotMatch(viaTask.text, /SDD_MISSING_META/);
     assert.doesNotMatch(viaTask.text, /SDD_MISSING_EXECUTION_LOG/);
   });
@@ -1996,10 +1998,14 @@ describe('SddCheckCommand', () => {
         'utf-8'
       );
 
+      writeFileSync(
+        join(scopeDir, 'cli.spec.md'),
+        '# cli\n\n<!--SECTION:RESEARCH-->\n## Research\n\n| Date | Document |\n|---|---|\n| 2026-01-01 | [research](./research/2026-01-01-x.research.md) |\n<!--/SECTION:RESEARCH-->\n'
+      );
       const r = await mod.run(argv('--all', root));
       assert.doesNotMatch(r.text, /SDD_RESEARCH_REF_BROKEN/);
       assert.doesNotMatch(r.text, /SDD_RESEARCH_ORPHAN/);
-      assert.strictEqual(r.exitCode, 0);
+      assert.strictEqual(r.exitCode, 0, r.text);
     });
 
     it('--all flags a research-doc link that does not resolve on disk (SDD_RESEARCH_REF_BROKEN, error)', async () => {
@@ -2084,7 +2090,7 @@ describe('SddCheckCommand', () => {
       assert.match(r.text, /SDD_RESEARCH_REF_BROKEN/);
     });
 
-    it("--all flags a research doc that is referenced but has no row in any spec's ## Research section (SDD_RESEARCH_UNREGISTERED, warn)", async () => {
+    it("--all flags a research doc that is referenced but has no row in any spec's ## Research section (SDD_RESEARCH_UNREGISTERED, error)", async () => {
       const root = join(dir, 'research-unregistered-proj');
       const scopeDir = join(root, 'specs', 'cli');
       mkdirSync(join(scopeDir, 'research'), { recursive: true });
@@ -2114,7 +2120,7 @@ describe('SddCheckCommand', () => {
       assert.doesNotMatch(r.text, /SDD_RESEARCH_ORPHAN/);
       assert.match(r.text, /SDD_RESEARCH_UNREGISTERED/);
       assert.match(r.text, /cli\.spec\.md/);
-      assert.strictEqual(r.exitCode, 0, 'unregistered is warn-only — must not fail the gate');
+      assert.strictEqual(r.exitCode, 1, 'unregistered research must fail the gate');
     });
 
     it("--all does not flag SDD_RESEARCH_UNREGISTERED once the research doc has a row in the scope spec's ## Research section", async () => {

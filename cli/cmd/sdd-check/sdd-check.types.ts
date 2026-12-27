@@ -21,7 +21,7 @@ export const ERR_CLI_SDD_CHECK_READ_FAILED = 'ERR_CLI_SDD_CHECK_READ_FAILED' as 
 export type CheckResult = {
   /** @purpose The ESLint-style report (findings + summary) for stdout. */
   text: string;
-  /** @purpose Exit code — 0 clean, 1 errors found, 2 --all found zero tickets, 4 bad invocation. */
+  /** @purpose Exit code — 0 clean, 1 errors found, 2 unknown or ambiguous task, 4 bad invocation. */
   exitCode: number;
 };
 
@@ -81,6 +81,10 @@ function findingExample(finding: Finding, section: string): string {
   return 'Apply the reported repair at the named file and section.';
 }
 
+const isLimit = (f: Finding) => /OVERSIZED|TOO_LONG|VERBOSE|LIMIT_EXCEEDED/.test(f.code);
+const limitRepair =
+  'Check existing requirements for duplicates, merge equivalent rules and remove change history. Preserve distinct scenarios and identifiers. If still over budget, request explicit operator approval with the measured size, current and proposed limits, alternatives and trade-offs.';
+
 /** @purpose Convert one prose finding into the stable JSON findings schema. */
 function structureFinding(finding: Finding): StructuredFinding {
   const section = findingSection(finding);
@@ -91,14 +95,16 @@ function structureFinding(finding: Finding): StructuredFinding {
     line: finding.line ?? null,
     section,
     reason: finding.message,
-    next: `Repair ${section} in ${finding.file}, then rerun the same sdd-check command.`,
+    next: isLimit(finding)
+      ? limitRepair
+      : `Repair ${section} in ${finding.file}, then rerun the same sdd-check command.`,
     example: findingExample(finding, section),
   };
 }
 
 /**
  * @purpose Format findings ESLint-style and derive the exit code.
- * @invariant Exit 1 iff at least one error-severity finding is present; warnings alone exit 0.
+ * @invariant Exit 1 iff at least one error-severity finding is present; the CLI normalizes all violations before reporting.
  * @param findings All findings collected across checked files.
  * @param fileCount Number of files checked (for the summary line).
  * @param [options] Optional output bound and mode-specific repair instruction.
@@ -161,7 +167,7 @@ export function formatFindings(
     (f) =>
       `${f.file}${f.line !== undefined ? `:${f.line}` : ''}: ${f.severity}: ${f.code}  ${f.message}`
   );
-  const summary = `[sdd-check] ${errors} error(s), ${warns} warning(s) across ${fileCount} file(s)`;
+  const summary = `[sdd-check] ${errors} error(s) across ${fileCount} file(s)`;
   const omitted = findings.length - visible.length;
 
   // next: structural findings stay with the current artifact owner. Reconcile is reserved for
@@ -169,6 +175,7 @@ export function formatFindings(
   const hasLanguage = findings.some((f) => f.code === 'SDD_LANGUAGE_CALQUE');
   const hasStructural = findings.some((f) => f.code !== 'SDD_LANGUAGE_CALQUE');
   const next: string[] = options.repairHint ? [`next: ${options.repairHint}`] : [];
+  if (findings.some(isLimit)) next.push('next: ' + limitRepair);
   if (!options.repairHint && hasStructural)
     next.push(
       'next: исправь перечисленные файлы в текущем владеющем шаге и повтори ту же команду; `/sdd-reconcile` нужен только для drift уже утверждённых артефактов.'

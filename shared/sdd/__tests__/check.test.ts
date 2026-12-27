@@ -2,6 +2,7 @@
 // @spec: SHARED
 // @consumers: check
 
+import { BLOCKER_TRAIL_HINT } from '../templates.ts';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -239,6 +240,17 @@ describe('checkTicket', () => {
   it('does not warn when a non-DONE ticket has no open blocker', () => {
     const c = CLEAN.replace('- **Status:** [x] DONE', '- **Status:** [~] IN_PROGRESS');
     assert.ok(!codes(c).includes('SDD_BLOCKER_OPEN'));
+  });
+
+  it('excludes only the exact blocker help comment from a completed ticket', () => {
+    const ticket = CLEAN + '\n' + BLOCKER_TRAIL_HINT;
+    assert.ok(!codes(ticket).includes('SDD_DONE_WITH_PLACEHOLDERS'));
+    assert.ok(codes(ticket + '\n- Note: <TBD>').includes('SDD_DONE_WITH_PLACEHOLDERS'));
+    assert.ok(
+      codes(ticket.replace('Blocker Trail appended', 'Other text')).includes(
+        'SDD_DONE_WITH_PLACEHOLDERS'
+      )
+    );
   });
 
   it('warns on DONE with leftover placeholders', () => {

@@ -248,6 +248,18 @@ export function closeCurrentRound(
     return { ok: false, detail: `phase ${unfinished.phase} ${unfinished.reason}` };
   }
 
+  // The initial scaffold has no date until work begins. Use recorded evidence, never the
+  // close date, and never rewrite an existing date or any previous round.
+  if (lines[currentRound] === '### Round 1 — <YYYY-MM-DD>, initial') {
+    for (const line of lines.slice(searchStart, closeHeads[0] ?? log.closeLine)) {
+      const date = /^- \[x\] `(\d{4}-\d{2}-\d{2})T/.exec(line.trim())?.[1];
+      if (date) {
+        lines[currentRound] = `### Round 1 — ${date}, initial`;
+        break;
+      }
+    }
+  }
+
   const closeBlock = buildCloseBlock(ts).trim();
   if (closeHeads.length === 0) {
     lines.splice(log.closeLine, 0, ...buildCloseBlock(ts).split('\n'));

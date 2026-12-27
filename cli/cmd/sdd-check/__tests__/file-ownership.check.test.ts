@@ -212,7 +212,7 @@ describe('sdd-check file ownership', () => {
       );
       const result = await mod.run(argv('--all', root));
       assert.match(result.text, /src\/generated\.ts: error: SDD_FILE_SPEC_OWNER_UNRESOLVED/);
-      assert.match(result.text, /src\/value\.ts: warn: SDD_FILE_OWNER_PENDING/);
+      assert.match(result.text, /src\/value\.ts: error: SDD_FILE_OWNER_PENDING/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -386,9 +386,9 @@ describe('sdd-check file ownership', () => {
       );
       const result = await mod.run(argv('--changed', migrated.root));
 
-      assert.strictEqual(result.exitCode, 0, result.text);
-      assert.match(result.text, /src\/migrated\.go: warn: SDD_CONSUMERS_UNRESOLVED/);
-      assert.match(result.text, /src\/MigratedTests\.swift: warn: SDD_CONSUMERS_UNRESOLVED/);
+      assert.strictEqual(result.exitCode, 1, result.text);
+      assert.match(result.text, /src\/migrated\.go: error: SDD_CONSUMERS_UNRESOLVED/);
+      assert.match(result.text, /src\/MigratedTests\.swift: error: SDD_CONSUMERS_UNRESOLVED/);
     } finally {
       rmSync(migrated.root, { recursive: true, force: true });
     }

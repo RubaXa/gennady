@@ -14,6 +14,8 @@ export type BaselineFinding = {
   readonly code: string;
   readonly file: string;
   readonly severity: SddCheckSeverity;
+  /** @purpose Exact normalized reason for strict snapshots. */
+  readonly reason?: string;
 };
 
 /** @purpose One raw finding as emitted by `sdd-check --all --format json` (`gennady.sdd-check.findings.v1`). */
@@ -21,6 +23,8 @@ export type RawFinding = {
   readonly code: string;
   readonly file: string;
   readonly severity: string;
+  /** @purpose Diagnostic before project path normalization. */
+  readonly reason?: string;
 };
 
 /**
@@ -56,8 +60,7 @@ function pairKey(f: { code: string; file: string }): string {
 /**
  * @purpose Compare one fresh sdd-check run against the versioned baseline.
  * @invariant Only error-severity findings can fail the gate; any warning — known or new — never does.
- * @invariant The matching key is (code, file) only: line numbers and message text may drift (the
- *   sdd-check message text is not part of the contract) without failing the gate.
+ * @invariant Strict snapshots consume one allowance per matching reason. Legacy snapshots match code and file.
  * @param baseline The versioned baseline (its `findings` list only is read).
  * @param fresh The findings from the current sdd-check --all --format json run.
  * @returns `{ ok: true }` when every fresh error is already present in the baseline by (code, file);
@@ -67,13 +70,27 @@ export function zeroNewErrorVerdict(
   baseline: Pick<SddCheckBaseline, 'findings'>,
   fresh: readonly BaselineFinding[]
 ): ZeroNewErrorVerdict {
+  const remaining = new Map<string, number>();
+  const keyOf = (f: BaselineFinding) => JSON.stringify([f.code, f.file, f.reason]);
+  for (const f of baseline.findings) {
+    if (f.severity === 'error' && f.reason !== undefined) {
+      const id = keyOf(f);
+      remaining.set(id, (remaining.get(id) ?? 0) + 1);
+    }
+  }
   const knownErrorKeys = new Set(
-    baseline.findings.filter((f) => f.severity === 'error').map(pairKey)
+    baseline.findings.filter((f) => f.severity === 'error' && f.reason === undefined).map(pairKey)
   );
   const seen = new Set<string>();
   const newErrors: NewError[] = [];
   for (const finding of fresh) {
     if (finding.severity !== 'error') continue;
+    const id = keyOf(finding);
+    const count = remaining.get(id) ?? 0;
+    if (count > 0) {
+      remaining.set(id, count - 1);
+      continue;
+    }
     const key = pairKey(finding);
     if (knownErrorKeys.has(key) || seen.has(key)) continue;
     seen.add(key);

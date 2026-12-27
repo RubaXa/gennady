@@ -22,7 +22,6 @@ import { readTestCliBundleEntry, TEST_CLI_BUNDLE_ENV } from '../../../scripts/te
 import {
   dedupeSortFindings,
   toBaselineFindings,
-  zeroNewErrorVerdict,
   type BaselineFinding,
   type SddCheckBaseline,
 } from '../scripts/sdd-check-baseline-compare.ts';
@@ -248,22 +247,6 @@ function runCurrentGennady(
     allowExit: [0, 1, 2, 4],
   });
   return { exitCode: result.status ?? -1, text: result.stdout?.toString() ?? '' };
-}
-
-function warningMovement(
-  baseline: SddCheckBaseline,
-  fresh: readonly BaselineFinding[]
-): { new: BaselineFinding[]; resolved: BaselineFinding[] } {
-  const key = (finding: BaselineFinding): string =>
-    `${finding.code}\u0000${finding.file}\u0000${finding.severity}`;
-  const baselineWarnings = baseline.findings.filter((finding) => finding.severity === 'warn');
-  const freshWarnings = fresh.filter((finding) => finding.severity === 'warn');
-  const baselineKeys = new Set(baselineWarnings.map(key));
-  const freshKeys = new Set(freshWarnings.map(key));
-  return {
-    new: freshWarnings.filter((finding) => !baselineKeys.has(key(finding))),
-    resolved: baselineWarnings.filter((finding) => !freshKeys.has(key(finding))),
-  };
 }
 
 function withTempRoot<T>(prefix: string, work: (root: string) => T): T {
@@ -548,16 +531,22 @@ describe('Batch 23A acceptance corpora', () => {
       assert.equal(run.payload.fileCount, goldenContract.source.expectedFileCount);
 
       const fresh = dedupeSortFindings(toBaselineFindings(run.payload.findings));
-      assert.deepEqual(zeroNewErrorVerdict(baseline, fresh), {
-        ok: false,
-        newErrors: goldenContract.errorDelta.newErrors,
-      });
-      assert.deepEqual(warningMovement(baseline, fresh), goldenContract.warningDelta);
+      // The historical fixture remains immutable. Project every old diagnostic,
+      // including the named deltas, into the binary CLI contract.
+      assert.deepEqual(goldenContract.warningDelta.resolved, []);
+      const expected = dedupeSortFindings(
+        [
+          ...baseline.findings,
+          ...goldenContract.errorDelta.newErrors,
+          ...goldenContract.warningDelta.new,
+        ].map(({ code, file }) => ({ code, file, severity: 'error' as const }))
+      );
+      assert.deepEqual(fresh, expected);
       assert.equal(
         run.payload.summary.errors,
-        baseline.totals.errors + goldenContract.errorDelta.newErrors.length
+        baseline.totals.errors + goldenContract.errorDelta.newErrors.length + 432
       );
-      assert.equal(run.payload.summary.warnings, 432);
+      assert.equal(run.payload.summary.warnings, 0);
     });
   });
 
@@ -639,7 +628,7 @@ describe('Batch 23A acceptance corpora', () => {
     });
   });
 
-  it('E-23: malformed coverage is fail-closed on V2, valid is clean, equivalent V1 stays warn-only', () => {
+  it('E-23: malformed coverage is fail-closed on V2, valid is clean, equivalent V1 CLI rejects violations', () => {
     const contract = expectedCase('malformed-coverage-row');
     withTempRoot('gennady-adversarial-coverage-row-', (root) => {
       const malformed = '- All scenarios → Deferred Test Ownership: DEM-other';
@@ -687,14 +676,14 @@ describe('Batch 23A acceptance corpora', () => {
       mkdirSync(join(cliRoot, 'tasks/demo'), { recursive: true });
       writeFileSync(join(cliRoot, legacyPath), coverage(malformed));
       const legacyCli = runCurrentSddCheck(cliRoot, root, ['--task', legacyPath]);
-      assert.equal(legacyCli.exitCode, 0);
+      assert.equal(legacyCli.exitCode, 1);
       assert.deepEqual(cliOutcome(legacyCli.payload), [
-        { code: 'SDD_BDD_COVERAGE_ROW_UNPARSED', severity: 'warn' },
+        { code: 'SDD_BDD_COVERAGE_ROW_UNPARSED', severity: 'error' },
       ]);
     });
   });
 
-  it('E-23: skipped/todo tests cannot close V2 coverage; active counterpart closes; V1 stays warn-only', () => {
+  it('E-23: skipped/todo tests cannot close V2 coverage; active counterpart closes; V1 CLI rejects violations', () => {
     const contract = expectedCase('inactive-skip-todo-test');
     withTempRoot('gennady-adversarial-inactive-test-', (root) => {
       const row = '- scenario → `case.test.ts` :: `does the thing`';
@@ -766,10 +755,10 @@ describe('Batch 23A acceptance corpora', () => {
       mkdirSync(join(cliRoot, 'tasks/demo'), { recursive: true });
       writeFileSync(join(cliRoot, legacyPath), cleanTicket('DEM-legacy', coverage));
       const legacyCli = runCurrentSddCheck(cliRoot, root, ['--task', legacyPath]);
-      assert.equal(legacyCli.exitCode, 0);
+      assert.equal(legacyCli.exitCode, 1);
       assert.deepEqual(cliOutcome(legacyCli.payload), [
-        { code: 'SDD_BDD_SCENARIO_UNTESTED', severity: 'warn' },
-        { code: 'SDD_BDD_SCENARIO_UNTESTED', severity: 'warn' },
+        { code: 'SDD_BDD_SCENARIO_UNTESTED', severity: 'error' },
+        { code: 'SDD_BDD_SCENARIO_UNTESTED', severity: 'error' },
       ]);
     });
   });

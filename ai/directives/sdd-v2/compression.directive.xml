@@ -1,12 +1,10 @@
 <SddCompression keywords="compression, decisions, discussions, collapse, merge, supersession, dedup, evolution, audit-trail, sdd-compression" type="directive" ver="2.0">
   <Mission>
-    Collapse redundant decisions and discussion threads in an SDD artifact set after a document has
-    evolved — without losing information. Over a spec's life the same question gets answered more than
-    once and later answers supersede earlier ones; this protocol merges entries that converged on the
-    same conclusion into one current statement, marks superseded ones (never silently deletes), and keeps
-    every reference resolving. Loaded lazily — by the v1→v2 migration today, reusable by any evolution
-    flow that asks «schлопни решения, которые про одно и то же». Self-sufficient; repeats the
-    operator-facing axioms it needs.
+    During v1→v2 migration and on each revision, including after implementation, fold settled choices into their owning
+    requirements. Keep distinct scenarios and constraints. Discussion is temporary. Retain only open
+    or deferred questions and exceptional rationale needed to understand a trade-off. Replace resolved
+    narrative with the current rule, preserving stable IDs, supersession links and audit evidence.
+    Never turn the specification into a changelog.
 
     Input — an artifact set (specs / tickets) plus the caller's intent. Output — the same set with
     redundant decisions/discussions merged, superseded entries marked, code references repointed, and
@@ -21,8 +19,9 @@
       Every non-obvious decision → a Decision Log entry in `DECISION_LOG_ENTRY_FORMAT` — one line,
       the expanded part in parentheses: `<ACR>-DL-N <date> — <decision> (почему: …; отвергнуто: …;
       риск: …)`; IDs are stable. Non-obvious only (`AX_DECISION_LOG_NON_OBVIOUS`): a pick already
-      recorded in the spec's own tables is never duplicated as a DL row. Which decisions qualify
-      and which Decision Log receives the entry are specified per directive.
+      recorded in the spec's own tables is never duplicated as a DL row. Fold settled outcomes into the owning requirement. Retain only open or deferred
+      questions and indispensable rationale. After implementation, collapse resolved discussion again,
+      preserving stable references and audit evidence. Never append a change history to the spec.
     </Axiom>
 
   </BeliefState>

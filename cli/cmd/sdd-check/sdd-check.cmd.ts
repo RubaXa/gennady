@@ -1301,9 +1301,7 @@ export async function run(
   const findings: Finding[] = [];
   let fileCount = 0;
   let taskBanner: string | null = null;
-  // `--all` over a tree with zero resolvable tickets is the normal pre-scaffold state: it stays a
-  // visible informational finding (so it cannot be mistaken for a clean pass) without flipping the
-  // exit code. See D-CK041.
+  let corrected = '';
 
   if (specPath) {
     let repoRoot: string;
@@ -1322,12 +1320,7 @@ export async function run(
     if (fixed.content !== observed.content) {
       const write = writeProvenRepoFile(proven.identity, fixed.content);
       if (!write.ok) return readFailed(specPath, write.detail);
-      findings.push({
-        severity: 'warn',
-        code: 'SDD_AUTHORING_AUTO_FIXED',
-        file: proven.identity.relative,
-        message: `Auto-fixed trivial format: ${fixed.fixes.join(', ')}.`,
-      });
+      corrected = `[SDD_AUTHORING_AUTO_FIXED] ${fixed.fixes.join(', ')}`;
     }
     findings.push(...checkSpecAuthoringDraft(proven.identity.relative, fixed.content));
     const specRelForApproval = proven.identity.relative.split('\\').join('/');
@@ -1672,7 +1665,6 @@ export async function run(
         fileCount++;
       }
     }
-    const ticketsWereZero = ticketRefs.length === 0;
     findings.push(...checkTaskGraph(ticketRefs));
     // #region START_GROUP_RECEIPTS — invariant: group walks v2 tickets by owning spec, then ERRORs when a fully-DONE group lacks a valid receipt (grandfathered and graded inside checkGroupReceipts)
     const specContentByCanonical = new Map<
@@ -1775,16 +1767,6 @@ export async function run(
         }
       }
     }
-    if (ticketsWereZero && findings.length === 0) {
-      findings.push({
-        severity: 'warn',
-        code: 'SDD_NO_TICKETS_FOUND',
-        file: relative(process.cwd(), root) || root,
-        message:
-          'sdd-check --all resolved zero v2 or legacy tickets under this root — nothing to audit ' +
-          'yet; scaffold at least one ticket when the project has its first task.',
-      });
-    }
     // #endregion END_ALL
   }
 
@@ -1796,8 +1778,9 @@ export async function run(
     for (const f of findings) f.file = relative(process.cwd(), resolve(f.file)) || f.file;
   }
 
-  if (authoring && taskPath) {
-    for (const finding of findings) finding.severity = 'error';
+  // Apply the same verdict to text, JSON, authoring and commit checks.
+  for (const finding of findings) {
+    finding.severity = 'error';
   }
 
   logger.debug(`[SddCheckCommand#run] ${findings.length} finding(s) across ${fileCount} file(s)`);
@@ -1808,7 +1791,7 @@ export async function run(
       ? {
           maxFindings: 12,
           repairHint: specPath
-            ? "fill the named sections from their local comments, remove consumed comments, then rerun the same authoring command; draft hints do not block this check's exit code, but sdd-log authoring-complete requires zero remaining findings."
+            ? 'fill the named sections from their local comments, remove consumed comments, then rerun the same authoring command; all findings block completion.'
             : 'fix only this ticket, then rerun the same authoring command.',
           format: outputFormat,
           authoring: true,
@@ -1826,6 +1809,7 @@ export async function run(
         ? JSON.stringify({ ...JSON.parse(result.text), ownership }, null, 2)
         : `${result.text}\nOwnership: declared/header-positive source coherence only; selected full coverage audit is not run (orient --coverage --stage audit).`;
   }
+  if (corrected && outputFormat === 'text') result.text = corrected + '\n' + result.text;
   return taskBanner && outputFormat === 'text'
     ? { text: `${taskBanner}\n${result.text}`, exitCode: result.exitCode }
     : result;

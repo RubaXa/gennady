@@ -4,12 +4,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  parseSddCheckResult,
-  checkCompletion,
-  checkR1Structure,
-  checkCheckpointResults,
-} from '../quality-gate.ts';
+import { parseSddCheckResult, checkR1Structure } from '../live-structure.ts';
+import { checkCompletion, checkCheckpointResults } from '../quality-gate.ts';
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -45,6 +41,11 @@ describe('parseSddCheckResult (R1, both outcomes)', () => {
         bin,
         '#!/usr/bin/env node\nconsole.log("[sdd-check] 0 error(s), 1 warning(s) across 1 file(s)");\n'
       );
+      assert.equal((await checkR1Structure(root)).pass, false);
+      writeFileSync(
+        bin,
+        '#!/usr/bin/env node\nconsole.log("[sdd-check] ✅ clean — 1 file(s) checked");\n'
+      );
       assert.equal((await checkR1Structure(root)).pass, true);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -65,19 +66,13 @@ describe('parseSddCheckResult (R1, both outcomes)', () => {
     assert.match(r.detail, /3/);
   });
 
-  // E-01: on any real repository `sdd-check` almost never has literally zero findings — the common
-  // real-repo case is "0 error(s), N warning(s)", which is `sdd-check`'s OWN definition of clean
-  // (`cli/cmd/sdd-check/help.ts`: "0 clean (warnings allowed)"; `sdd-check.types.ts:164` is the exact
-  // summary-line format it prints). Before this fix the parser fell through to "no verdict parsed"
-  // (FAIL) on this line, so every warnings-only real run looked like "the eval failed" instead of
-  // "the rule was broken" (R4 digest §3.8).
-  it('PASS on the real-repo "0 error(s), N warning(s)" summary (sdd-check calls this clean)', () => {
+  it('FAIL on the legacy "0 error(s), N warning(s)" summary', () => {
     const r = parseSddCheckResult(
       'specs/x.spec.md:12: warning: SDD_LANGUAGE_CALQUE  some calque\n\n' +
         '[sdd-check] 0 error(s), 1 warning(s) across 6 file(s)\n' +
         'next: язык — калька за калькой, по месту (`file:line`) правь всё предложение целиком.'
     );
-    assert.strictEqual(r.pass, true);
+    assert.strictEqual(r.pass, false);
     assert.strictEqual(r.rule, 'R1');
     assert.match(r.detail, /0 sdd-check error\(s\), 1 warning\(s\)/);
   });

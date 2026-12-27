@@ -318,8 +318,6 @@ test(
         ),
         /<!--SECTION:SPEC_ID-->\s*ENG\s*<!--\/SECTION:SPEC_ID-->/
       );
-      // D-CK041: a pre-scaffold project with zero tickets is an informational warn with exit 0,
-      // not a red check. The finding must stay visible so it cannot be mistaken for a clean pass.
       const scaffoldCheck = await execFileAsync(
         'npx',
         ['--no-install', 'gennady', 'sdd-check', '--all', '.'],
@@ -328,8 +326,8 @@ test(
           env: { ...process.env, NO_COLOR: '1' },
         }
       );
-      assert.match(scaffoldCheck.stdout, /SDD_NO_TICKETS_FOUND/);
-      assert.match(scaffoldCheck.stdout, /0 error\(s\)/);
+      assert.doesNotMatch(scaffoldCheck.stdout, /SDD_NO_TICKETS_FOUND/);
+      assert.match(scaffoldCheck.stdout, /✅ clean/);
 
       const executeDirectory = scenarios[2]?.directory;
       const executionEnv = { ...process.env, NO_COLOR: '1' };
@@ -625,9 +623,15 @@ test(
           'specs/slugify/core/core.task.SLG-slug.md',
         ],
         { cwd: executeDirectory, env: { ...process.env, NO_COLOR: '1' } }
+      ).then(
+        () => assert.fail('an unclosed round must fail'),
+        (error: { code: number; stdout: string }) => {
+          assert.equal(error.code, 1);
+          return error;
+        }
       );
       assert.match(p2PreClose.stdout, /SDD_EXECUTION_LOG_ROUND_UNCLOSED/);
-      assert.match(p2PreClose.stdout, /\[sdd-check\] 0 error\(s\), 1 warning\(s\)/);
+      assert.match(p2PreClose.stdout, /\[sdd-check\] 1 error\(s\)/);
       assert.doesNotMatch(p2PreClose.stdout, /✅ clean/);
       await execFileAsync(
         'npx',

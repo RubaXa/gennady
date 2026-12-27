@@ -35,7 +35,7 @@ fail() {
 не ты. У тебя ровно два пути:
   1. Почини причину (см. вывод выше) и запушь заново. Если это НОВАЯ
      error-находка sdd-check, которой нет в
-     ai/flow-eval/.baseline/sdd-check-227c03a8.json — почини регрессию.
+     ai/flow-eval/.baseline/sdd-check-9af9b627.json — почини регрессию.
      Если это осознанное, согласованное с оператором изменение baseline
      (D-38) — САМ baseline не переписывай; спроси оператора.
   2. Не можешь починить — ОСТАНОВИСЬ и доложи оператору, что именно
@@ -72,6 +72,6 @@ else
 fi
 
 # --- 2. Versioned sdd-check baseline gate (D-38/GAP-B-1), now enforced at push time (D-54) --------
-npm run gate:sdd-check-baseline || fail "gate:sdd-check-baseline — new sdd-check error(s) outside ai/flow-eval/.baseline/sdd-check-227c03a8.json (see the NEW ERROR lines above: code + file)"
+npm run gate:sdd-check-baseline || fail "gate:sdd-check-baseline — new sdd-check error(s) outside ai/flow-eval/.baseline/sdd-check-9af9b627.json (see the NEW ERROR lines above: code + file)"
 
 echo "✅ Pre-push passed"

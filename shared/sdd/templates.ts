@@ -1270,6 +1270,12 @@ const MODULE_SECTIONS: SectionManifestEntry[] = [
 // #endregion END_MODULE
 
 // #region START_TASK — specs/<scope>/<module>/<module>.task.<ACR>-<slug>.md
+/** @purpose Identify the literal help comment separately from user-authored placeholders. */
+export const BLOCKER_TRAIL_HINT = `<!-- Blocker Trail appended only on the first sdd-log resolved — a "## Blocker Trail" heading with
+     "- [x] \`<ts>\` ✅ RESOLVED (Round <N> / P<M>): <what removed it>" lines, one per resolved
+     🛑 BLOCKED, never written inline in the Execution Log (D-20, B2-19: append-only survives a
+     Round close without an exception). -->`;
+
 const TASK_SKELETON = `# Task: <ACRONYM>-<slug> — <Task Title>
 
 <!--SECTION:META-->
@@ -1406,10 +1412,7 @@ use-case → \`[<ACRONYM>-REQ-N]\` → vision chain the operator reviews at scaf
 <!--/SECTION:DECISION_LOG-->
 
 <!-- AUDIT_ROUNDS appended only after the first reopen-triggering audit (per the audit directive). -->
-<!-- Blocker Trail appended only on the first sdd-log resolved — a "## Blocker Trail" heading with
-     "- [x] \`<ts>\` ✅ RESOLVED (Round <N> / P<M>): <what removed it>" lines, one per resolved
-     🛑 BLOCKED, never written inline in the Execution Log (D-20, B2-19: append-only survives a
-     Round close without an exception). -->
+${BLOCKER_TRAIL_HINT}
 `;
 
 const TASK_SECTIONS: SectionManifestEntry[] = [

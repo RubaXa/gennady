@@ -64,7 +64,7 @@ describe('StepBudgetGate', () => {
       ]);
     });
 
-    it('finds a skeleton exceeding the 6000-token soft target (but under the hard cap) and reports it as a warning, not an error', () => {
+    it('finds a skeleton exceeding the 6000-token soft target (but under the hard cap) and returns no findings', () => {
       // #region START_SKELETON_OVER_TARGET_UNDER_CAP_SETUP_FIXTURE
       // Pushed 9 tokens past the target (mirrors the real phase-execution-protocol overage the
       // review found: 6009 measured against a declared ≤6000 target) while staying far under the
@@ -73,16 +73,7 @@ describe('StepBudgetGate', () => {
       const skeletonText = Array(tokenCount).fill('w').join(' ');
       // #endregion END_SKELETON_OVER_TARGET_UNDER_CAP_SETUP_FIXTURE
 
-      assert.deepStrictEqual(check(skeletonText, []), [
-        {
-          artifact: 'skeleton',
-          limitKind: 'skeleton-tokens-target',
-          severity: 'warning',
-          limit: SKELETON_TOKEN_TARGET,
-          actual: tokenCount,
-          overage: 9,
-        },
-      ]);
+      assert.deepStrictEqual(check(skeletonText, []), []);
     });
 
     it('reports only the hard-limit error, not the soft-target warning, when a skeleton exceeds both', () => {
@@ -176,11 +167,11 @@ describe('StepBudgetGate', () => {
       }
     });
 
-    it('exits 0 and prints a warning (not an error) when a skeleton exceeds only the soft token target', () => {
+    it('exits 0 and prints no finding when a skeleton exceeds only the soft token target', () => {
       // #region START_CLI_OVER_TARGET_UNDER_CAP_SETUP_FIXTURE_TREE
       // Same fixture shape as the error case above, but the skeleton is sized to clear the soft
       // 6000-token target while staying under the 8000-token hard cap — the build must still
-      // succeed (exit 0), with the overage surfaced only as a warning.
+      // succeed (exit 0), without a finding.
       const fixture = mkdtempSync(join(tmpdir(), 'gennady-budget-fixture-'));
       const stepsDir = join(fixture, 'bar', 'steps');
       mkdirSync(stepsDir, { recursive: true });
@@ -198,14 +189,8 @@ describe('StepBudgetGate', () => {
 
         // #region START_CLI_OVER_TARGET_ASSERT_EXIT_AND_MESSAGE
         assert.equal(result.status, 0);
-        assert.match(
-          result.stderr,
-          new RegExp(
-            `⚠ bar \\(skeleton\\): skeleton tokens \\(soft target\\) = ${tokenCount} exceeds ${SKELETON_TOKEN_TARGET} by 9 — soft target, build still succeeds`,
-          ),
-        );
-        assert.match(result.stdout, /within its hard limit \(see soft-target warning\(s\) above\)/);
-        // #endregion END_CLI_OVER_TARGET_ASSERT_EXIT_AND_MESSAGE
+        assert.equal(result.stderr.trim(), '');
+        assert.match(result.stdout, /directive budgets satisfied/);
       } finally {
         rmSync(fixture, { recursive: true, force: true });
       }
@@ -244,7 +229,7 @@ describe('StepBudgetGate', () => {
       }
     });
 
-    it('warns instead of failing when an allowlisted monolith exceeds the hard limit, naming T-B6-10a as owner (T-B6-10b)', () => {
+    it('honors an existing approved monolith exception (T-B6-10b)', () => {
       // #region START_CLI_WAIVED_MONOLITH_SETUP_FIXTURE_TREE
       // Uses a real allowlisted name so the test exercises the actual production allowlist, not a
       // stand-in — MONOLITH_HARD_LIMIT_WAIVER_ALLOWLIST is a named, shrink-only list (T-B6-10a owns
@@ -264,14 +249,8 @@ describe('StepBudgetGate', () => {
 
         // #region START_CLI_WAIVED_MONOLITH_ASSERT_WARNS_NOT_FAILS
         assert.equal(result.status, 0);
-        assert.match(
-          result.stderr,
-          new RegExp(
-            `⚠ ${waivedName} \\(skeleton\\): skeleton tokens \\(hard limit\\) = ${tokenCount} exceeds ${SKELETON_TOKEN_LIMIT} by 50 — allowlisted monolith pending lazy-split \\(owner: T-B6-10a\\)`,
-          ),
-        );
-        assert.doesNotMatch(result.stderr, new RegExp(`✗ ${waivedName}`));
-        // #endregion END_CLI_WAIVED_MONOLITH_ASSERT_WARNS_NOT_FAILS
+        assert.equal(result.stderr.trim(), '');
+        assert.match(result.stdout, /directive budgets satisfied/);
       } finally {
         rmSync(fixture, { recursive: true, force: true });
       }

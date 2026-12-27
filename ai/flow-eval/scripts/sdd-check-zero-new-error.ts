@@ -1,8 +1,6 @@
 // @file: CI-only zero-new-error gate (GAP-B-1). Runs `sdd-check --all . --format json` against the
-//   RC's own built binary, compares error-severity findings against the versioned baseline by
-//   (code, file), and fails ONLY when a genuinely new error appears. Warnings — known or new — never
-//   fail this gate; sdd-check's own exit code (1 whenever ANY error exists, baseline or not) is
-//   deliberately not propagated as-is.
+//   current build. Strict snapshots compare code, path, reason and occurrence counts.
+//   The CLI reports all violations. Only new violations fail this comparison.
 // @spec: AI-SKILLS
 // @consumers: package.json "gate:sdd-check-baseline", run by the pre-push gate (D-54) — see
 //   ai/flow-eval/.baseline/README.md: wiring this into the pre-commit-invoked `npm run check` would
@@ -78,7 +76,13 @@ function main(): void {
     console.error(`[sdd-check-zero-new-error] ${result.reason}`);
     process.exit(1);
   }
-  const fresh: readonly BaselineFinding[] = toBaselineFindings(result.payload.findings);
+  const root = resolve(args.root);
+  const fresh: readonly BaselineFinding[] = toBaselineFindings(result.payload.findings).map(
+    (row, index) => ({
+      ...row,
+      reason: result.payload.findings[index]?.reason?.replaceAll(root + '/', ''),
+    })
+  );
   const verdict = zeroNewErrorVerdict(baseline, fresh);
 
   if (verdict.ok) {
