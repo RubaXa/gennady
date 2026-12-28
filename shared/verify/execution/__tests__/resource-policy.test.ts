@@ -56,3 +56,30 @@ test(
     assert.equal(await withinBudget(root, async () => ++started), 1);
   }
 );
+
+test(
+  'a single remaining reservation serializes instead of rejecting both plans',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'verify-remaining-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.writeFileSync(
+      join(root, 'gennady.yaml'),
+      'delivery:\n  buildResources: { bytes: 3000000, reserve: 1400000, slots: 2, jobs: 1 }\n'
+    );
+    fs.writeFileSync(join(root, 'output'), Buffer.alloc(900000, 1));
+    let active = 0,
+      peak = 0;
+    await Promise.all(
+      [0, 1].map(() =>
+        withinBudget(root, async () => {
+          active++;
+          peak = Math.max(peak, active);
+          await new Promise((resolve) => setImmediate(resolve));
+          active--;
+        })
+      )
+    );
+    assert.equal(peak, 1);
+  }
+);

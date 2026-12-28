@@ -46,7 +46,6 @@ function wait(fd: number, signal?: AbortSignal) {
     // macOS lockf retries in userspace. Block in the kernel on the inherited open description.
     const child = spawn('/usr/bin/perl', ['-T', '-e', 'flock(STDIN, 2) or die $!'], {
       stdio: [fd, 'ignore', 'pipe'],
-      timeout: 1800000,
       signal,
     });
     child.on('error', reject);
@@ -57,15 +56,16 @@ function wait(fd: number, signal?: AbortSignal) {
 }
 
 // The open description, not a PID file, owns the lock. The kernel releases it on exit.
+function openSlot(common: string, slot: number) {
+  return fs.openSync(
+    join(common, 'gennady-build-' + slot + '.lock'),
+    fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW,
+    0o600
+  );
+}
 function slotFile(common: string, slots: number) {
-  const open = (slot: number) =>
-    fs.openSync(
-      join(common, 'gennady-build-' + slot + '.lock'),
-      fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW,
-      0o600
-    );
   for (let slot = 0; slot < slots; slot++) {
-    const fd = open(slot);
+    const fd = openSlot(common, slot);
     const probe = spawnSync('/usr/bin/lockf', ['-t', '0', '3'], {
       stdio: ['ignore', 'ignore', 'ignore', fd],
     });
@@ -73,7 +73,7 @@ function slotFile(common: string, slots: number) {
     fs.closeSync(fd);
     if (probe.status !== 75) throw Error('Cannot check build slot');
   }
-  return { fd: open(process.pid % slots), locked: false };
+  return { fd: openSlot(common, process.pid % slots), locked: false };
 }
 
 /** @purpose Keep each worker within a slot until all steps finish, including failures.
@@ -109,25 +109,42 @@ export async function withinBudget<T>(
   const base = dirname(common);
   if (root !== base && !root.startsWith(base + '/'))
     throw Error('Budgeted builds need a worktree inside the project volume.');
-  const { fd, locked } = slotFile(common, policy.slots);
-  try {
-    if (!locked) await wait(fd, signal);
-    signal?.throwIfAborted();
+  function measure(limit: number) {
     const volume = fs.statfsSync(base);
     const capacity = volume.blocks * volume.bsize;
     const free = volume.bavail * volume.bsize;
     const used =
-      capacity <= policy.bytes
+      capacity <= limit
         ? capacity - free
         : Number(execFileSync('/usr/bin/du', ['-sk', base], { encoding: 'utf8' }).split('\t')[0]) *
           1024;
-    const available = Math.min(free, policy.bytes - used);
-    if (!Number.isFinite(available) || available < policy.reserve * policy.slots)
+    const available = Math.min(free, limit - used);
+    return { available, used };
+  }
+  const { fd, locked } = slotFile(common, policy.slots);
+  const held = [fd];
+  try {
+    if (!locked) await wait(fd, signal);
+    signal?.throwIfAborted();
+    let space = measure(policy.bytes);
+    if (policy.slots > 1 && space.available < policy.reserve * policy.slots) {
+      // Drop the partial reservation before claiming all slots in a common order.
+      // This prevents two low-space callers from waiting on one another.
+      fs.closeSync(held.pop()!);
+      for (let i = 0; i < policy.slots; i++) {
+        const next = openSlot(common, i);
+        held.push(next);
+        await wait(next, signal);
+      }
+      signal?.throwIfAborted();
+      space = measure(policy.bytes);
+    }
+    if (!Number.isFinite(space.available) || space.available < policy.reserve)
       throw Error(
         'Project build budget: ' +
-          used +
+          space.used +
           ' bytes in use, need ' +
-          policy.reserve * policy.slots +
+          policy.reserve +
           ' bytes headroom. Release completed build caches first.'
       );
     const cargo = join(base, '.tmp/cargo-home');
@@ -143,6 +160,6 @@ export async function withinBudget<T>(
     if (!process.env.CARGO_HOME && fs.existsSync(cargo)) env.CARGO_HOME = fs.realpathSync(cargo);
     return await scope.run(env, run);
   } finally {
-    fs.closeSync(fd);
+    for (const handle of held) fs.closeSync(handle);
   }
 }
