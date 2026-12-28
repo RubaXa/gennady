@@ -2,6 +2,7 @@
 // @spec: CLI-VERIFY
 // @consumers: target verify runner (UV-10), executor contract tests
 
+import { buildEnvironment } from './resource-policy.ts';
 import { observeBatchStep } from './batch-observations.ts';
 import { observeRustPrefix } from './rust-recheck-observations.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -472,7 +473,7 @@ async function runProcess(
     try {
       markSddScratchSpawnPending();
       pending = true;
-      const childEnv = { ...process.env, ...env };
+      const childEnv = { ...process.env, ...env, ...buildEnvironment() };
       // Different aliases of one Cargo registry invalidate dependency fingerprints in linked tasks.
       if (childEnv.CARGO_HOME && path.isAbsolute(childEnv.CARGO_HOME)) {
         try {

@@ -1,6 +1,7 @@
 // @file: Reuse dependencies when starting a parallel task.
 // @spec: CLI-SDD-STATE
 // @consumers: sdd-state
+import { resourcePolicy } from '../../../shared/verify/execution/resource-policy.ts';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { parallelChanges } from './parallel.ts';
@@ -94,10 +95,15 @@ export function prepareWorktree(basePath: string, taskPath: string): string[] {
           '. Agree the dependency update before preparing this task.'
       );
   }
+  const budget = resourcePolicy(base);
   const clones: string[] = [];
   for (const name of ['node_modules', 'vendor', '.tmp/cargo-home', 'target']) {
     const from = join(base, name),
       to = join(task, name);
+    if (budget && name === 'target') {
+      report.push('Budgeted build: private Rust output, no clone of the main target');
+      continue;
+    }
     if (!present(from)) {
       if (name === 'target' && present(join(base, 'Cargo.toml')))
         report.push('target absent: no compiled Rust cache available');

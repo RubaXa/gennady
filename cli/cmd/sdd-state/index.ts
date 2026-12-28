@@ -2,7 +2,12 @@
 // @spec: CLI-SDD-STATE
 // @consumers: gennady.ts
 
-if (process.argv[3] === '--handoff') {
+if (process.argv[3] === '--release-merged') {
+  const { releaseMerged } = await import('./release-merged.ts');
+  const apply = process.argv.length === 5 && process.argv[4] === '0';
+  const result = releaseMerged(process.cwd(), apply);
+  if (result.length) console.info(JSON.stringify(result));
+} else if (process.argv[3] === '--handoff') {
   try {
     if (process.argv.length !== 5) throw new Error('Supply the integration ref');
     const { handoff } = await import('./handoff.ts');

@@ -10,6 +10,9 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info(
+    '  npx gennady sdd-state --release-merged (dry run; local Git post-merge passes 0 to release recognized idle caches)'
+  );
+  console.info(
     '  npx gennady sdd-state --handoff origin/main (verify a clean committed feature before opening its MR)'
   );
   console.info(

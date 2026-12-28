@@ -3,6 +3,7 @@
 // @consumers: gennady.ts
 
 import { execFileSync } from 'node:child_process';
+import { withinBudget } from '../../../shared/verify/execution/resource-policy.ts';
 import fs from 'node:fs';
 import { runLocalVerifyPlan } from '../../../shared/verify/execution/repair-loop.ts';
 import type { RemotePipelineObserver } from '../../../shared/verify/execution/remote-watcher.ts';
@@ -263,26 +264,26 @@ export async function runVerifyCommand(
     }
     const execution = invocation.planOnly
       ? undefined
-      : await runLocalVerifyPlan(
+      : await withinBudget(
           canonicalRoot,
-          executionPlanning.plan,
-          executionPlanning.readiness,
-          {
-            signal: options.signal,
-            cancellationSignal: options.cancellationSignal,
-            signalHandlers: false,
-            failFast: options.failFast,
-            onStep: options.onStep,
-            stagedCandidate: options.stagedCandidate,
-            ...(remoteRequired && remoteResolution?.ok
-              ? {
-                  remote: {
-                    observer: remoteResolution.observer,
-                    sourceSha: plannedHeadSha,
-                  },
-                }
-              : {}),
-          }
+          () =>
+            runLocalVerifyPlan(canonicalRoot, executionPlanning.plan, executionPlanning.readiness, {
+              signal: options.signal,
+              cancellationSignal: options.cancellationSignal,
+              signalHandlers: false,
+              failFast: options.failFast,
+              onStep: options.onStep,
+              stagedCandidate: options.stagedCandidate,
+              ...(remoteRequired && remoteResolution?.ok
+                ? {
+                    remote: {
+                      observer: remoteResolution.observer,
+                      sourceSha: plannedHeadSha,
+                    },
+                  }
+                : {}),
+            }),
+          options.signal
         );
     const report = buildVerifyRunReport({
       root: canonicalRoot,
