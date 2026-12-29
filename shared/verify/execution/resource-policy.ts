@@ -43,14 +43,14 @@ export function resourcePolicy(root: string) {
   if (!policy) return;
   const { bytes, slots, jobs, reserve } = policy;
   if (
-    ![bytes, slots, jobs, reserve].every((x) => Number.isSafeInteger(x) && x > 0) ||
+    ![slots, jobs, reserve].every((x) => Number.isSafeInteger(x) && x > 0) ||
     slots > 16 ||
     jobs > 64 ||
-    reserve * slots >= bytes
+    (bytes !== undefined && (!Number.isSafeInteger(bytes) || reserve * slots >= bytes))
   )
     throw Error('Invalid delivery.buildResources: check bytes, slots, jobs and reserve per build');
   return {
-    bytes: Number(bytes),
+    bytes: bytes === undefined ? undefined : Number(bytes),
     slots: Number(slots),
     jobs: Number(jobs),
     reserve: Number(reserve),
@@ -126,10 +126,13 @@ export async function withinBudget<T>(
   const base = dirname(common);
   if (root !== base && !root.startsWith(base + '/'))
     throw Error('Budgeted builds need a worktree inside the project volume.');
-  function measure(limit: number) {
+  function measure(limit: number | undefined) {
     const volume = fs.statfsSync(base);
     const capacity = volume.blocks * volume.bsize;
     const free = volume.bavail * volume.bsize;
+    // Without an explicit quota the volume already accounts for all worktrees and
+    // copy-on-write extents. Walking the repository double counts shared blocks.
+    if (limit === undefined) return { available: free, used: undefined };
     const used =
       capacity <= limit
         ? capacity - free
@@ -158,11 +161,13 @@ export async function withinBudget<T>(
     }
     if (!Number.isFinite(space.available) || space.available < policy.reserve)
       throw Error(
-        'Project build budget: ' +
-          space.used +
-          ' bytes in use, need ' +
-          policy.reserve +
-          ' bytes headroom. Release completed build caches first.'
+        space.used === undefined
+          ? 'Insufficient free space for build. Need ' + policy.reserve + ' bytes available.'
+          : 'Project build budget: ' +
+              space.used +
+              ' bytes in use, need ' +
+              policy.reserve +
+              ' bytes headroom. Release completed build caches first.'
       );
     const cargo = join(base, '.tmp/cargo-home');
     const env: NodeJS.ProcessEnv = {

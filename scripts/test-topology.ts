@@ -7,7 +7,15 @@
 // @spec: INFRA-BASE
 // @consumers: package.json test scripts
 
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  lstatSync,
+  renameSync,
+  writeFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { availableParallelism, tmpdir } from 'node:os';
@@ -37,6 +45,13 @@ type TestRunStats = {
   readonly passed: number;
   readonly failed: number;
   readonly skipped: number;
+};
+type BatchTiming = {
+  durationMs: number;
+  workers: number;
+  coverage: boolean;
+  files: { file: string; durationMs: number }[];
+  stats: TestRunStats;
 };
 type TestRunResult = { readonly status: number; readonly stats?: TestRunStats };
 // GAP-2: `test/` and `utils/` each hold real, currently-unowned `*.test.ts` suites (`test/agent-inbox/`
@@ -95,6 +110,7 @@ const SERIAL_LOCAL_FILES = new Set([
   'cli/__tests__/tool-behavior/verify.test.ts',
   'cli/__tests__/tool-behavior/bootstrap-path.test.ts',
   'cli/__tests__/tool-behavior/clean-repo-composition.test.ts',
+  'cli/cmd/sdd-verify/__tests__/sdd-verify.facade.test.ts',
   'cli/__tests__/tool-behavior/sdd-verify-repair-adapters.test.ts',
 ]);
 const DEFAULT_FILE_TIMEOUT_MS = 30_000;
@@ -588,6 +604,7 @@ export function runNodeTests(
     coverage: boolean;
     networkGuard: boolean;
     concurrency: number;
+    timings?: BatchTiming[];
     cliBundle?: TestCliBundle;
   }
 ): TestRunResult {
@@ -603,7 +620,10 @@ export function runNodeTests(
       OWNED_FILE_BUDGETS[file]?.timeoutMs ?? DEFAULT_FILE_TIMEOUT_MS,
       timeoutFloor
     );
-    const serial = !!OWNED_FILE_BUDGETS[file] || SERIAL_LOCAL_FILES.has(file);
+    // Keep the real package installation exclusive. The seven other owned suites
+    // mutate private fixtures. Their deadlines must not serialize unrelated work.
+    const serial =
+      file === 'scripts/__tests__/declared-exports.test.ts' || SERIAL_LOCAL_FILES.has(file);
     const key = `${timeoutMs}:${serial}`;
     const group = groups.get(key) ?? { timeoutMs, serial, files: [] };
     group.files.push(file);
@@ -638,6 +658,7 @@ function runNodeTestBatch(
     networkGuard: boolean;
     concurrency: number;
     timeoutMs: number;
+    timings?: BatchTiming[];
     cliBundle?: TestCliBundle;
   }
 ): TestRunResult {
@@ -647,7 +668,7 @@ function runNodeTestBatch(
     '--test',
     '--test-reporter=spec',
     '--test-reporter-destination=stdout',
-    '--test-reporter=tap',
+    '--test-reporter=' + new URL('./test-durations.mjs', import.meta.url).href,
     `--test-reporter-destination=${reporterPath}`,
     `--test-concurrency=${options.concurrency}`,
     '--import',
@@ -679,8 +700,9 @@ function runNodeTestBatch(
           : {}),
       },
     });
+    const durationMs = Math.round(performance.now() - start);
     process.stdout.write(
-      `[test-topology] files=${files.length} workers=${options.concurrency} coverage=${options.coverage} durationMs=${Math.round(performance.now() - start)}\n`
+      `[test-topology] files=${files.length} workers=${options.concurrency} coverage=${options.coverage} deadlineMs=${options.timeoutMs} durationMs=${durationMs}\n`
     );
     if (result.error) {
       process.stderr.write(`[test-topology] cannot start test runner: ${result.error.message}\n`);
@@ -715,6 +737,26 @@ function runNodeTestBatch(
     ) {
       process.stderr.write('[test-topology] test reporter did not produce coherent statistics\n');
       return { status: 1 };
+    }
+    const timing = output.match(/^# file-durations (.+)$/m);
+    if (options.timings && timing) {
+      const summary = JSON.parse(timing[1]) as BatchTiming['files'];
+      const selected = new Set(files);
+      if (
+        summary.length === files.length &&
+        summary.every(
+          ({ file, durationMs }) =>
+            selected.delete(file) && Number.isSafeInteger(durationMs) && durationMs >= 0
+        )
+      ) {
+        options.timings.push({
+          durationMs,
+          workers: options.concurrency,
+          coverage: options.coverage,
+          files: summary,
+          stats: { executed, passed, failed, skipped },
+        });
+      }
     }
     if (status !== 0 && failed === 0) {
       process.stderr.write(
@@ -802,6 +844,9 @@ function help(): string {
 
 /** @purpose Run every existing partition, building one fresh CLI only for noncoverage local boundaries. */
 function runPartitions(partitions: TestPartition[], coverageMode: boolean): number {
+  const timings: BatchTiming[] = [];
+  const started = performance.now();
+  let bundleMs = 0;
   let bundle: TestCliBundle | undefined;
   const stats: TestRunStats[] = [];
   try {
@@ -814,13 +859,16 @@ function runPartitions(partitions: TestPartition[], coverageMode: boolean): numb
       );
       const blackBox = !partition.coverage && partition.layers.includes('local');
       if (blackBox && !bundle) {
+        const beforeBuild = performance.now();
         bundle = prepareTestCliBundle(PROJECT_ROOT, { env: createTestEnvironment() });
+        bundleMs = Math.round(performance.now() - beforeBuild);
         process.stdout.write(`[test-topology] fresh CLI bundle source=${bundle.sourceDigest}\n`);
       }
       const result = runNodeTests(partition.files, {
         coverage: partition.coverage,
         networkGuard: false,
         concurrency: partition.concurrency,
+        timings,
         ...(blackBox && bundle ? { cliBundle: bundle } : {}),
       });
       if (result.stats !== undefined) stats.push(result.stats);
@@ -830,6 +878,32 @@ function runPartitions(partitions: TestPartition[], coverageMode: boolean): numb
       }
     }
     if (bundle) verifyTestCliBundle(bundle);
+    // Keep one complete diagnostic next to c8, including when a successful hook
+    // suppresses stdout. Never read it as proof or reuse it to select tests.
+    if (
+      coverageMode &&
+      timings.length &&
+      timings.reduce((n, t) => n + t.files.length, 0) ===
+        partitions.reduce((n, p) => n + p.files.length, 0)
+    ) {
+      const directory = join(PROJECT_ROOT, 'coverage');
+      if (lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+        const output = join(directory, 'test-timings.json');
+        const report = {
+          source: bundle?.sourceDigest,
+          durationMs: Math.round(performance.now() - started),
+          bundleMs,
+          batches: timings,
+        };
+        const temporary = output + '.' + process.pid;
+        writeFileSync(temporary, JSON.stringify(report) + '\n', { flag: 'wx' });
+        try {
+          renameSync(temporary, output);
+        } finally {
+          rmSync(temporary, { force: true });
+        }
+      }
+    }
     writeStats(stats);
     return 0;
   } catch (cause) {

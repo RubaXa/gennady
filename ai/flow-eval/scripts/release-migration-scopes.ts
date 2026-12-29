@@ -28,6 +28,49 @@ function git(root: string, args: string[]): Buffer {
   return result.stdout;
 }
 
+// Read only blob IDs from the committed tree, never ledger-controlled path
+// expressions. Preserve the original per-object buffer bound for large ledgers.
+function ledgerObjects(root: string, ids: readonly string[]): Map<string, string> {
+  const text = new Map<string, string>();
+  function read(batch: readonly string[]) {
+    if (!batch.length) return;
+    const result = spawnSync('git', ['--no-replace-objects', 'cat-file', '--batch'], {
+      cwd: root,
+      timeout: 30_000,
+      maxBuffer: 32 * 1024 * 1024,
+      input: batch.join('\n') + '\n',
+    });
+    if (
+      (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS' &&
+      batch.length > 1
+    ) {
+      const split = Math.floor(batch.length / 2);
+      read(batch.slice(0, split));
+      read(batch.slice(split));
+      return;
+    }
+    if (result.error || result.status !== 0)
+      throw new Error('migration source Git batch failure', { cause: result.error });
+    const data = result.stdout;
+    let pos = 0;
+    for (const oid of batch) {
+      const end = data.indexOf(10, pos);
+      const header =
+        end < 0 ? null : /^([a-f0-9]{40}) blob (\d+)$/.exec(data.toString('utf8', pos, end));
+      if (!header || header[1] !== oid) throw new Error('missing/unsafe migration blob: ' + oid);
+      const size = Number(header[2]);
+      const next = end + 1 + size;
+      if (!Number.isSafeInteger(size) || data[next] !== 10)
+        throw new Error('invalid migration blob length: ' + oid);
+      text.set(oid, data.toString('utf8', end + 1, next));
+      pos = next + 1;
+    }
+    if (pos !== data.length) throw new Error('trailing migration batch output');
+  }
+  read([...new Set(ids)]);
+  return text;
+}
+
 /** @purpose Mirror a committed spec into its migration-unit path through the existing path owner. */
 function migrationUnitGitPath(spec: string): string {
   return unitFilePath({
@@ -85,18 +128,27 @@ export function committedMigrationScopes(root: string, sourceCommit: string): st
         return [match[3], { mode: match[1], oid: match[2] }] as const;
       })
   );
-  function text(path: string): string {
-    if (entries.get(path)?.mode !== '100644')
-      throw new Error(`missing/unsafe migration contract: ${path}`);
-    return git(root, ['show', `${sourceCommit}:${path}`]).toString('utf8');
+  function objectID(path: string): string {
+    const entry = entries.get(path);
+    if (entry?.mode !== '100644') throw new Error(`missing/unsafe migration contract: ${path}`);
+    return entry.oid;
   }
-  const ledger = text('migration/README.md');
+  const ledger = git(root, ['cat-file', 'blob', objectID('migration/README.md')]).toString('utf8');
   const rows = [
     ...ledger.matchAll(
       /^\|\s*`(migration\/[^`]+\.migration\.md)`\s*\|\s*`(specs\/[^`]+\.md)`\s*\|[^\n]*\|\s*$/gmu
     ),
   ];
   if (rows.length === 0) throw new Error('migration unit ledger is empty');
+  const contents = ledgerObjects(
+    root,
+    rows.flatMap(([, plan, spec]) =>
+      [plan, spec].flatMap((name) => {
+        const entry = entries.get(name);
+        return entry?.mode === '100644' ? [entry.oid] : [];
+      })
+    )
+  );
   const plans = new Set<string>();
   const scopes = new Set<string>();
   for (const [, plan, spec] of rows) {
@@ -116,8 +168,9 @@ export function committedMigrationScopes(root: string, sourceCommit: string): st
     const expected = migrationUnitGitPath(spec);
     if (plan !== expected || plans.has(plan))
       throw new Error(`invalid/duplicate migration unit: ${plan}`);
-    text(spec);
-    const content = text(plan);
+    objectID(spec);
+    const content = contents.get(objectID(plan));
+    if (content === undefined) throw new Error('missing migration unit content: ' + plan);
     const declaredScope = /^- \*\*Scope:\*\* ([^|\n]+)(?:\|[^\n]*)?$/mu.exec(content)?.[1].trim();
     if (
       !content.startsWith(`# План миграции: ${spec}\n`) ||

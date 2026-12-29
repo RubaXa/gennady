@@ -147,9 +147,12 @@ const SERIAL_LOCAL_FILES = [
   'cli/__tests__/tool-behavior/verify.test.ts',
   'cli/__tests__/tool-behavior/bootstrap-path.test.ts',
   'cli/__tests__/tool-behavior/clean-repo-composition.test.ts',
+  'cli/cmd/sdd-verify/__tests__/sdd-verify.facade.test.ts',
   'cli/__tests__/tool-behavior/sdd-verify-repair-adapters.test.ts',
 ] as const;
 const SERIAL_LOCAL_FILE_SET = new Set<string>(SERIAL_LOCAL_FILES);
+const needsExclusiveSlot = (file: string) =>
+  SERIAL_LOCAL_FILE_SET.has(file) || file === 'scripts/__tests__/declared-exports.test.ts';
 const OWNED_FILE_TIMEOUTS: Readonly<Record<string, string>> = {
   'ai/flow-eval/__tests__/execution-autonomy-audit.test.ts': '--test-timeout=120000',
   'ai/flow-eval/__tests__/execution-autonomy-fixture.test.ts': '--test-timeout=120000',
@@ -530,6 +533,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
         ],
         { cwd: ROOT, encoding: 'utf8', env, timeout: 5_000 }
       );
+      assert.match(helper.stdout, /\[test-durations\].+failure\.test\.mjs.+durationMs/);
       assert.equal(helper.status, 0, helper.stderr);
       assert.match(helper.stderr, /not ok.*fails/);
       assert.match(helper.stderr, /expected probe failure/);
@@ -771,9 +775,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
           (arg) => arg.startsWith('data:text/javascript,') && arg.includes('NODE_V8_COVERAGE')
         )
       );
-      const serial = spawn.args.some(
-        (arg) => OWNED_FILE_TIMEOUTS[arg] || SERIAL_LOCAL_FILE_SET.has(arg)
-      );
+      const serial = spawn.args.some(needsExclusiveSlot);
       assert.ok(spawn.args.includes(serial ? '--test-concurrency=1' : LOCAL_PARTITION_CONCURRENCY));
     }
     assert.deepStrictEqual(
@@ -789,8 +791,10 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
         const [spawn] = mode.filter(({ args }) => args.includes(file));
         assert.ok(spawn.args.includes(timeout), `${file}: ${timeout}`);
         assert.ok(
-          spawn.args.includes('--test-concurrency=1'),
-          `${file}: heavy fixtures are serial`
+          spawn.args.includes(
+            needsExclusiveSlot(file) ? '--test-concurrency=1' : LOCAL_PARTITION_CONCURRENCY
+          ),
+          `${file}: preserve exclusive install and CPU-bounded fixture pool`
         );
       }
     }
@@ -842,7 +846,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
     }
   });
 
-  it('deterministic bounds local subprocesses at two and serializes owned heavy fixtures, the rest unchanged', () => {
+  it('deterministic bounds independent fixtures at two and serializes exclusive suites', () => {
     const spawns = probeSpawns('deterministic');
     assert.strictEqual(spawns.length, 5, 'four local groups + rest partition');
     for (const { args } of spawns) {
@@ -853,7 +857,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
       );
     }
     for (const { args } of spawns.slice(0, 4)) {
-      const serial = args.some((arg) => OWNED_FILE_TIMEOUTS[arg] || SERIAL_LOCAL_FILE_SET.has(arg));
+      const serial = args.some(needsExclusiveSlot);
       assert.ok(
         args.includes(serial ? '--test-concurrency=1' : LOCAL_PARTITION_CONCURRENCY),
         `local partition: ${JSON.stringify(args)}`

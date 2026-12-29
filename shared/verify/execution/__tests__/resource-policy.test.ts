@@ -83,3 +83,36 @@ test(
     assert.equal(peak, 1);
   }
 );
+
+test(
+  'free-space admission keeps slots and refuses insufficient real volume space without a project cap',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'verify-volume-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const configure = (options: string) =>
+      fs.writeFileSync(
+        join(root, 'gennady.yaml'),
+        'delivery:\n  buildResources: { slots: 2, jobs: 2, ' + options + ' }\n'
+      );
+    let starts = 0;
+    configure('reserve: 1024');
+    await withinBudget(root, async () => {
+      assert.equal(buildEnvironment().CARGO_BUILD_JOBS, '2');
+      starts++;
+    });
+    configure('reserve: ' + Number.MAX_SAFE_INTEGER);
+    await assert.rejects(
+      withinBudget(root, async () => ++starts),
+      /free space/
+    );
+    for (const bad of ['null', '0', 'false', '1.5', '-1', '1024']) {
+      configure('reserve: 1024, bytes: ' + bad);
+      await assert.rejects(
+        withinBudget(root, async () => ++starts),
+        /Invalid delivery/
+      );
+    }
+    assert.equal(starts, 1);
+  }
+);

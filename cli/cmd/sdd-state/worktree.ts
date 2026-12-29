@@ -100,7 +100,7 @@ export function prepareWorktree(basePath: string, taskPath: string): string[] {
   for (const name of ['node_modules', 'vendor', '.tmp/cargo-home', 'target']) {
     const from = join(base, name),
       to = join(task, name);
-    if (budget && name === 'target') {
+    if (budget?.bytes !== undefined && name === 'target') {
       report.push('Budgeted build: private Rust output, no clone of the main target');
       continue;
     }

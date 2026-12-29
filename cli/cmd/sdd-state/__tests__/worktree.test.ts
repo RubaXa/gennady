@@ -23,6 +23,11 @@ test('isolates writable outputs, keeps tracked vendor, rejects divergent inputs'
     join(root, 'target/CACHEDIR.TAG'),
     'Signature: 8a477f597d28d172789f06886806bc55'
   );
+  // Free-space admission must still seed writable caches independently.
+  fs.writeFileSync(
+    join(root, 'gennady.yaml'),
+    'delivery:\n  buildResources: { slots: 2, jobs: 2, reserve: 1024 }\n'
+  );
   git('add', '.');
   git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base');
   const task = join(root, '.tmp/tasks/one');
