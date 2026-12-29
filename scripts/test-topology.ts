@@ -741,7 +741,7 @@ function runNodeTestBatch(
     const timing = output.match(/^# file-durations (.+)$/m);
     if (options.timings && timing) {
       const summary = JSON.parse(timing[1]) as BatchTiming['files'];
-      const selected = new Set(files);
+      const selected = new Set(files.map((file) => testId(resolve(PROJECT_ROOT, file))));
       if (
         summary.length === files.length &&
         summary.every(

@@ -511,6 +511,47 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
     }
   });
 
+  it('records the exact batch even when a child exits without a suite summary', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'gennady-topology-timing-'));
+    try {
+      const files = ['normal.test.mjs', 'exit.test.mjs'].map((name) => join(directory, name));
+      writeFileSync(
+        files[0],
+        "import test from 'node:test'; test('first', () => {}); test('second', () => {});"
+      );
+      writeFileSync(files[1], 'process.exit(0);');
+      const env = { ...process.env };
+      delete env.NODE_TEST_CONTEXT;
+      const helper = spawnSync(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          '--input-type=module',
+          '--eval',
+          `import { runNodeTests } from ${JSON.stringify(pathToFileURL(RUNNER).href)};
+         const timings = [];
+         const result = runNodeTests(${JSON.stringify(files)}, {timings,coverage:false,networkGuard:false,concurrency:1});
+         console.log('__BATCH__'+JSON.stringify(timings));
+         process.exitCode = result.status;`,
+        ],
+        { cwd: ROOT, encoding: 'utf8', env, timeout: 5000 }
+      );
+      assert.equal(helper.status, 0, helper.stderr);
+      const batches = JSON.parse(helper.stdout.split('__BATCH__')[1]) as {
+        files: { file: string; durationMs: number }[];
+      }[];
+      assert.equal(batches.length, 1);
+      assert.deepEqual(batches[0].files.map((f) => basename(f.file)).sort(), [
+        'exit.test.mjs',
+        'normal.test.mjs',
+      ]);
+      assert.ok(batches[0].files.every((f) => f.durationMs > 0));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('retains normalized statistics from a real nonzero node:test run', () => {
     const directory = mkdtempSync(join(tmpdir(), 'gennady-topology-failure-'));
     try {
