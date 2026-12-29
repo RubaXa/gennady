@@ -15,6 +15,7 @@
 
     <Axiom id="AX_PERMITTED_BASH_COMMANDS">
       This role's bash commands stay within this list:
+      - **May inspect:** `gennady verify --actions` and `gennady verify --action NAME --plan` in the assigned workspace. Discovery grants no authority. Do not promote a project script, interpreter, compound command or package runner to elevated execution. No new execution right follows from a phase being listed.
       - **Must run:** exact `sdd-verify --task <ticket-path> --phase <PhaseID>` exactly once per attempt at the phase
         protocol's STEP_5. That facade resolves the composed selector and delegates repair order,
         target derivation and dependency semantics to the universal Verify planner/runner;

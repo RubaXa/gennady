@@ -529,24 +529,7 @@ export function resolveProjectSddVerifySelector(
   );
 }
 
-/**
- * @purpose Compose and slice one target DAG across every scope-affected detected plugin.
- * @param root Absolute repository root.
- * @param phase Exact common target phase.
- * @param options Resolved scope and optional personal-config directory.
- * @returns Detection, participation, provenance, one plan and policy-aware readiness.
- */
-export function resolveMultistackVerifyPlan(
-  root: string,
-  phase: string,
-  options: {
-    readonly scope: VerifyScope;
-    readonly homeDirectory?: string;
-    readonly additional?: { plugin: PluginId; phase: string; also?: readonly string[] };
-    /** @purpose Exact SDD tombstones allowed to be absent while still affecting plugin scope. */
-    readonly knownDeletedFiles?: readonly string[];
-  }
-): MultistackVerifyPlan {
+function prepareCatalog(root: string, options: Parameters<typeof resolveMultistackVerifyPlan>[2]) {
   const scope = normalizeScope(root, options.scope, options.knownDeletedFiles);
   const targetFiles = existingTargetFiles(root, scope);
   const allDetected = detectStacks(root, null, BUILTIN_STACK_PLUGINS).filter(
@@ -650,6 +633,40 @@ export function resolveMultistackVerifyPlan(
     detected: prepared.flatMap((stack) => (stack.detected === undefined ? [] : [stack.detected])),
     files,
   });
+  return { scope, selected, selectedIds, affected, prepared, composed, stackLoad };
+}
+
+/** @purpose Discover the exact selector vocabulary from the same layers used for execution.
+ * @param root Canonical project directory.
+ * @returns Sorted phase names without executing a project command.
+ */
+export function listVerifyActions(root: string): string[] {
+  const { composed } = prepareCatalog(root, { scope: { mode: 'all', files: [] } });
+  return [...new Set(composed.presets.flatMap((preset) => Object.keys(preset.phases)))].sort();
+}
+
+/**
+ * @purpose Compose and slice one target DAG across every scope-affected detected plugin.
+ * @param root Absolute repository root.
+ * @param phase Exact common target phase.
+ * @param options Resolved scope and optional personal-config directory.
+ * @returns Detection, participation, provenance, one plan and policy-aware readiness.
+ */
+export function resolveMultistackVerifyPlan(
+  root: string,
+  phase: string,
+  options: {
+    readonly scope: VerifyScope;
+    readonly homeDirectory?: string;
+    readonly additional?: { plugin: PluginId; phase: string; also?: readonly string[] };
+    /** @purpose Exact SDD tombstones allowed to be absent while still affecting plugin scope. */
+    readonly knownDeletedFiles?: readonly string[];
+  }
+): MultistackVerifyPlan {
+  const { scope, selected, selectedIds, affected, prepared, composed, stackLoad } = prepareCatalog(
+    root,
+    options
+  );
   // A selector that only some detected stacks declare (e.g. rust's opt-in `network` slice) must
   // still be selectable in a mixed repo: seed only the declaring presets, keep the full composed
   // DAG for dependency closure. An affected plugin may declare nothing (node-only changed scope)

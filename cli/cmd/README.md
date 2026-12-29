@@ -137,6 +137,9 @@ npx gennady agent-mon --once
 
 ```bash
 # Выполнить выбранный срез; человекочитаемый отчёт по умолчанию
+npx gennady verify --actions
+npx gennady verify --action local:workspace
+npx gennady verify --action PHASE --plan
 npx gennady verify --phase=code
 
 # Стабильный machine-readable отчёт
@@ -167,6 +170,10 @@ npx gennady sdd-verify --batch '[{"task":"specs/app/app.task.CLI-example.md","ph
 npx gennady sdd-verify --batch '[{"task":"specs/app/app.task.CLI-example.md","phase":"P1"}]' --recheck
 
 ```
+
+Choose a phase from `verify --actions`. Use `verify --action PHASE` for an exact local observation in the existing sandbox. Phases with repairs, remote steps or indirect commands require their normal workflow. Only the executed Verify verdict is evidence. Keep required SDD gates, incremental ready plans and existing filters. Exit 3 for a workspace guard or build slot means the sandbox cannot maintain the mandatory lock. Use the authorized project runner. Never disable the guard or grant broad Git access.
+
+External integrations may declare bounded preflight hints in gennady.yaml under delivery.hostActions. For example, `demo: {kind: preview, tools: [node], artifact: build/demo}` declares `host:demo`. Kinds are preview, inspect, diagnostics and publish. Supply a list of executable names and an optional relative artifact (required for preview). Neither arbitrary commands nor permission grants are accepted. `verify --action host:demo` checks availability without running a tool. Exit 4 means fix the prerequisite, exit 3 identifies an external boundary. The host must independently authorize and validate the actual target and operation. A checkout cannot grant itself access.
 
 ### 11. Визуализация покрытия тестами
 

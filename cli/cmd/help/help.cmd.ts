@@ -47,7 +47,9 @@ console.info('  sdd-extract       Extract one anchored section from an SDD artif
 console.info('  sdd-new           Scaffold one SDD v2 artifact');
 console.info('  sdd-verify        Phase or batch Verify with live progress and first-error STOP');
 console.info('  sdd-artifacts     Inspect or run synchronous disposable SDD scratch');
-console.info('  verify            Run one unified Verify phase; text or stable JSON report');
+console.info(
+  '  verify            Discover --actions or run one Verify phase with text or JSON report'
+);
 console.info(
   '  rules             Read-only embedded rule inventory, detail, and scoped resolution'
 );

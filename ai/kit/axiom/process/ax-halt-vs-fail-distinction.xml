@@ -4,6 +4,6 @@
       - `RECOVERABLE_TECHNICAL`: missing rules/config/packages, malformed task structure, gate/tool
         diagnostics, or audit mismatch — checkpoint, bounded replan, recheck, redispatch.
       - `SPEC_GOAL_CONFLICT`: repair contradicts approved spec/BDD — operator product decision.
-      - `EXTERNAL_AUTHORITY_REQUIRED`: exact unavailable permission/authority — operator boundary.
+      - `EXTERNAL_AUTHORITY_REQUIRED`: exact unavailable permission/authority — operator boundary. First check workspace, tool resolution and artifact locally. Use only host-scoped consent for the exact operation. Never replay one-shot grants, cross projects, or retry a refusal without a changed prerequisite.
       - `TECHNICAL_REPLAN_EXHAUSTED`: CLI-owned retry budget consumed — operator receives evidence.
     </Axiom>

@@ -10,6 +10,17 @@ import { parseVerifyInvocation } from './verify.types.ts';
 const stagedCandidate = process.env.GENNADY_INTERNAL_PRECOMMIT_INDEX === '1';
 delete process.env.GENNADY_INTERNAL_PRECOMMIT_INDEX;
 
+if (['--actions', '--action'].includes(process.argv[3] ?? '')) {
+  const { dispatchAction } = await import('./actions.ts');
+  const result = await dispatchAction(process.cwd(), process.argv.slice(3));
+  const writes: Promise<void>[] = [];
+  if (result.stdout)
+    writes.push(new Promise((done) => process.stdout.write(result.stdout, () => done())));
+  if (result.stderr)
+    writes.push(new Promise((done) => process.stderr.write(result.stderr, () => done())));
+  await Promise.all(writes);
+  process.exit(result.exitCode);
+}
 if (process.argv[3] === '--related') {
   try {
     const { related } = await import('./related.ts');

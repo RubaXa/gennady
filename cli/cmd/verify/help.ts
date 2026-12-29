@@ -8,6 +8,16 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info(
+    '  gennady verify --action host:NAME --after denied|unchanged|unconfirmed|missing-tool|missing-artifact|nonzero   Classify a prior attempt without replay.'
+  );
+  console.info(
+    '  gennady verify --action local:workspace    Read current checkout identity and short Git status.'
+  );
+  console.info('  gennady verify --actions    Discover configured phases and external operations.');
+  console.info(
+    '  gennady verify --action NAME [--plan]    Local observations only, current sandbox. host:NAME checks prerequisites only and never grants access.'
+  );
+  console.info(
     '  npx gennady verify --phase PHASE --filter NAME   Run a test selection through a configured runner. Empty selection fails.'
   );
   console.info(

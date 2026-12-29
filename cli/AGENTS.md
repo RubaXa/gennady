@@ -42,7 +42,7 @@
 | sdd-new           | [cmd/sdd-new/](cmd/sdd-new/)                     | Scaffold одного SDD v2 артефакта                                                                 |
 | sdd-verify        | [cmd/sdd-verify/](cmd/sdd-verify/)               | Live phase/batch progress, STOP on first failure, operator-controlled beta                       |
 | sdd-artifacts     | [cmd/sdd-artifacts/](cmd/sdd-artifacts/)         | Read-only resource status and explicit synchronous disposable subprocess adapter                 |
-| verify            | [cmd/verify/](cmd/verify/)                       | SDD-agnostic unified phase runner; `--plan` strictly read-only                                   |
+| verify            | [cmd/verify/](cmd/verify/)                       | Unified phases, `--actions` discovery and scoped `--action` execution. `--plan` stays read-only  |
 | rules             | [cmd/rules/](cmd/rules/)                         | Read-only embedded rule inventory/detail and explicit-scope resolver                             |
 | sdd-log           | [cmd/sdd-log/](cmd/sdd-log/)                     | V2 lifecycle, canonical ticket/module proposals + bounded technical replan; history read-only    |
 | sdd-sync          | [cmd/sdd-sync/](cmd/sdd-sync/)                   | V2 tracker synchronization; V1 scope requires migration before writes                            |
