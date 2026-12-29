@@ -116,3 +116,103 @@ test(
     assert.equal(starts, 1);
   }
 );
+
+test(
+  'contended builds use whichever slot opens first, including after a failed owner',
+  { skip: process.platform !== 'darwin', timeout: 6000 },
+  async (t) => {
+    const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'verify-first-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.writeFileSync(
+      join(root, 'gennady.yaml'),
+      'delivery:\n  buildResources: { slots: 2, jobs: 2, reserve: 256 }\n'
+    );
+    function deferred() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+    for (const first of [0, 1]) {
+      const held = [deferred(), deferred()];
+      const entered = [deferred(), deferred()];
+      const owners = held.map((gate, i) =>
+        withinBudget(root, async () => {
+          entered[i].resolve();
+          await gate.promise;
+          throw Error('build failed');
+        }).catch((e) => assert.match(e.message, /build failed/))
+      );
+      await Promise.all(entered.map((p) => p.promise));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2000);
+      try {
+        const pending = withinBudget(
+          root,
+          async () => buildEnvironment().CARGO_BUILD_JOBS,
+          controller.signal
+        );
+        held[first].resolve();
+        assert.equal(await pending, '2');
+      } finally {
+        clearTimeout(timer);
+        held.forEach((g) => g.resolve());
+        await Promise.all(owners);
+      }
+    }
+  }
+);
+test(
+  'a single named observation has a bounded reserved slot, with no extra capacity for other plans',
+  { skip: process.platform !== 'darwin', timeout: 6000 },
+  async (t) => {
+    const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'verify-reserved-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.writeFileSync(
+      join(root, 'gennady.yaml'),
+      'delivery:\n  buildResources: { slots: 3, jobs: 2, reserve: 256, quickSteps: [anystack:graph-check] }\n'
+    );
+    const name = 'anystack:graph-check';
+    let ran = false;
+    await withinBudget(root, () =>
+      withinBudget(root, async () => {
+        const cancel = new AbortController();
+        const other = withinBudget(
+          root,
+          async () => {
+            ran = true;
+          },
+          cancel.signal,
+          'another:step'
+        );
+        const queued = assert.rejects(other);
+        try {
+          await withinBudget(
+            root,
+            async () => {
+              assert.equal(buildEnvironment().CARGO_BUILD_JOBS, '1');
+              const pending = withinBudget(
+                root,
+                async () => {
+                  ran = true;
+                },
+                cancel.signal,
+                name
+              );
+              cancel.abort();
+              await assert.rejects(pending);
+            },
+            AbortSignal.timeout(2000),
+            name
+          );
+        } finally {
+          cancel.abort();
+          await queued;
+        }
+        assert.equal(ran, false);
+        assert.equal(buildEnvironment().CARGO_BUILD_JOBS, '2');
+      })
+    );
+  }
+);

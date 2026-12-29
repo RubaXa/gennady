@@ -41,9 +41,12 @@ export function resourcePolicy(root: string) {
   if (!data.includes('buildResources')) return;
   const policy = parse(data, { maxAliasCount: 10 })?.delivery?.buildResources;
   if (!policy) return;
-  const { bytes, slots, jobs, reserve } = policy;
+  const { bytes, slots, jobs, reserve, quickSteps = [] } = policy;
   if (
     ![slots, jobs, reserve].every((x) => Number.isSafeInteger(x) && x > 0) ||
+    !Array.isArray(quickSteps) ||
+    quickSteps.some((step: unknown) => typeof step !== 'string' || !step.trim()) ||
+    (quickSteps.length > 0 && slots < 2) ||
     slots > 16 ||
     jobs > 64 ||
     (bytes !== undefined && (!Number.isSafeInteger(bytes) || reserve * slots >= bytes))
@@ -52,6 +55,7 @@ export function resourcePolicy(root: string) {
   return {
     bytes: bytes === undefined ? undefined : Number(bytes),
     slots: Number(slots),
+    quickSteps: quickSteps as string[],
     jobs: Number(jobs),
     reserve: Number(reserve),
   };
@@ -80,29 +84,84 @@ function openSlot(common: string, slot: number) {
     0o600
   );
 }
-function slotFile(common: string, slots: number) {
-  for (let slot = 0; slot < slots; slot++) {
-    const fd = openSlot(common, slot);
-    const probe = spawnSync('/usr/bin/lockf', ['-t', '0', '3'], {
-      stdio: ['ignore', 'ignore', 'ignore', fd],
+// A waiter observes every eligible descriptor. It never locks a slot merely
+// because the process id happened to select it. One helper, no fork per retry.
+function waitAny(fds: number[], signal?: AbortSignal): Promise<number> {
+  if (fds.length === 1) return wait(fds[0], signal).then(() => fds[0]);
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const child = spawn(
+      '/usr/bin/perl',
+      [
+        '-T',
+        '-e',
+        `
+      use strict;
+      use Fcntl qw(:flock);
+      my @handles;
+      for my $fd (3 .. ${fds.length + 2}) {
+        open(my $handle, "<&=$fd") or die $!;
+        push @handles, $handle;
+      }
+      while (1) {
+        for my $i (0 .. $#handles) {
+          if (flock($handles[$i], LOCK_EX | LOCK_NB)) { print $i; exit 0; }
+          die $! unless $!{EWOULDBLOCK} or $!{EAGAIN};
+        }
+        select(undef, undef, undef, 0.05);
+      }
+    `,
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore', ...fds], signal }
+    );
+    let result = '';
+    child.stdout?.on('data', (chunk) => {
+      result += chunk;
     });
-    if (probe.status === 0) return { fd, locked: true };
-    fs.closeSync(fd);
-    if (probe.status !== 75) throw Error('Cannot check build slot');
+    child.on('error', reject);
+    child.on('close', (code) => {
+      const fd = fds[Number(result)];
+      if (code === 0 && /^\d+$/.test(result) && fd !== undefined) resolve(fd);
+      else reject(Error('Build slot unavailable. Check running builds.'));
+    });
+  });
+}
+
+async function acquire(common: string, first: number, end: number, signal?: AbortSignal) {
+  const candidates: number[] = [];
+  let selected: number | undefined;
+  try {
+    for (let slot = first; slot < end; slot++) {
+      const fd = openSlot(common, slot);
+      candidates.push(fd);
+      const probe = spawnSync('/usr/bin/lockf', ['-t', '0', '3'], {
+        stdio: ['ignore', 'ignore', 'ignore', fd],
+      });
+      if (probe.status === 0) {
+        selected = fd;
+        return fd;
+      }
+      if (probe.status !== 75) throw Error('Cannot check build slot');
+    }
+    selected = await waitAny(candidates, signal);
+    return selected;
+  } finally {
+    for (const fd of candidates) if (fd !== selected) fs.closeSync(fd);
   }
-  return { fd: openSlot(common, process.pid % slots), locked: false };
 }
 
 /** @purpose Keep each worker within a slot until all steps finish, including failures.
  * @param root Canonical checkout containing the plan.
  * @param run Local verification operation.
  * @param [signal] Cancels a pending reservation.
+ * @param [observation] Exact ID for a single local read-only check.
  * @returns The unchanged verification result.
  */
 export async function withinBudget<T>(
   root: string,
   run: () => Promise<T>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  observation?: string
 ): Promise<T> {
   const policy = resourcePolicy(root);
   if (!policy) return run();
@@ -141,10 +200,12 @@ export async function withinBudget<T>(
     const available = Math.min(free, limit - used);
     return { available, used };
   }
-  const { fd, locked } = slotFile(common, policy.slots);
+  const regular = policy.slots - (policy.quickSteps.length ? 1 : 0);
+  const quick = observation !== undefined && policy.quickSteps.includes(observation);
+  const jobs = quick ? 1 : policy.jobs;
+  const fd = await acquire(common, quick ? regular : 0, quick ? policy.slots : regular, signal);
   const held = [fd];
   try {
-    if (!locked) await wait(fd, signal);
     signal?.throwIfAborted();
     let space = measure(policy.bytes);
     if (policy.slots > 1 && space.available < policy.reserve * policy.slots) {
@@ -171,13 +232,13 @@ export async function withinBudget<T>(
       );
     const cargo = join(base, '.tmp/cargo-home');
     const env: NodeJS.ProcessEnv = {
-      CARGO_BUILD_JOBS: String(policy.jobs),
+      CARGO_BUILD_JOBS: String(jobs),
       CARGO_INCREMENTAL: '0',
       CARGO_PROFILE_DEV_DEBUG: '0',
       CARGO_PROFILE_TEST_DEBUG: '0',
-      NEXTEST_TEST_THREADS: String(policy.jobs),
-      RAYON_NUM_THREADS: String(policy.jobs),
-      SWIFTPM_MAXIMUM_PARALLELISM: String(policy.jobs),
+      NEXTEST_TEST_THREADS: String(jobs),
+      RAYON_NUM_THREADS: String(jobs),
+      SWIFTPM_MAXIMUM_PARALLELISM: String(jobs),
     };
     if (!process.env.CARGO_HOME && fs.existsSync(cargo)) env.CARGO_HOME = fs.realpathSync(cargo);
     return await scope.run(env, run);

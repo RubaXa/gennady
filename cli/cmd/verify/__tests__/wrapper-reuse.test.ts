@@ -8,16 +8,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliNodeArgs } from '../../../__tests__/tool-behavior/run-cli.ts';
 
 test('npm, hook and handoff reuse a mixed Swift package plan and observe runtime changes', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mixed-ready-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const entry = cliNodeArgs([]);
   const env = {
     PATH: process.env.PATH,
     HOME: root,
     GENNADY_NO_UPDATE_CHECK: '1',
-    CLI: fileURLToPath(new URL('../../../gennady.ts', import.meta.url)),
-    LOADER: import.meta.resolve('tsx'),
+    CLI: entry[entry.length - 1],
+    LOADER: entry.length === 1 ? '' : entry[1],
     NODE_BIN: process.execPath,
     PRODUCT_MODE: 'one',
   };
@@ -46,7 +48,7 @@ test('npm, hook and handoff reuse a mixed Swift package plan and observe runtime
   write('package.json', '{"name":"fixture"}');
   write(
     'node_modules/.bin/gennady',
-    '#!/bin/sh\nexec "$NODE_BIN" --import "$LOADER" "$CLI" "$@"\n'
+    '#!/bin/sh\nexec "$NODE_BIN" ${LOADER:+--import "$LOADER"} "$CLI" "$@"\n'
   );
   write('record.cjs', "require('fs').appendFileSync('.git/count',process.argv[2]+'\\n')");
   write(

@@ -43,7 +43,7 @@ export function cleanTestChildEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 }
 
 /** @purpose Use a runner-owned fresh bundle only in explicitly authorized black-box partitions. */
-function cliNodeArgs(args: readonly string[]): string[] {
+export function cliNodeArgs(args: readonly string[]): string[] {
   const bundled = readTestCliBundleEntry(REPO_ROOT, process.env);
   return bundled ? [bundled, ...args] : ['--import', TSX_LOADER, GENNADY_ENTRY, ...args];
 }

@@ -5,17 +5,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { TEST_PROCESS_TIMEOUT_MS } from '../../../utils/test/process-budget.ts';
 import { buildFixture } from '../directive-tool-contract/fixture.ts';
 
-const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..');
-const GENNADY_ENTRY = join(REPO_ROOT, 'cli', 'gennady.ts');
-const TSX_LOADER = join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs');
+import { cliNodeArgs } from './run-cli.ts';
 
 function runCli(args: readonly string[], cwd: string) {
-  const result = spawnSync(process.execPath, ['--import', TSX_LOADER, GENNADY_ENTRY, ...args], {
+  const result = spawnSync(process.execPath, cliNodeArgs(args), {
     cwd,
     encoding: 'utf-8',
     env: { ...process.env, GENNADY_NO_UPDATE_CHECK: '1' },

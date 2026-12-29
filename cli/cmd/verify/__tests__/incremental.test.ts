@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { cliNodeArgs } from '../../../__tests__/tool-behavior/run-cli.ts';
 it('reuses successful unchanged inputs, catches a broken test and verifies recovery outside Git', () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'incremental-verify-')));
   try {
@@ -38,15 +38,7 @@ verify:
     const check = () =>
       spawnSync(
         process.execPath,
-        [
-          '--import',
-          import.meta.resolve('tsx'),
-          fileURLToPath(new URL('../../../gennady.ts', import.meta.url)),
-          'verify',
-          '--phase',
-          'local',
-          '--incremental',
-        ],
+        [...cliNodeArgs([]), 'verify', '--phase', 'local', '--incremental'],
         {
           cwd: root,
           encoding: 'utf8',

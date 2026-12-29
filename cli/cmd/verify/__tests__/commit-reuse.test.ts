@@ -7,32 +7,24 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { cliNodeArgs } from '../../../__tests__/tool-behavior/run-cli.ts';
 test('ready, normal commit and post-commit verification run a local check once and a changed input fails', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ready ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const entry = cliNodeArgs([]);
   const env = {
     PATH: process.env.PATH,
     HOME: root,
     GENNADY_NO_UPDATE_CHECK: '1',
-    CLI: fileURLToPath(new URL('../../../gennady.ts', import.meta.url)),
-    LOADER: import.meta.resolve('tsx'),
+    CLI: entry[entry.length - 1],
+    LOADER: entry.length === 1 ? '' : entry[1],
     NODE_BIN: process.execPath,
   };
   const run = (bin: string, ...args: string[]) =>
     execFileSync(bin, args, { cwd: root, env, encoding: 'utf8', stdio: 'pipe' });
   const git = (...args: string[]) => run('git', ...args);
   const verify = () =>
-    run(
-      process.execPath,
-      '--import',
-      env.LOADER,
-      env.CLI,
-      'verify',
-      '--phase',
-      'ready',
-      '--incremental'
-    );
+    run(process.execPath, ...entry, 'verify', '--phase', 'ready', '--incremental');
   const write = (name: string, body: string) => writeFileSync(join(root, name), body);
   git('init', '-q', '-b', 'main');
   git('config', 'user.name', 'Fixture');
@@ -82,7 +74,7 @@ verify:
   git('switch', '-qc', 'task');
   writeFileSync(
     join(root, '.git/hooks/pre-commit'),
-    '#!/bin/sh\nexport GENNADY_INTERNAL_PRECOMMIT_INDEX=1\nexec "$NODE_BIN" --import "$LOADER" "$CLI" verify --phase ready --incremental\n',
+    '#!/bin/sh\nexport GENNADY_INTERNAL_PRECOMMIT_INDEX=1\nexec "$NODE_BIN" ${LOADER:+--import "$LOADER"} "$CLI" verify --phase ready --incremental\n',
     { mode: 0o755 }
   );
   write('good', 'ok');

@@ -15,14 +15,12 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { buildRepoFixture } from './fixture.ts';
-import { runCliAsync } from './run-cli.ts';
+import { cliNodeArgs, runCliAsync } from './run-cli.ts';
 import { installCapabilityProviderFixtures } from './capability-provider-fixture.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..');
 const ESLINT_BIN = join(REPO_ROOT, 'node_modules', '.bin', 'eslint');
 const PRETTIER_BIN = join(REPO_ROOT, 'node_modules', '.bin', 'prettier');
-const TSX_LOADER = join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs');
-const GENNADY_ENTRY = join(REPO_ROOT, 'cli', 'gennady.ts');
 
 const CLEAN_TS = [
   '// @file: Repair adapter fixture.',
@@ -42,7 +40,7 @@ function installRealGennady(root: string): void {
     [
       '#!/usr/bin/env node',
       "const { spawnSync } = require('node:child_process');",
-      `const result = spawnSync(process.execPath, ['--import', ${JSON.stringify(TSX_LOADER)}, ${JSON.stringify(GENNADY_ENTRY)}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
+      `const result = spawnSync(process.execPath, [...${JSON.stringify(cliNodeArgs([]))}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
       'process.exit(result.status ?? 1);',
       '',
     ].join('\n'),

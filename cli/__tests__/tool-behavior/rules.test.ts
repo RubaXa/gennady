@@ -11,11 +11,9 @@ import { describe, it } from 'node:test';
 import { BUILTIN_RULE_SOURCES } from '../../../shared/rules/builtin-rule-sources.ts';
 import { resolveSddRuleSnapshot } from '../../../shared/rules/sdd-rule-snapshot.ts';
 import { runVerifyCommand } from '../../cmd/verify/verify.cmd.ts';
-import { cleanTestChildEnv } from './run-cli.ts';
+import { cliNodeArgs, cleanTestChildEnv } from './run-cli.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
-const GENNADY_ENTRY = path.join(REPO_ROOT, 'cli', 'gennady.ts');
-const TSX_LOADER = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs');
 
 type CliResult = {
   readonly status: number | null;
@@ -32,16 +30,12 @@ function git(root: string, ...args: string[]): string {
 }
 
 function run(root: string, args: readonly string[]): CliResult {
-  const result = spawnSync(
-    process.execPath,
-    ['--import', TSX_LOADER, GENNADY_ENTRY, 'rules', ...args],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      env: { ...cleanTestChildEnv(process.env), HOME: path.join(root, '.home') },
-      timeout: 20_000,
-    }
-  );
+  const result = spawnSync(process.execPath, cliNodeArgs(['rules', ...args]), {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...cleanTestChildEnv(process.env), HOME: path.join(root, '.home') },
+    timeout: 20_000,
+  });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 

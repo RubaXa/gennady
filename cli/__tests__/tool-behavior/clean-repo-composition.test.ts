@@ -10,11 +10,9 @@ import { describe, it } from 'node:test';
 import { BUILTIN_RULE_SOURCES } from '../../../shared/rules/builtin-rule-sources.ts';
 import { resolveSddRuleSnapshot } from '../../../shared/rules/sdd-rule-snapshot.ts';
 import { buildRepoFixture } from './fixture.ts';
-import { runCli } from './run-cli.ts';
+import { cliNodeArgs, runCli } from './run-cli.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..');
-const TSX_LOADER = join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs');
-const GENNADY_ENTRY = join(REPO_ROOT, 'cli', 'gennady.ts');
 const TICKET = 'specs/infra/infra.task.IB-tool.md';
 const INDEX = 'specs/infra/infra.3-tasks.md';
 const NODE_RULE = 'ai/directives/infra/nodejs-npm-setup.xml';
@@ -43,7 +41,7 @@ function installRealGennady(root: string): void {
       '#!/usr/bin/env node',
       "const { spawnSync } = require('node:child_process');",
       "if (process.argv[2] === 'lint') process.exit(0);",
-      `const result = spawnSync(process.execPath, ['--import', ${JSON.stringify(TSX_LOADER)}, ${JSON.stringify(GENNADY_ENTRY)}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
+      `const result = spawnSync(process.execPath, [...${JSON.stringify(cliNodeArgs([]))}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
       'process.exit(result.status ?? 1);',
       '',
     ].join('\n'),

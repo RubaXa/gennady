@@ -264,6 +264,13 @@ export async function runVerifyCommand(
         },
       };
     }
+    const [only] = executionPlanning.plan.steps;
+    const observation =
+      executionPlanning.plan.steps.length === 1 &&
+      only?.effect === 'observe' &&
+      only.executor === 'local'
+        ? only.id
+        : undefined;
     const execution = invocation.planOnly
       ? undefined
       : await withinBudget(
@@ -285,7 +292,8 @@ export async function runVerifyCommand(
                   }
                 : {}),
             }),
-          options.signal
+          options.signal,
+          observation
         );
     const report = buildVerifyRunReport({
       root: canonicalRoot,

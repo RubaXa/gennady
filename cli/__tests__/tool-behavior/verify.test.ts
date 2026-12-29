@@ -8,11 +8,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { cleanTestChildEnv, type CliResult } from './run-cli.ts';
+import { cliNodeArgs, cleanTestChildEnv, type CliResult } from './run-cli.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 const GENNADY_ENTRY = path.join(REPO_ROOT, 'cli', 'gennady.ts');
-const TSX_LOADER = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs');
 
 function git(root: string, ...args: string[]): void {
   execFileSync(
@@ -64,7 +63,7 @@ function runVerifyCli(
   extraEnv: NodeJS.ProcessEnv = {}
 ): Promise<CliResult> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['--import', TSX_LOADER, GENNADY_ENTRY, ...args], {
+    const child = spawn(process.execPath, cliNodeArgs(args), {
       cwd: root,
       env: { ...cleanTestChildEnv(process.env), HOME: path.join(root, '.home'), ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -91,7 +90,7 @@ function runVerifyCliAndSignal(
   readyPath: string
 ): Promise<CliResult> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['--import', TSX_LOADER, GENNADY_ENTRY, ...args], {
+    const child = spawn(process.execPath, cliNodeArgs(args), {
       cwd: root,
       env: { ...cleanTestChildEnv(process.env), HOME: path.join(root, '.home') },
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { cliNodeArgs } from '../../../__tests__/tool-behavior/run-cli.ts';
 
 it('runs only specification checks for specs, reuses on commit, keeps mixed changes and failures visible', () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ready-specs-')));
@@ -64,15 +64,7 @@ verify:
       write('events.log', '');
       const r = spawnSync(
         process.execPath,
-        [
-          '--import',
-          import.meta.resolve('tsx'),
-          fileURLToPath(new URL('../../../gennady.ts', import.meta.url)),
-          'verify',
-          '--phase',
-          'ready',
-          '--incremental',
-        ],
+        [...cliNodeArgs([]), 'verify', '--phase', 'ready', '--incremental'],
         {
           cwd: root,
           encoding: 'utf8',
