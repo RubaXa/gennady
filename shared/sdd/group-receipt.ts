@@ -461,3 +461,27 @@ export function checkGroupReceipts(groups: GroupUnderCheck[]): Finding[] {
   }
   return findings;
 }
+
+/** @purpose Paired group-receipt blocks appended to an owning spec by `sdd-log … audit-receipt | review-receipt`. */
+const GROUP_RECEIPT_BLOCK_RE =
+  /^<!--(SDD_AUDIT_RECEIPT|SDD_REVIEW_RECEIPT)-->\n```json\n([\s\S]*?)\n```\n<!--\/\1-->\n?/gm;
+
+/**
+ * @purpose Remove only paired, well-formed receipt blocks from a comparison or placeholder scan.
+ * @param content Owning spec with optional closure records.
+ * @param [keepOffsets] Preserve source offsets for line-addressed diagnostics.
+ * @returns Content with valid blocks removed or masked. Broken blocks stay visible.
+ */
+export function withoutGroupReceiptBlocks(content: string, keepOffsets = false): string {
+  return content.replace(GROUP_RECEIPT_BLOCK_RE, (block: string, marker: string, body: string) => {
+    const kind = marker === 'SDD_AUDIT_RECEIPT' ? 'audit' : 'review';
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return block;
+    }
+    if (!isGroupReceipt(parsed, kind)) return block;
+    return keepOffsets ? block.replace(/[^\n]/g, ' ') : '';
+  });
+}

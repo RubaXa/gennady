@@ -2,7 +2,7 @@
 // @spec: CLI-VERIFY
 // @consumers: verify --filter
 import { spawn } from 'node:child_process';
-import { buildEnvironment, withinBudget } from './resource-policy.ts';
+import { buildEnvironment, withinBudget, localSDK } from './resource-policy.ts';
 import { resolveMultistackVerifyPlan } from '../planning/resolve-multistack.ts';
 import type { LocalCommand } from '../model/verify-step.type.ts';
 import type { StackPlugin } from '../verify.types.ts';
@@ -63,7 +63,7 @@ export async function runTestSelection(root: string, phase: string, filter: stri
         new Promise<number>((resolve, reject) => {
           const child = spawn(command.argv[0]!, command.argv.slice(1), {
             cwd: command.cwd,
-            env: { ...process.env, ...command.env, ...buildEnvironment() },
+            env: { ...process.env, ...localSDK(), ...command.env, ...buildEnvironment() },
             signal: controller.signal,
             timeout: command.timeoutMs,
             stdio: ['ignore', 'pipe', 'pipe'],

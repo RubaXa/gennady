@@ -60,7 +60,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 if (reuse) {
-  if (parsed.invocation.planOnly || parsed.invocation.format !== 'text') {
+  if (!parsed.invocation.planOnly && parsed.invocation.format !== 'text') {
     console.error('Use --incremental for local text verification only.');
     process.exit(4);
   }

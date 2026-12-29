@@ -17,7 +17,7 @@ export function printHelp(): void {
     '  npx gennady verify --phase=<phase> --incremental   Reuse matching local success only.'
   );
   console.info('  npx gennady verify --phase=<phase> [--json]');
-  console.info('  npx gennady verify --plan --json [--phase=<phase>]');
+  console.info('  npx gennady verify --plan --json [--phase=<phase>] [--incremental]');
   console.info('');
   console.info('  Text is the default execution report; --json emits the stable machine report.');
   console.info(

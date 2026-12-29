@@ -40,7 +40,7 @@ type StepOutcome =
       readonly kind: 'violation';
       readonly mutations: readonly VerifyMutation[];
       readonly error: WorkspaceProblem;
-      readonly restored: true;
+      readonly restored: boolean;
     }
   | {
       readonly kind: 'error';
@@ -96,6 +96,8 @@ export type WorkspaceGuard = {
 };
 
 type WorkspaceGuardOptions = {
+  /** @purpose Live plans share the tree with the editor. A checkpoint is not proof of write ownership. */
+  readonly sharedWorkspace?: boolean;
   /** @purpose Install cooperative SIGINT/SIGTERM restoration (default true; false for embedding/tests). */
   readonly signalHandlers?: boolean;
   /** @purpose Internal hook mode: worktree must equal index and repair must remain a no-op. */
@@ -156,7 +158,7 @@ type WorkspaceLock = {
   readonly root: string;
   readonly checkpointId: string;
   readonly phase: 'capturing' | 'ready' | 'restoring';
-  readonly mode?: 'workspace' | 'staged-candidate';
+  readonly mode?: 'workspace' | 'shared' | 'staged-candidate';
   readonly host?: string;
   readonly startedAt: string;
 };
@@ -526,6 +528,7 @@ function captureCheckpoint(
   id: string,
   previous?: Checkpoint
 ): Checkpoint {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(directory, 'blobs'), { recursive: true });
   const manifest = captureManifest(root, { directory, previous });
   fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(manifest), { flag: 'wx' });
@@ -892,7 +895,7 @@ function mutationsBetween(
   return mutations.sort((left, right) => compareText(left.path, right.path));
 }
 
-function ensureParent(root: string, relative: string): string {
+function ensureParent(root: string, relative: string, exclusive = true): string {
   const components = relative.split('/');
   const filename = components.pop();
   if (filename === undefined) throw new Error(`invalid checkpoint path: ${relative}`);
@@ -903,6 +906,7 @@ function ensureParent(root: string, relative: string): string {
       try {
         const stat = fs.lstatSync(current);
         if (!stat.isDirectory() || stat.isSymbolicLink()) {
+          if (!exclusive) throw new Error(`parent changed during repair of ${relative}`);
           fs.rmSync(current, { recursive: true, force: true });
           fs.mkdirSync(current);
         }
@@ -926,7 +930,7 @@ function atomicWrite(destination: string, contents: Buffer, mode: number): void 
   }
 }
 
-function restoreCheckpoint(checkpoint: Checkpoint): void {
+function restoreCheckpoint(checkpoint: Checkpoint, owned?: ReadonlySet<string>): void {
   verifyCheckpointIntegrity(checkpoint);
   const { root, entries, indexPath: destinationIndex } = checkpoint.manifest;
   const drift = classifyRepositoryDrift(checkpoint.manifest.repository, repositoryIdentity(root));
@@ -937,20 +941,22 @@ function restoreCheckpoint(checkpoint: Checkpoint): void {
   }
   // Restore the index first: a cancelled command may have made it unreadable, while the workspace
   // enumeration below deliberately uses the checkpoint's exact tracked-path identity.
-  atomicWrite(
-    destinationIndex,
-    fs.readFileSync(path.join(checkpoint.directory, 'index')),
-    checkpoint.manifest.indexMode
-  );
-  const current = listedWorkspacePaths(root);
+  if (!owned)
+    atomicWrite(
+      destinationIndex,
+      fs.readFileSync(path.join(checkpoint.directory, 'index')),
+      checkpoint.manifest.indexMode
+    );
+  const current = owned ?? listedWorkspacePaths(root);
   for (const relative of [...current].sort((left, right) => right.length - left.length)) {
     if (entries[relative] === undefined) {
-      fs.rmSync(path.join(root, ...relative.split('/')), { recursive: true, force: true });
+      fs.rmSync(path.join(root, ...relative.split('/')), { recursive: !owned, force: true });
     }
   }
   for (const relative of Object.keys(entries).sort(compareText)) {
+    if (owned && !owned.has(relative)) continue;
     const entry = entries[relative];
-    const destination = ensureParent(root, relative);
+    const destination = ensureParent(root, relative, !owned);
     if (entry.kind === 'file') {
       const existing = (() => {
         try {
@@ -960,6 +966,7 @@ function restoreCheckpoint(checkpoint: Checkpoint): void {
         }
       })();
       if (existing?.isDirectory() || existing?.isSymbolicLink()) {
+        if (owned) throw new Error(`destination changed during repair of ${relative}`);
         fs.rmSync(destination, { recursive: true, force: true });
       }
       atomicWrite(
@@ -994,6 +1001,7 @@ function parseLock(lockPath: string): WorkspaceLock | null {
       !CHECKPOINT_ID.test(value.checkpointId) ||
       (value.mode !== undefined &&
         value.mode !== 'workspace' &&
+        value.mode !== 'shared' &&
         value.mode !== 'staged-candidate') ||
       (value.host !== undefined && typeof value.host !== 'string') ||
       typeof value.startedAt !== 'string' ||
@@ -1217,6 +1225,7 @@ function recoverStaleLock(input: {
    * before them would silently discard that candidate, so the recovery fails with a typed error.
    */
   readonly stagedPreflight: boolean;
+  readonly sharedWorkspace: boolean;
 }): StaleLockRecovery {
   const gitDirectory = path.dirname(input.lockPath);
   const displayLock = displayLockAreaPath(gitDirectory, input.lockPath);
@@ -1342,7 +1351,7 @@ function recoverStaleLock(input: {
       const checkpoint = rootDrift
         ? loadCheckpointRelocated(staleDirectory, stale.checkpointId, stale.root, input.root)
         : loadCheckpoint(staleDirectory, stale.checkpointId, input.root);
-      if ((stale.mode ?? 'workspace') === 'staged-candidate') {
+      if (input.sharedWorkspace || stale.mode === 'shared' || stale.mode === 'staged-candidate') {
         const state = workspaceMatchesCheckpoint(checkpoint, input.root);
         if (!state.matches) {
           userWorkDrift = [...state.changed];
@@ -1383,7 +1392,7 @@ function recoverStaleLock(input: {
         kind: 'error',
         error: problem(
           'VERIFY_WORKSPACE_STALE_LOCK',
-          `stale staged-candidate verify lock from a crashed run cannot be recovered automatically: the working tree changed after capture${relocated} (${userWorkDrift.join(', ')}); inspect the tree, then ${cleanup}`,
+          `stale ${stale.mode === 'staged-candidate' ? 'staged-candidate' : 'shared'} verify lock from a crashed run cannot be recovered automatically: the working tree changed after capture${relocated} (${userWorkDrift.join(', ')}); inspect the tree, then ${cleanup}`,
           userWorkDrift
         ),
       };
@@ -1397,6 +1406,26 @@ function recoverStaleLock(input: {
       ),
     };
   }
+}
+
+/**
+ * @purpose Reconcile a crashed verification before writing a new attempt to its tracked ticket.
+ * @invariant No file or index restoration. Real drift retains both versions and blocks the journal.
+ * @param root Canonical project root of the ticket lease.
+ */
+export function recoverBeforeAttempt(root: string): void {
+  if (!fs.existsSync(path.join(root, '.git'))) return;
+  const directory = fs.realpathSync(git(root, ['rev-parse', '--absolute-git-dir']).trim());
+  const result = recoverStaleLock({
+    root: fs.realpathSync(root),
+    lockPath: path.join(directory, 'gennady-workspace-guard.lock'),
+    checkpointsRoot: path.join(directory, 'gennady-workspace-checkpoints'),
+    processStartedAtMs,
+    stagedPreflight: false,
+    sharedWorkspace: true,
+  });
+  if (result.kind === 'error') throw new Error(result.error.code + ': ' + result.error.message);
+  if (result.kind === 'busy') throw new Error('VERIFY_WORKSPACE_LOCKED: recovery in progress');
 }
 
 /**
@@ -1445,7 +1474,7 @@ export function acquireWorkspaceGuard(
     root,
     checkpointId,
     phase: 'capturing',
-    mode: stagedPreflight ? 'staged-candidate' : 'workspace',
+    mode: stagedPreflight ? 'staged-candidate' : options.sharedWorkspace ? 'shared' : 'workspace',
     host: hostname(),
     startedAt: new Date().toISOString(),
   };
@@ -1491,6 +1520,7 @@ export function acquireWorkspaceGuard(
       checkpointsRoot,
       processStartedAtMs: processStartProbe,
       stagedPreflight,
+      sharedWorkspace: options.sharedWorkspace === true,
     });
     if (recovered.kind === 'error') return { kind: 'error', error: recovered.error };
     if (recovered.kind === 'busy') {
@@ -1550,8 +1580,9 @@ export function acquireWorkspaceGuard(
     lock = { ...lock, checkpointId: next.id, phase };
     writeLock();
   };
+  let retained = false;
   const cleanup = () => {
-    removeCheckpoint(checkpoint);
+    if (!retained) removeCheckpoint(checkpoint);
     for (const directory of temporaryCheckpointDirectories) {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -1560,7 +1591,11 @@ export function acquireWorkspaceGuard(
     removeSignalHandlers();
     closed = true;
   };
+  // A read-only step never owns user files. Only a declared repair may restore
+  // its own matching paths, never the index or an unrelated file.
+  let preserved = false;
   const restore = (): WorkspaceProblem | null => {
+    preserved = false;
     try {
       verifyCheckpointIntegrity(checkpoint);
     } catch (error) {
@@ -1607,8 +1642,34 @@ export function acquireWorkspaceGuard(
       );
     }
     try {
+      let owned: Set<string> | undefined;
+      if (options.sharedWorkspace) {
+        if (active?.boundary == null) {
+          preserved = true;
+        } else {
+          const changes = mutationsBetween(
+            checkpoint.manifest,
+            captureManifest(root),
+            active.step,
+            active.boundary
+          );
+          preserved = changes.some((change) => !change.allowed);
+          owned = new Set(
+            changes.flatMap((change) =>
+              change.previousPath ? [change.path, change.previousPath] : [change.path]
+            )
+          );
+        }
+        if (preserved) {
+          // Cancellation can skip finishStep. Keep a recoverable original on drift,
+          // but never accumulate snapshots from ordinary failed observations.
+          retained = !workspaceMatchesCheckpoint(checkpoint, root).matches;
+          active = null;
+          return null;
+        }
+      }
       updateLock('restoring');
-      restoreCheckpoint(checkpoint);
+      restoreCheckpoint(checkpoint, owned);
       for (const directory of temporaryCheckpointDirectories) {
         fs.rmSync(directory, { recursive: true, force: true });
       }
@@ -1736,7 +1797,7 @@ export function acquireWorkspaceGuard(
             'VERIFY_WORKSPACE_CHECKPOINT_FAILED',
             `cannot inspect step mutations: ${sanitizeErrorText(root, gitDirectory, error)}`
           ),
-          restored: true,
+          restored: !preserved,
         };
       }
       const stepRefDrift =
@@ -1771,21 +1832,24 @@ export function acquireWorkspaceGuard(
           temporaryCheckpointDirectories.delete(candidate.directory);
         }
         if (unexpected.length > 0) {
+          retained = preserved;
           return {
             kind: 'violation',
             mutations,
             error: problem(
               'VERIFY_WORKSPACE_WRITE_VIOLATION',
-              options.stagedCandidate === true
-                ? `pre-commit staged candidate is not converged: repair step ${stepId} would mutate ${unexpected
-                    .map((mutation) => mutation.path)
-                    .join(', ')}`
-                : `step ${stepId} mutated paths outside its declared write boundary: ${unexpected
-                    .map((mutation) => mutation.path)
-                    .join(', ')}`,
+              preserved
+                ? `Workspace changed during ${stepId}: mutated paths outside its declared write boundary (${unexpected.map((mutation) => mutation.path).join(', ')}). Files and index preserved. Original bytes and index: ${displayLockAreaPath(gitDirectory, checkpoint.directory)}/manifest.json and sibling blobs/ and index. Inspect changes before retry.`
+                : options.stagedCandidate === true
+                  ? `pre-commit staged candidate is not converged: repair step ${stepId} would mutate ${unexpected
+                      .map((mutation) => mutation.path)
+                      .join(', ')}`
+                  : `step ${stepId} mutated paths outside its declared write boundary: ${unexpected
+                      .map((mutation) => mutation.path)
+                      .join(', ')}`,
               unexpected.map((mutation) => mutation.path)
             ),
-            restored: true,
+            restored: !preserved,
           };
         }
         return { kind: 'rolled-back', mutations };
@@ -1827,7 +1891,7 @@ export function acquireWorkspaceGuard(
   };
 
   try {
-    fs.mkdirSync(checkpointDirectory, { recursive: false });
+    fs.mkdirSync(checkpointDirectory, { recursive: false, mode: 0o700 });
     checkpoint = captureCheckpoint(root, checkpointDirectory, checkpointId);
     updateLock('ready', checkpoint);
   } catch (error) {

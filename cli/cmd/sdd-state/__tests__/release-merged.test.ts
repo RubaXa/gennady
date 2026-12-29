@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseMerged } from '../release-merged.ts';
+import { releaseMerged, releaseAfterSwitch } from '../release-merged.ts';
 
 test(
   'post-merge reclaims only idle merged task caches',
@@ -73,5 +73,24 @@ test(
     assert.ok(fs.existsSync(target));
     assert.equal(releaseMerged(base, true)[0]?.status, 'released');
     assert.deepEqual(releaseMerged(base, true), []);
+    cache(task);
+    const artifact = 'build/Project.app';
+    const switched = () => releaseAfterSwitch(base, artifact, join(task, artifact));
+    assert.deepEqual(switched(), []);
+    git('config', 'hook.gennady-builds.command', 'node preview.js sdd-state --release-merged');
+    git('config', 'hook.gennady-builds.enabled', 'false');
+    assert.deepEqual(switched(), []);
+    git('config', 'hook.gennady-builds.enabled', 'true');
+    assert.deepEqual(releaseAfterSwitch(base, artifact, join(other, artifact)), []);
+    const reopened = fs.openSync(join(target, '.rustc_info.json'), 'r');
+    try {
+      assert.equal(switched()[0]?.status, 'busy');
+    } finally {
+      fs.closeSync(reopened);
+    }
+    assert.ok(fs.existsSync(target));
+    assert.equal(switched()[0]?.status, 'released');
+    assert.ok(!fs.existsSync(target));
+    for (const dir of keep) assert.ok(fs.existsSync(dir));
   }
 );

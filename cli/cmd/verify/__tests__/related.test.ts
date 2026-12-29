@@ -19,6 +19,16 @@ it('finds code and tests from a spec but does not infer coverage from shared own
     fs.writeFileSync(path.join(root, 'menu.swift'), body + '// @consumers: MenuTests');
     fs.writeFileSync(path.join(root, 'Tests/MenuTests.swift'), body);
     fs.writeFileSync(path.join(root, 'Tests/Other.swift'), body);
+    fs.writeFileSync(
+      path.join(root, 'build.sh'),
+      '#!/bin/sh\n# @spec: EXAMPLE\n# @consumers: MenuTests\n'
+    );
+    const [shell] = related(root, ['build.sh']);
+    assert.deepEqual(shell?.specifications, ['menu.spec.md']);
+    assert.deepEqual(
+      shell?.tests.map((t) => t.test),
+      ['Tests/MenuTests.swift']
+    );
     const [src, spec] = related(root, ['menu.swift', 'menu.spec.md']);
     assert.deepEqual(src?.specifications, ['menu.spec.md']);
     assert.deepEqual(

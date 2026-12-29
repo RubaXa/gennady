@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { diagnose, rememberLaunch, revision } from './diagnostics.ts';
+import { localSDK } from '../../../shared/verify/execution/resource-policy.ts';
 import { homedir } from 'node:os';
 
 import { presentPreview, previewOptions } from '../../../shared/verify/preview.ts';
@@ -15,6 +16,7 @@ type App = { pid: number; path: string; started?: number; binary?: string };
  * @param bundle Application path inside the project.
  * @param [replace] Explicit consent to switch from a sibling preview of the same project.
  * @param [operation] Optional read-only observation or explicit interaction.
+ * @param [onReplaced] Observe a confirmed switch from another workspace.
  * @returns Handoff outcome from the native process check.
  */
 export function preview(
@@ -22,7 +24,8 @@ export function preview(
   id: string,
   bundle: string,
   replace = false,
-  operation = previewOptions([])
+  operation = previewOptions([]),
+  onReplaced?: (previous: string) => void
 ) {
   if (
     process.platform !== 'darwin' ||
@@ -58,7 +61,12 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: U
   const head = revision(root);
   return presentPreview(join(homedir(), 'Library', 'Caches', 'gennady-preview-' + id), expected, {
     active,
-    launched: (app) => rememberLaunch(id, app, head === revision(root) ? head : null),
+    launched: (app, previous) => {
+      const same = head !== null && head === revision(root);
+      rememberLaunch(id, app, same ? head : null);
+      if (same && replace && previous?.path && previous.path !== expected)
+        onReplaced?.(previous.path);
+    },
     allowSwitch: (app) => {
       if (!replace || !app.path) return false;
       const entries = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
@@ -73,7 +81,11 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: U
       spawnSync('npm', ['run', 'preview:local'], {
         cwd: root,
         stdio: 'inherit',
-        env: { ...process.env, GENNADY_PREVIEW_PREVIOUS: JSON.stringify(previous ?? null) },
+        env: {
+          ...process.env,
+          ...localSDK(),
+          GENNADY_PREVIEW_PREVIOUS: JSON.stringify(previous ?? null),
+        },
       }).status === 0,
   });
 }

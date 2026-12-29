@@ -307,6 +307,7 @@ export async function runLocalVerifyPlan(
     options.isolated && options.stagedCandidate && options.isolated.toplevel === root
       ? { kind: 'ok' as const, guard: options.isolated }
       : acquireWorkspaceGuard(root, {
+          sharedWorkspace: true,
           signalHandlers: options.signalHandlers,
           stagedCandidate: options.stagedCandidate,
         });

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { upsertGroupReceipt, buildGroupReceipt } from '../group-receipt.ts';
 import * as checkModule from '../check.ts';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'spec-authoring');
@@ -65,4 +66,23 @@ describe('spec authoring corpus — real documents and observed distortions', ()
     assert.deepStrictEqual(fixed.content, fixture('autofix/trivial-whitespace.expected.spec.md'));
     assert.ok(fixed.fixes.length > 0);
   });
+});
+
+it('keeps review and audit receipts distinct from draft placeholders at their original lines', () => {
+  const file = 'valid/nth.module.spec.md';
+  let text = fixture(file);
+  for (const kind of ['audit', 'review'] as const) {
+    const result = buildGroupReceipt(kind, file, [], 'abc123', 'PASS', '2026-12-24T13:14:24.730Z');
+    assert.ok(result.ok);
+    text = upsertGroupReceipt(text, result.receipt);
+  }
+  const lines = (draft: string) =>
+    checkModule
+      .checkSpecAuthoringDraft(file, draft)
+      .filter((f) => f.code === 'SDD_AUTHORING_PLACEHOLDER')
+      .map((f) => f.line);
+  assert.deepEqual(lines(text), []);
+  assert.deepEqual(lines(text + '\n<!-- fill me -->'), [text.split('\n').length + 1]);
+  assert.equal(lines(text.replace('"schema": 1', '"schema": 2')).length, 2);
+  assert.equal(lines(text.replace('<!--/SDD_REVIEW_RECEIPT-->', '')).length, 1);
 });

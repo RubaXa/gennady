@@ -4,7 +4,15 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { buildRepoFixture } from './fixture.ts';
 import { runCliAsync } from './run-cli.ts';
@@ -271,7 +279,18 @@ describe('sdd-verify — real repair adapter matrix', { concurrency: 1 }, () => 
       assert.notStrictEqual(result.exitCode, 0, result.stdout + result.stderr);
       assert.match(result.stdout, /mutated paths outside its declared write boundary/);
       assert.match(result.stdout, /src\/unrelated\.ts/);
-      assert.strictEqual(readFileSync(join(root, 'src/unrelated.ts'), 'utf-8'), 'before\n');
+      const parent = join(root, '.git/gennady-workspace-checkpoints');
+      const ids = readdirSync(parent);
+      assert.equal(ids.length, 1);
+      const checkpoint = join(parent, ids[0]!);
+      const manifest = JSON.parse(readFileSync(join(checkpoint, 'manifest.json'), 'utf8'));
+      const original = join(checkpoint, manifest.entries['src/unrelated.ts'].blob);
+      assert.strictEqual(readFileSync(original, 'utf-8'), 'before\n');
+      assert.match(
+        readFileSync(join(root, 'src/unrelated.ts'), 'utf-8'),
+        /^before\n(outside mutation\n)+$/
+      );
+      assert.match(result.stdout, /manifest\.json/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

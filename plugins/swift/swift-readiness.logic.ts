@@ -67,7 +67,11 @@ function xcodeProjectOperation(argv: readonly string[], start: number): boolean 
   return action || !operands.some((value) => ['-version', '-showsdks', '-list'].includes(value));
 }
 
-/** @purpose Recognize direct tools and xcrun operations, never infer a tool from phase/step names. */
+/**
+ * @purpose Recognize direct tools and xcrun operations, never infer a tool from phase/step names.
+ * @param argv Command tokens including the executable.
+ * @returns Tool and probe prefix, or null for unrecognized invocations.
+ */
 export function selectedSwiftTool(argv: readonly string[]): ToolCommand | null {
   const executable = path.basename(argv[0] ?? '');
   const wrapped = executable === 'xcrun';
@@ -103,7 +107,11 @@ export function selectedSwiftTool(argv: readonly string[]): ToolCommand | null {
   };
 }
 
-/** @purpose Give selected tools actionable pinned install/version hints without global Apple prerequisites. */
+/**
+ * @purpose Give selected tools actionable pinned install/version hints without global Apple prerequisites.
+ * @param tool Recognized Swift tool.
+ * @returns Pinned install or selection hint.
+ */
 export function swiftToolFix(tool: SelectedTool): string {
   return tool === 'xcodebuild'
     ? 'install/select Xcode >=16.2 with xcode-select or DEVELOPER_DIR; retry xcodebuild -version'
@@ -112,7 +120,12 @@ export function swiftToolFix(tool: SelectedTool): string {
       : `install/select the project-pinned ${tool} version on PATH; retry ${tool} --version`;
 }
 
-/** @purpose Bind actual command capabilities into composed requirements so the executor cannot bypass them. */
+/**
+ * @purpose Bind actual command capabilities into composed requirements so the executor cannot bypass them.
+ * @param stepId Verify step owning the prerequisites.
+ * @param argv Command tokens including the executable.
+ * @returns Version and optional project requirements for this step.
+ */
 export function swiftCommandRequirements(stepId: string, argv: readonly string[]): Requirement[] {
   const selected = selectedSwiftTool(argv);
   if (selected === null) return [];
@@ -137,7 +150,11 @@ export function swiftCommandRequirements(stepId: string, argv: readonly string[]
   return requirements;
 }
 
-/** @purpose Only actual Xcode test actions, never option values/phase names, require a test plan. */
+/**
+ * @purpose Only actual Xcode test actions, never option values/phase names, require a test plan.
+ * @param step Selected verify command.
+ * @returns Whether this command includes an Xcode test action.
+ */
 export function xcodeTestBearing(step: Pick<PlannedVerifyStep, 'command' | 'testStats'>): boolean {
   const argv = step.command?.argv ?? [];
   const selected = selectedSwiftTool(argv);
@@ -216,7 +233,7 @@ export function probeSelectedSwiftTools(
   });
   const observations = new Map<string, ToolProbe>();
   if (candidates.length === 0) return observations;
-  const acquired = acquireWorkspaceGuard(root, { signalHandlers: false });
+  const acquired = acquireWorkspaceGuard(root, { signalHandlers: false, sharedWorkspace: true });
   if (acquired.kind === 'error') {
     for (const { step } of candidates)
       observations.set(step.id, {
@@ -308,7 +325,11 @@ export function probeSelectedSwiftTools(
         for (const { step: affected } of candidates)
           observations.set(affected.id, {
             ready: false,
-            message: `selected version probe violated workspace protection (${finished.error.code}); retry only after inspecting repository state`,
+            message: safeVerifyText(
+              `selected version probe violated workspace protection (${finished.error.code}): ${finished.error.message}`,
+              root,
+              command.env
+            ),
           });
         break;
       }

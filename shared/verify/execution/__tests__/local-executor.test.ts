@@ -815,3 +815,28 @@ describe('target local executor', () => {
     });
   });
 });
+
+it('reports midstream assertion locations after a full stdout prefix and before a large source dump', async () => {
+  await withRepo(async (root) => {
+    const guard = acquire(root);
+    const failure =
+      '✘ Test "row geometry" recorded an issue at LayoutTests.swift:50:5: Expectation failed: title';
+    const command = step(
+      root,
+      [
+        "process.stdout.write('build\\n'.repeat(16000));",
+        "process.stderr.write('work\\n'.repeat(16000));",
+        'process.stderr.write(' + JSON.stringify(failure.slice(0, 18)) + ');',
+        'process.stderr.write(' + JSON.stringify(failure.slice(18) + '\n') + ');',
+        "process.stderr.write('source'.repeat(20000));",
+        'process.exitCode = 1;',
+      ].join('')
+    );
+    const result = await executeLocalStep(command, guard, { maxEvidenceBytes: 512 });
+    assert.equal(result.verdict, 'fail');
+    assert.ok(result.result?.output.includes(failure));
+    assert.ok(Buffer.byteLength(result.result?.output ?? '') <= 512);
+    assert.ok(!result.result?.output.includes('sourcesource'));
+    assert.deepEqual(guard.release(), { kind: 'released' });
+  });
+});

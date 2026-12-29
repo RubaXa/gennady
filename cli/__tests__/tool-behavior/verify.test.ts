@@ -308,7 +308,18 @@ describe('gennady verify target CLI', () => {
       assert.strictEqual(report.results[0].status, 'cancelled');
       assert.strictEqual(fs.readFileSync(path.join(root, 'src.ts'), 'utf8'), before);
       assert.strictEqual(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), dirtyPackage);
-      assert.strictEqual(fs.existsSync(path.join(root, 'verify-started')), false);
+      assert.strictEqual(fs.readFileSync(path.join(root, 'verify-started'), 'utf8'), 'yes');
+      const parent = path.join(root, '.git/gennady-workspace-checkpoints');
+      const ids = fs.readdirSync(parent);
+      assert.equal(ids.length, 1);
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(parent, ids[0]!, 'manifest.json'), 'utf8')
+      );
+      assert.equal(Object.hasOwn(manifest.entries, 'verify-started'), false);
+      assert.equal(
+        fs.readFileSync(path.join(parent, ids[0]!, manifest.entries['package.json'].blob), 'utf8'),
+        dirtyPackage
+      );
       assert.strictEqual(
         fs.existsSync(path.join(root, '.git', 'gennady-workspace-guard.lock')),
         false

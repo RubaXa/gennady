@@ -16,14 +16,14 @@ import { VerifyPlanError } from './verify-plan.error.ts';
  * @param phase Exact phase name every composed preset must declare.
  * @param [seedPlugins] Optional scope-affected plugins allowed to contribute phase seeds; the full
  *   composed DAG remains available to dependency closure.
- * @param [additional] Include a second selector on one provider in the same dependency closure.
+ * @param [additional] Include additional selectors on one provider in the same dependency closure.
  * @returns Qualified phase plan containing seeds and their dependency closure.
  */
 export function selectPhase(
   presets: readonly VerifyPreset[],
   phase: string,
   seedPlugins?: readonly PluginId[],
-  additional?: { plugin: PluginId; phase: string }
+  additional?: { plugin: PluginId; phase: string; also?: readonly string[] }
 ): VerifyPlan {
   const plan = validatePlan(presets);
   const selectedIds: QualifiedStepId[] = [];
@@ -32,7 +32,9 @@ export function selectPhase(
 
   for (const preset of plan.presets) {
     if (allowedPlugins !== null && !allowedPlugins.has(preset.plugin)) continue;
-    for (const name of additional?.plugin === preset.plugin ? [phase, additional.phase] : [phase]) {
+    for (const name of additional?.plugin === preset.plugin
+      ? [...new Set([phase, additional.phase, ...(additional.also ?? [])])]
+      : [phase]) {
       const selector = preset.phases[name];
       if (selector === undefined) {
         throw new VerifyPlanError(

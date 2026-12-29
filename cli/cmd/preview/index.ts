@@ -19,5 +19,18 @@ export async function preview(root: string, id: string, artifact: string, args: 
   );
   if (adapters.length !== 1)
     throw Error('Expected exactly one compatible preview adapter for this platform and artifact.');
-  return adapters[0]!.run(root, id, artifact, options);
+  let replaced: string | undefined;
+  const result = await adapters[0]!.run(root, id, artifact, options, (previous) => {
+    replaced = previous;
+  });
+  if (result.status === 'RUNNING' && options.mode === 'launch' && options.replace && replaced) {
+    try {
+      const { releaseAfterSwitch } = await import('../sdd-state/release-merged.ts');
+      const released = releaseAfterSwitch(root, artifact, replaced);
+      if (released.length) return { ...result, caches: released };
+    } catch {
+      return { ...result, caches: [{ status: 'retained' }] };
+    }
+  }
+  return result;
 }

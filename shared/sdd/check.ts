@@ -2,6 +2,7 @@
 // @spec: SHARED
 // @consumers: sdd-check.cmd, sdd-task.cmd, audit-group
 
+import { withoutGroupReceiptBlocks } from './group-receipt.ts';
 import { dirname, basename, join, resolve } from 'node:path';
 import {
   collectHeadings,
@@ -2149,7 +2150,9 @@ export function checkSpecAuthoringDraft(file: string, content: string): Finding[
     findings.push(...checkSpecAuthoringShape(file, content, kind));
   }
 
-  for (const match of content.matchAll(/<!--(?!\/?SECTION:)([\s\S]*?)-->/g)) {
+  for (const match of withoutGroupReceiptBlocks(content, true).matchAll(
+    /<!--(?!\/?SECTION:)([\s\S]*?)-->/g
+  )) {
     findings.push({
       severity: 'warn',
       code: 'SDD_AUTHORING_PLACEHOLDER',

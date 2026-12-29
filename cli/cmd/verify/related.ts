@@ -14,7 +14,7 @@ export function related(root: string, paths: string[]) {
   if (!paths.length) throw Error('Provide one or more source paths');
   const files = new Map<string, string>();
   for (const file of directoryInputs(root, true)) {
-    if (!file.match(/\.(?:swift|rs|[cm]?[jt]sx?|go|py|java|kt|md)$/)) continue;
+    if (!file.match(/\.(?:swift|rs|[cm]?[jt]sx?|go|py|java|kt|md|sh|zsh|bash)$/)) continue;
     const full = path.join(root, file);
     if (!fs.lstatSync(full).isFile()) continue;
     const text = fs.readFileSync(full, 'utf8');
@@ -42,7 +42,7 @@ export function related(root: string, paths: string[]) {
       (/(^|\/)(Tests|tests)\//.test(file) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(file))
     )
       tests.set(file, 'test file');
-    const consumers = files.get(file)?.match(/^\s*\/\/\s*@consumers:\s*(.*)$/m)?.[1] ?? '';
+    const consumers = files.get(file)?.match(/^\s*(?:\/\/|#)\s*@consumers:\s*(.*)$/m)?.[1] ?? '';
     for (const consumer of consumers.split(',').map((s) => s.trim())) {
       const match = names.get(consumer);
       if (match?.length === 1) tests.set(match[0]!, 'unique @consumers name');

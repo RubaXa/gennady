@@ -16,7 +16,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { stagedReader } from './review-index.ts';
 import { extractSection } from './section.ts';
 import { nextMarkdownFence, type MarkdownFence } from './markdown-fence.ts';
-import { isGroupReceipt } from './group-receipt.ts';
+import { withoutGroupReceiptBlocks } from './group-receipt.ts';
 import { maskTrackerBookkeeping } from './tracker.ts';
 import type { Finding } from './finding.ts';
 
@@ -589,10 +589,6 @@ function approvalCommitFor(root: string, artifact: string, line: number | null):
   return sha;
 }
 
-/** @purpose Paired group-receipt blocks appended to an owning spec by `sdd-log … audit-receipt | review-receipt`. */
-const GROUP_RECEIPT_BLOCK_RE =
-  /^<!--(SDD_AUDIT_RECEIPT|SDD_REVIEW_RECEIPT)-->\n```json\n([\s\S]*?)\n```\n<!--\/\1-->\n?/gm;
-
 /**
  * @purpose Normalize an owning spec for the approval-content comparison without touching its semantics.
  * @invariant Masks only closure bookkeeping: approval fields plus paired valid group-receipt blocks.
@@ -604,19 +600,7 @@ function normalizedSpecForApproval(content: string): string {
   // A malformed, tampered or unpaired receipt stays raw, so the approval is reported stale as well;
   // `sdd-check` still owns receipt validation and verdict grading.
   const normalized = normalizedApprovalContainer(content);
-  const stripped = normalized.replace(
-    GROUP_RECEIPT_BLOCK_RE,
-    (block: string, marker: string, body: string) => {
-      const kind = marker === 'SDD_AUDIT_RECEIPT' ? 'audit' : 'review';
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(body);
-      } catch {
-        return block;
-      }
-      return isGroupReceipt(parsed, kind) ? '' : block;
-    }
-  );
+  const stripped = withoutGroupReceiptBlocks(normalized);
   // `upsertGroupReceipt` strips/re-adds end-of-file whitespace around the appended block, so trailing
   // whitespace is canonical; any non-trailing change (including a malformed block) stays visible.
   return `${stripped.replace(/\s*$/, '')}\n`;

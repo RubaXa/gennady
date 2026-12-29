@@ -303,7 +303,7 @@ it('remote-only slice probes no local tools despite missing Xcode/Tuist', () =>
     assert.ok(!result.readiness.entries.some((e) => /xcode-identity|tool:/.test(e.requirementId)));
     assert.ok(!fs.existsSync(path.join(top, 'calls.log')));
   }));
-it('guards a version shim unexpected write and restores dirty bytes instead of reporting ready', () =>
+it('blocks a version shim write and preserves the original checkpoint and current editor bytes', () =>
   fixture(
     (root, home) => {
       write(root, 'Sources/App.swift', 'preexisting dirty bytes');
@@ -311,7 +311,25 @@ it('guards a version shim unexpected write and restores dirty bytes instead of r
       const index = execFileSync(GIT, ['ls-files', '--stage'], { cwd: root });
       const result = planned(root, home);
       assert.equal(result.readiness.status, 'BLOCKED');
-      assert.deepEqual(fs.readFileSync(path.join(root, 'Sources/App.swift')), before);
+      assert.equal(
+        fs.readFileSync(path.join(root, 'Sources/App.swift'), 'utf8'),
+        'unexpected version write'
+      );
+      const parent = path.join(root, '.git', 'gennady-workspace-checkpoints');
+      const ids = fs.readdirSync(parent);
+      assert.equal(ids.length, 1);
+      const checkpoint = path.join(parent, ids[0]);
+      assert.equal(fs.statSync(checkpoint).mode & 0o077, 0);
+      const manifest = JSON.parse(fs.readFileSync(path.join(checkpoint, 'manifest.json'), 'utf8'));
+      assert.deepEqual(
+        fs.readFileSync(path.join(checkpoint, manifest.entries['Sources/App.swift'].blob)),
+        before
+      );
+      assert.ok(
+        result.readiness.entries.some(
+          (entry) => entry.message.includes(ids[0]) && entry.message.includes('Sources/App.swift')
+        )
+      );
       assert.deepEqual(execFileSync(GIT, ['ls-files', '--stage'], { cwd: root }), index);
     },
     { behavior: { versionWrite: true } }

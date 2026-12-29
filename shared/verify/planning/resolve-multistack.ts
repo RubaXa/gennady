@@ -542,7 +542,7 @@ export function resolveMultistackVerifyPlan(
   options: {
     readonly scope: VerifyScope;
     readonly homeDirectory?: string;
-    readonly additional?: { plugin: PluginId; phase: string };
+    readonly additional?: { plugin: PluginId; phase: string; also?: readonly string[] };
     /** @purpose Exact SDD tombstones allowed to be absent while still affecting plugin scope. */
     readonly knownDeletedFiles?: readonly string[];
   }

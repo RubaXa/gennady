@@ -23,7 +23,7 @@ import { resolveRemotePipelineObserver } from './remote-provider.ts';
 
 /** @purpose Caller-resolved planning scope; standalone CLI never derives it from SDD state. */
 type VerifyCommandRequest = {
-  readonly additional?: { plugin: 'anystack'; phase: string };
+  readonly additional?: { plugin: 'anystack'; phase: string; also?: readonly string[] };
   readonly scope: VerifyScope;
   readonly knownDeletedFiles?: readonly string[];
   /** @purpose Exact pre-dispatch snapshot supplied by a workflow owner; Verify never resolves it. */

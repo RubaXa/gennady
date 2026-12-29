@@ -619,3 +619,91 @@ describe('target repair loop', () => {
     });
   });
 });
+
+describe('shared workspace verification', () => {
+  for (const stagedCandidate of [false, true]) {
+    it(
+      'preserves index, editor and new files when inputs drift, staged=' + stagedCandidate,
+      async () => {
+        await withRepo(async (root, trace) => {
+          let staged: Buffer | undefined;
+          const edit = () => {
+            fs.writeFileSync(path.join(root, 'tracked.txt'), 'staged by user');
+            git(root, 'add', 'tracked.txt');
+            staged = fs.readFileSync(path.join(root, '.git/index'));
+            fs.writeFileSync(path.join(root, 'tracked.txt'), 'editor buffer');
+            fs.writeFileSync(path.join(root, 'dirty.txt'), 'second edit');
+            fs.writeFileSync(path.join(root, 'new.txt'), 'untracked');
+          };
+          const result = await runLocalVerifyPlan(
+            root,
+            plan([step(root, 'node:observe', 'observe', script(trace, 'O'))]),
+            ready,
+            { stagedCandidate, signalHandlers: false, onStep: edit }
+          );
+          assert.equal(result.verdict, 'violation');
+          assert.equal(result.problem?.code, 'VERIFY_WORKSPACE_WRITE_VIOLATION');
+          assert.match(result.problem?.message ?? '', /index preserved/);
+          assert.deepEqual(fs.readFileSync(path.join(root, '.git/index')), staged);
+          assert.equal(fs.readFileSync(path.join(root, 'tracked.txt'), 'utf8'), 'editor buffer');
+          assert.equal(fs.readFileSync(path.join(root, 'dirty.txt'), 'utf8'), 'second edit');
+          assert.equal(fs.readFileSync(path.join(root, 'new.txt'), 'utf8'), 'untracked');
+          assert.equal(fs.existsSync(path.join(root, '.git/gennady-workspace-guard.lock')), false);
+        });
+      }
+    );
+  }
+  it('rejects an out-of-scope write even without index drift or a nonzero exit', async () => {
+    await withRepo(async (root) => {
+      const result = await runLocalVerifyPlan(
+        root,
+        plan([
+          step(
+            root,
+            'node:observe',
+            'observe',
+            "require('node:fs').writeFileSync('dirty.txt','out of scope')"
+          ),
+        ]),
+        ready
+      );
+      assert.equal(result.verdict, 'violation');
+      assert.equal(result.problem?.code, 'VERIFY_WORKSPACE_WRITE_VIOLATION');
+      assert.equal(fs.readFileSync(path.join(root, 'dirty.txt'), 'utf8'), 'out of scope');
+    });
+  });
+  it('never restores a shared read-only checkpoint during cancellation', async () => {
+    await withRepo(async (root) => {
+      const acquired = acquireWorkspaceGuard(root, {
+        sharedWorkspace: true,
+        signalHandlers: false,
+      });
+      assert.equal(acquired.kind, 'guard');
+      if (acquired.kind !== 'guard') return;
+      const { guard } = acquired;
+      guard.beginStep(step(root, 'node:observe', 'observe', ''));
+      fs.writeFileSync(path.join(root, 'dirty.txt'), 'uncommitted');
+      assert.deepEqual(guard.cancel('SIGTERM'), { kind: 'cancelled', exitCode: 143 });
+      assert.equal(fs.readFileSync(path.join(root, 'dirty.txt'), 'utf8'), 'uncommitted');
+    });
+  });
+});
+
+it('refuses to restore stale shared checkpoints over newly staged edits', async () => {
+  await withRepo(async (root) => {
+    const acquired = acquireWorkspaceGuard(root, { sharedWorkspace: true, signalHandlers: false });
+    assert.equal(acquired.kind, 'guard');
+    const lock = path.join(root, '.git/gennady-workspace-guard.lock');
+    const original = JSON.parse(fs.readFileSync(lock, 'utf8'));
+    fs.writeFileSync(lock, JSON.stringify({ ...original, pid: 999_999_999 }));
+    fs.writeFileSync(path.join(root, 'tracked.txt'), 'new edit');
+    git(root, 'add', 'tracked.txt');
+    const staged = fs.readFileSync(path.join(root, '.git/index'));
+    const recovered = acquireWorkspaceGuard(root, { signalHandlers: false });
+    assert.equal(recovered.kind, 'error');
+    if (recovered.kind === 'error')
+      assert.equal(recovered.error.code, 'VERIFY_WORKSPACE_STALE_LOCK');
+    assert.deepEqual(fs.readFileSync(path.join(root, '.git/index')), staged);
+    assert.equal(fs.readFileSync(path.join(root, 'tracked.txt'), 'utf8'), 'new edit');
+  });
+});

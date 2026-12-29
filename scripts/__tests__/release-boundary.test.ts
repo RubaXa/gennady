@@ -8,8 +8,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import {
-  existsSync,
   chmodSync,
+  constants,
+  cpSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -20,7 +22,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, describe, it } from 'node:test';
+import { after, afterEach, before, describe, it } from 'node:test';
 import {
   authorizeCutoverCandidate,
   denyNpmPublication,
@@ -74,8 +76,12 @@ type Fixture = {
   ports: ReleaseBoundaryPorts;
 };
 
-function createFixture(): Fixture {
-  const holder = temporaryRoot('uv27b');
+// The three real commits and both local pushes are invariant. Keep their object stores
+// separate from each mutable case, including the bare remote used for ancestry checks.
+let seed: ReturnType<typeof createSeed>;
+let seedRoot: string | undefined;
+
+function createSeed(holder: string) {
   const root = join(holder, 'repo');
   const remote = join(holder, 'remote.git');
   mkdirSync(root);
@@ -88,7 +94,7 @@ function createFixture(): Fixture {
   write(root, 'checker-e18.ts', '// immutable UV-26 checker\n');
   write(root, 'obsolete.txt', 'removed by product source\n');
   const mainSha = commit(root, 'main base');
-  git(root, 'remote', 'add', 'origin', remote);
+  git(root, 'remote', 'add', 'origin', '../remote.git');
   git(root, 'push', '-u', 'origin', 'main');
   git(root, 'checkout', '-b', 'codex/sdd-v2-rc52-followup');
   rmSync(join(root, 'obsolete.txt'));
@@ -121,6 +127,15 @@ function createFixture(): Fixture {
   );
   const candidateHead = commit(root, 'evidence only');
   git(root, 'push', '-u', 'origin', 'codex/sdd-v2-rc52-followup');
+  return { holder, mainSha, sourceCommit, candidateHead };
+}
+
+function createFixture(): Fixture {
+  const { holder, mainSha, sourceCommit, candidateHead } = seed;
+  const copy = temporaryRoot('uv27b');
+  cpSync(holder, copy, { recursive: true, mode: constants.COPYFILE_FICLONE });
+  const root = join(copy, 'repo');
+  const remote = join(copy, 'remote.git');
   const policy: ReleaseBoundaryPolicy = {
     schemaVersion: 'gennady.release-boundary-policy.v1',
     releaseBranch: 'codex/sdd-v2-rc52-followup',
@@ -191,6 +206,30 @@ function fakePublishEnvironment(name: string): { env: NodeJS.ProcessEnv; sentine
 }
 
 describe('UV-27B cutover candidate', () => {
+  before(() => {
+    seedRoot = mkdtempSync(join(tmpdir(), 'gennady-uv27b-seed-'));
+    seed = createSeed(seedRoot);
+  });
+  after(() => {
+    if (seedRoot) rmSync(seedRoot, { recursive: true, force: true });
+  });
+
+  it('keeps worktree, index and bare remote mutations local to each cutover case', () => {
+    const first = createFixture();
+    const second = createFixture();
+    write(first.root, 'src/product.ts', 'edited\n');
+    git(first.root, 'add', 'src/product.ts');
+    git(first.root, 'push', 'origin', 'HEAD:refs/heads/main');
+    assert.equal(git(first.remote, 'rev-parse', 'refs/heads/main'), first.candidateHead);
+    assert.equal(git(second.remote, 'rev-parse', 'refs/heads/main'), second.mainSha);
+    assert.equal(git(second.root, 'status', '--porcelain'), '');
+    assert.equal(git(join(seed.holder, 'repo'), 'status', '--porcelain'), '');
+    assert.equal(
+      git(join(seed.holder, 'remote.git'), 'rev-parse', 'refs/heads/main'),
+      seed.mainSha
+    );
+  });
+
   it('accepts one exact evidence-only descendant and binds both full SHAs', () => {
     const fixture = createFixture();
     const first = inspectCutoverCandidate(fixture.root, fixture.ports, fixture.policy);

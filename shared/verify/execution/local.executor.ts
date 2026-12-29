@@ -102,6 +102,8 @@ export type ProcessOutcome = {
   readonly vitestStatsStdout?: string | null;
   /** @purpose Whether stdout triggers an output-based verdict. */
   readonly stdoutHasNonWhitespace: boolean;
+  /** @purpose Bounded diagnostic headers kept independently of the log prefix. */
+  readonly issues?: string;
   /** @purpose Bounded user-visible stdout. */
   readonly stdout: string;
   /** @purpose Bounded user-visible stderr. */
@@ -176,6 +178,41 @@ class BoundedUtf8TailCapture {
   finish(): string {
     this.#suffix = utf8Suffix(`${this.#suffix}${this.#decoder.end()}`, this.#maxBytes);
     return this.#suffix;
+  }
+}
+
+// Stream issue locations independently of head truncation. Keep bounded line
+// prefixes even if an assertion prints a whole source file without newlines.
+class FailureLines {
+  readonly #decoder = new StringDecoder('utf8');
+  readonly #lines = new Set<string>();
+  #partial = '';
+
+  write(chunk: Buffer): void {
+    if (this.#lines.size === 8) return;
+    const lines = this.#decoder.write(chunk).split('\n');
+    const tail = lines.pop()!;
+    for (const line of lines) {
+      this.#record(this.#partial + line.slice(0, 2048));
+      this.#partial = '';
+      if (this.#lines.size === 8) return;
+    }
+    this.#partial = (this.#partial + tail).slice(0, 2048);
+  }
+
+  #record(line: string): void {
+    if (this.#lines.size === 8) return;
+    if (
+      /:\d+:\d+: (?:error:|fatal error:|Expectation failed:|Issue recorded|failed:)/i.test(line) ||
+      line.includes('recorded an issue at ')
+    ) {
+      this.#lines.add(line.length >= 2048 ? boundedText(line, 1024) : line.trim());
+    }
+  }
+
+  finish(): string {
+    this.#record(this.#partial + this.#decoder.end());
+    return [...this.#lines].join('\n');
   }
 }
 
@@ -456,6 +493,8 @@ async function runProcess(
   captureVitestStats: boolean,
   signal: AbortSignal | undefined
 ): Promise<ProcessOutcome> {
+  const stdoutIssues = new FailureLines();
+  const stderrIssues = new FailureLines();
   const stdout = new BoundedUtf8Capture(maxEvidenceBytes);
   const stderr = new BoundedUtf8Capture(maxEvidenceBytes);
   const policy = new PolicyOutputCapture(maxPolicyOutputBytes, policyStreams);
@@ -536,6 +575,7 @@ async function runProcess(
     };
     child.stdout?.on('data', (chunk: Buffer) => {
       stdout.write(chunk);
+      stdoutIssues.write(chunk);
       if (detectStdoutContent) stdoutContent.write(chunk);
       policy.write('stdout', chunk);
       if (captureStatsTail) statsTail.write(chunk);
@@ -543,6 +583,7 @@ async function runProcess(
     });
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr.write(chunk);
+      stderrIssues.write(chunk);
       policy.write('stderr', chunk);
     });
     child.on('error', (error) => {
@@ -572,6 +613,7 @@ async function runProcess(
         statsTailStdout: captureStatsTail ? statsTail.finish() : '',
         vitestStatsStdout: vitestStats?.finish(),
         stdoutHasNonWhitespace: detectStdoutContent ? stdoutContent.finish() : false,
+        issues: [stdoutIssues.finish(), stderrIssues.finish()].filter(Boolean).join('\n'),
         stdout: stdout.finish(),
         stderr: stderr.finish(),
         ...(spawnError === undefined ? {} : { spawnError }),
@@ -1001,8 +1043,11 @@ async function executeLocalStepOutcome(
   const processOutcome = options.signal?.aborted
     ? await spawnStep()
     : await observeBatchStep(step, () => observeRustPrefix(step, spawnStep));
+  const streams = [processOutcome.stdout, processOutcome.stderr].filter(Boolean).join('\n');
   const combined = boundedText(
-    [processOutcome.stdout, processOutcome.stderr].filter(Boolean).join('\n'),
+    processOutcome.issues && Buffer.byteLength(streams) >= maxEvidenceBytes
+      ? processOutcome.issues + '\n' + streams
+      : streams,
     maxEvidenceBytes
   );
   let status: VerifyStepResult['status'];

@@ -104,6 +104,55 @@ verify:
   write('core.rs', '// other stack');
   verify();
   assert.deepEqual(results().slice(-3).sort(), ['commit', 'specs', 'swift']);
+  // Reproduce a package-only edit and a mixed edit with a resource and build script.
+  const plan = () =>
+    JSON.parse(
+      run(
+        'npx',
+        '--no-install',
+        'gennady',
+        'verify',
+        '--phase',
+        'ready',
+        '--incremental',
+        '--plan',
+        '--json'
+      )
+    );
+  const prior = results().length;
+  mkdirSync(join(root, 'tray/Resources'));
+  write('tray/Resources/AppIcon.icns', 'icon');
+  write('scripts/build.sh', 'echo rebuild');
+  const mixed = plan();
+  assert.equal(mixed.evidence, false);
+  assert.equal(mixed.incremental.checksToRun, 3);
+  assert.equal(results().length, prior);
+  verify();
+  assert.deepEqual(results().slice(prior).sort(), ['commit', 'specs', 'swift']);
+  assert.deepEqual(plan().incremental, { reusable: true, checksToRun: 0 });
+  assert.match(verify(), /0 checks started/);
+  git('add', '.');
+  git('commit', '-qm', 'mixed');
+  write('tray/Resources/AppIcon.icns', 'replacement');
+  const resource = plan();
+  assert.equal(resource.plan.phase, 'ready-swift');
+  assert.equal(resource.incremental.checksToRun, 2);
+  assert.equal(results().length, prior + 3);
+  write(
+    'gennady.yaml',
+    readFileSync(join(root, 'gennady.yaml'), 'utf8').replace(
+      '  swiftPackage: tray',
+      '  swiftPackage: tray\n  readyInputs:\n    ready-swift: ["scripts/*.sh"]'
+    )
+  );
+  git('add', '.');
+  git('commit', '-qm', 'inputs');
+  write('scripts/build.sh', 'echo packaging');
+  const packaging = plan();
+  assert.equal(packaging.incremental.checksToRun, 3);
+  const offset = results().length;
+  verify();
+  assert.deepEqual(results().slice(offset).sort(), ['commit', 'specs', 'swift']);
 });
 
 test('the project hook passes the same full incremental npm check and propagates failure', () => {

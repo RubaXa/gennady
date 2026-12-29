@@ -28,7 +28,7 @@ export const swiftPlugin: StackPlugin = {
     return (
       typeof pkg === 'string' &&
       file.startsWith(pkg + '/') &&
-      /^(Sources|Tests)\/.+\.swift$/.test(file.slice(pkg.length + 1))
+      /^(?:(Sources|Tests)\/.+\.swift|Resources\/.+)$/.test(file.slice(pkg.length + 1))
     );
   },
   filterTests(argv, filter) {

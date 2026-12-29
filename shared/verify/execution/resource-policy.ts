@@ -7,6 +7,23 @@ import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 
+/** @purpose Keep the same SDK path for command-line, filtered and preview builds.
+ * @returns A child environment overlay that preserves caller-selected SDKs.
+ */
+export function localSDK() {
+  if (process.platform !== 'darwin' || process.env.SDKROOT || !fs.existsSync('/usr/bin/xcrun'))
+    return {};
+  const fields = ['SDKROOT', 'LIBRARY_PATH', 'CPATH', 'MANPATH'];
+  const output = execFileSync(
+    '/usr/bin/xcrun',
+    ['/bin/sh', '-c', 'for key do /usr/bin/printenv "$key" || echo; done', 'sdk', ...fields],
+    { encoding: 'utf8', timeout: 10000 }
+  ).split('\n');
+  const env: NodeJS.ProcessEnv = {};
+  for (const [i, key] of fields.entries()) if (output[i]) env[key] = output[i];
+  return env;
+}
+
 const scope = new AsyncLocalStorage<NodeJS.ProcessEnv>();
 /** @purpose Get limits for children without mutating other concurrent plans. */
 export function buildEnvironment() {

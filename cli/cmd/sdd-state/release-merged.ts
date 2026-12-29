@@ -3,7 +3,7 @@
 // @consumers: local Git post-merge hook
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -55,9 +55,10 @@ function recognized(task: string, rel: string) {
 /** @purpose Only exact second parents of named merges qualify. Never infer completion from ancestry alone.
  * @param base Absolute primary checkout path.
  * @param [apply] Remove eligible caches only when requested by the local integration hook.
+ * @param [only] Restrict a preview retry to the former checkout.
  * @returns Per-directory outcome, retaining uncertain and active resources.
  */
-export function releaseMerged(base: string, apply = false) {
+export function releaseMerged(base: string, apply = false, only?: string) {
   const result: { status: string; path?: string; task?: string; reason?: string }[] = [];
   if (
     process.platform !== 'darwin' ||
@@ -89,6 +90,7 @@ export function releaseMerged(base: string, apply = false) {
   for (const entry of git(base, 'worktree', 'list', '--porcelain', '-z').split('\0\0')) {
     const [location, revision, ref, ...flags] = entry.split('\0');
     const task = location.slice(9);
+    if (only && task !== only) continue;
     if (dirname(task) !== dir || !ref?.startsWith('branch refs/heads/') || flags.some(Boolean))
       continue;
     const branch = ref.slice('branch refs/heads/'.length);
@@ -120,6 +122,36 @@ export function releaseMerged(base: string, apply = false) {
   }
   return result;
 }
+/** @purpose Retry only the previously active checkout under a locally enabled post-merge policy.
+ * @param base Main checkout containing the new build.
+ * @param artifact Relative path shared between both checkouts.
+ * @param previous Confirmed canonical path to the replaced application.
+ * @returns Released or retained cache records. Unconfigured projects do nothing.
+ */
+export function releaseAfterSwitch(base: string, artifact: string, previous: string) {
+  const parent = join(base, '.tmp/worktrees');
+  const name = relative(parent, previous).split('/')[0];
+  if (!name || name === '..') return [];
+  const task = join(parent, name);
+  if (resolve(task, artifact) !== previous || !previous.startsWith(task + '/')) return [];
+  const config = git(base, 'config', '--local', '--list', '-z').split('\0');
+  if (
+    !config.includes('hook.gennady-builds.event\npost-merge') ||
+    !config.some(
+      (entry) =>
+        entry.startsWith('hook.gennady-builds.command\n') &&
+        / sdd-state --release-merged$/.test(entry)
+    ) ||
+    config.some(
+      (entry) =>
+        entry.startsWith('hook.gennady-builds.enabled\n') &&
+        entry !== 'hook.gennady-builds.enabled\ntrue'
+    )
+  )
+    return [];
+  return releaseMerged(base, true, task);
+}
+
 if (
   process.argv[1]?.endsWith('release-merged.ts') &&
   import.meta.url === pathToFileURL(process.argv[1]).href

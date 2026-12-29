@@ -370,6 +370,7 @@ marker validation and facade-owned attempt persistence remain after UV-24.
   Verify engine once, then passes the same `VerifyRunReport` to the SDD-owned attempt journal.
   It has no second planner/runner. Active ticket owner blocks a concurrent attempt unchanged; only a
   proven dead/stale owner revalidated immediately before deletion recovers RUNNING as INTERRUPTED.
+  Reconcile the workspace checkpoint before writing the next attempt. External changes block recovery and preserve both versions.
   Process attempts and test-runner statistics are distinct: only a step-owned supported protocol may
   emit normalized case counts; exit zero alone never becomes synthetic test evidence. Selector trust
   is composed into the plan. A remote-required selector remains BLOCKED until the U5 read-only

@@ -3,6 +3,7 @@
 // @consumers: verify/index
 import { isPlainObject, loadConfigSection } from '../../../services/config/config-loader.ts';
 import fs from 'node:fs';
+import { minimatch } from 'minimatch';
 import { parse as parseYaml } from 'yaml';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,6 +15,7 @@ import type { VerifyScope } from '../../../shared/verify/model/verify-context.ty
 import type { VerifyInvocation } from './verify.types.ts';
 import { BUILTIN_STACK_PLUGINS } from '../../../shared/verify/stack-registry.ts';
 import { normalizeLauncher } from './launch-context.ts';
+import { localSDK } from '../../../shared/verify/execution/resource-policy.ts';
 import { checkDirectory } from './directory.ts';
 
 const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
@@ -113,36 +115,63 @@ function configured(root: string, phase: string) {
   );
 }
 
-// Opt in with an explicit phase. Unknown inputs, deleted files and mixed stacks retain full checks.
+// A project can add selectors for shared inputs. A glob may add checks, never subtract them.
 function focusedPhase(root: string, files: string[], phase: string) {
-  if (
-    !files.length ||
-    !files.every((file) => fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isFile())
-  )
-    return;
+  if (!files.length) return;
+  const regular = files.every((file) =>
+    fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()
+  );
   const sources = files.filter((file) => !/^specs\/.+\.md$/.test(file));
-  if (!sources.length && phase === 'ready' && configured(root, 'ready-specs'))
+  if (!sources.length && regular && phase === 'ready' && configured(root, 'ready-specs'))
     return { phase: 'ready-specs' };
   const config = path.join(root, 'gennady.yaml');
   if (!sources.length || !fs.existsSync(config)) return;
   const project = parseYaml(fs.readFileSync(config, 'utf8'), { maxAliasCount: 10 });
+  const extra = new Set<string>();
+  const provider = project?.verify?.presets?.anystack?.phases;
+  const mappings = project?.delivery?.readyInputs;
+  if (phase === 'ready' && mappings !== undefined) {
+    if (!isPlainObject(mappings)) throw Error('Expected delivery.readyInputs selectors');
+    for (const [name, patterns] of Object.entries(mappings)) {
+      if (
+        !Object.hasOwn(provider ?? {}, name) ||
+        !Array.isArray(patterns) ||
+        !patterns.length ||
+        !patterns.every((p) => typeof p === 'string' && p.trim() && !p.startsWith('!'))
+      )
+        throw Error('Invalid delivery.readyInputs selector: ' + name);
+      if (sources.some((file) => patterns.some((p) => minimatch(file, p, { dot: true }))))
+        extra.add(name);
+    }
+  }
+  let primary = phase;
   for (const plugin of BUILTIN_STACK_PLUGINS) {
     if (!plugin.developmentScope) continue;
     const owned = (file: string) => plugin.developmentScope!(project?.delivery ?? {}, file);
     const focused = phase + '-' + plugin.id;
     if (!sources.some(owned) || !configured(root, focused)) continue;
-    const extra = sources.filter((f) => !owned(f));
-    if (!extra.length) return { phase: focused };
-    if (phase === 'ready' && project?.verify?.presets?.anystack?.phases?.[focused]) {
-      const scope = project?.stack?.anystack?.scope;
-      const packaging = extra.every(
+    const rest = sources.filter((file) => !owned(file));
+    if (regular && !rest.length) {
+      primary = focused;
+      break;
+    }
+    if (phase !== 'ready' || !provider?.[focused]) continue;
+    const scope = project?.stack?.anystack?.scope;
+    const packaging =
+      regular &&
+      rest.every(
         (f) =>
           /^(?:docs\/.+|(?:.*\/)?README)\.md$/.test(f) ||
           (f.endsWith('.sh') && Array.isArray(scope) && scope.includes(f))
       );
-      return { phase: packaging ? focused : phase, additional: packaging ? phase : focused };
-    }
+    if (packaging) {
+      primary = focused;
+      extra.add(phase);
+    } else extra.add(focused);
   }
+  extra.delete(primary);
+  const [additional, ...also] = extra;
+  if (primary !== phase || additional) return { phase: primary, additional, also };
   return undefined;
 }
 
@@ -160,15 +189,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
   if (staged && process.env.GIT_EXEC_PATH && process.env.PATH?.startsWith(prefix))
     process.env.PATH = process.env.PATH.slice(prefix.length);
   normalizeLauncher(process.env);
-  if (process.platform === 'darwin' && !process.env.SDKROOT && fs.existsSync('/usr/bin/xcrun')) {
-    const captured = execFileSync('/usr/bin/xcrun', ['/usr/bin/env', '-0'], { encoding: 'utf8' });
-    for (const line of captured.split('\0')) {
-      const i = line.indexOf('=');
-      const name = line.slice(0, i);
-      if (['SDKROOT', 'LIBRARY_PATH', 'CPATH', 'MANPATH'].includes(name))
-        process.env[name] = line.slice(i + 1);
-    }
-  }
+  Object.assign(process.env, localSDK());
   if (fs.existsSync(path.join(root, 'Cargo.toml'))) {
     process.env.RUSTUP_AUTO_INSTALL = '0';
     const bin = path.join(os.homedir(), '.cargo', 'bin');
@@ -192,7 +213,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
       return null;
     }
   };
-  let additional: { plugin: 'anystack'; phase: string } | undefined;
+  let additional: { plugin: 'anystack'; phase: string; also?: readonly string[] } | undefined;
   let committed: { parent: string; tree: string } | undefined;
   let scope: VerifyScope = { mode: 'all', files: [] };
   if (repo && ['code', 'unit', 'ready'].includes(request.phase)) {
@@ -233,13 +254,20 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     }
     const selected = focusedPhase(root, files, request.phase);
     if (selected) {
-      if (selected.additional) additional = { plugin: 'anystack', phase: selected.additional };
-      console.log(
-        '[verify] Using ' +
-          selected.phase +
-          (additional ? ' + ' + additional.plugin + ':' + additional.phase : ''),
-        JSON.stringify(files.slice(0, 12))
-      );
+      if (selected.additional)
+        additional = { plugin: 'anystack', phase: selected.additional, also: selected.also };
+      if (!request.planOnly)
+        console.log(
+          '[verify] Using ' +
+            selected.phase +
+            (additional
+              ? ' + ' +
+                additional.plugin +
+                ':' +
+                [additional.phase, ...(additional.also ?? [])].join('+')
+              : ''),
+          JSON.stringify(files.slice(0, 12))
+        );
       request = { ...request, phase: selected.phase };
     } else if (
       request.phase !== 'ready' &&
@@ -357,7 +385,33 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     prior?.stagedRef?.parent === committed.parent &&
     prior.stagedRef.tree === committed.tree &&
     prior.identity === before.previous;
-  if ((prior?.identity === before.identity || justCommitted) && !signal.aborted) {
+  const reusable = Boolean(
+    (prior?.identity === before.identity || justCommitted) && !signal.aborted
+  );
+  if (request.planOnly) {
+    const result = await runVerifyCommand(root, request, {
+      request: context,
+      expectedPlan: planning.plan,
+      stagedCandidate: staged,
+      signal,
+    });
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.stdout) {
+      const report = JSON.parse(result.stdout);
+      console.log(
+        JSON.stringify(
+          {
+            ...report,
+            incremental: { reusable, checksToRun: reusable ? 0 : planning.plan.steps.length },
+          },
+          null,
+          2
+        )
+      );
+    }
+    return result.exitCode;
+  }
+  if (reusable) {
     if (staged) save();
     console.log('[verify] No changes. Reused successful local verification. 0 checks started.');
     return 0;

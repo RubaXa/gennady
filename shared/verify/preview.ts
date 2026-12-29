@@ -34,7 +34,7 @@ type App = { pid: number; path: string; started?: number; binary?: string };
 type PreviewHost = {
   active: () => App[];
   launch: (previous?: App) => boolean;
-  launched?: (app: App) => void;
+  launched?: (app: App, previous?: App) => void;
   allowSwitch?: (app: App) => boolean;
 };
 
@@ -84,7 +84,7 @@ export function presentPreview(lock: string, expected: string, host: PreviewHost
         active: after,
         expected,
       };
-    host.launched?.(after[0]!);
+    host.launched?.(after[0]!, before[0]);
     return { status: 'RUNNING', ...after[0]! };
   } finally {
     rmdirSync(lock);

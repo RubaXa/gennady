@@ -368,7 +368,8 @@ export type StackPlugin = {
       root: string,
       id: string,
       artifact: string,
-      request: ReturnType<typeof previewOptions>
+      request: ReturnType<typeof previewOptions>,
+      onReplaced?: (previous: string) => void
     ) => Promise<{ status: string }>;
   };
   /** @purpose Describe a safe filter for a recognised test runner. Only the host executes it.

@@ -19,6 +19,7 @@ import type {
   VerifyRunReport,
   VerifyStepResult,
 } from '../../verify/model/verify-report.type.ts';
+import { recoverBeforeAttempt } from '../../verify/execution/workspace-guard.ts';
 import { createVerifyCommandIdentity } from '../../verify/reporting/command-identity.ts';
 import { extractSection } from '../section.ts';
 import { parsePhaseDetail, parsePhasesOverview } from '../ticket.ts';
@@ -1888,6 +1889,7 @@ export async function runWithSddAttemptJournalWave(input: {
     const records = input.phases.map((phase) =>
       runningRecord(input.root, input.ticketPath, phase, randomUUID(), startedAt)
     );
+    recoverBeforeAttempt(input.root);
     let pending = observed;
     for (const stale of parseRecords(pending).filter((record) => record.state === 'RUNNING')) {
       pending = replaceRecord(pending, {
@@ -2074,6 +2076,7 @@ export async function runWithSddAttemptJournal(input: {
       throw new Error(
         'SDD_VERIFY_CONTEXT_STALE: ticket changed between preflight and lease; reread sdd-task and retry before executing any gate'
       );
+    recoverBeforeAttempt(input.root);
     const observedTicket = ticket;
     const stale = parseRecords(ticket).filter((record) => record.state === 'RUNNING');
     for (const record of stale) {

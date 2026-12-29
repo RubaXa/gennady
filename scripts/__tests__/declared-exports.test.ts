@@ -4,9 +4,11 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { isBuiltin, createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import ts from 'typescript';
@@ -179,6 +181,62 @@ function assertClosure(path: string, declarations = true, visited = new Set<stri
   }
 }
 
+// Optional read-only fast path. Consume only content addressed by the checked-in lock,
+// never npm metadata/config. npm install still has a private empty cache and local files.
+// Different npm versions/layouts or missing objects use the installed package as before.
+function lockedArchive(cache: string, integrity?: string): Buffer | undefined {
+  if (!integrity || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)) return undefined;
+  const key = Buffer.from(integrity.slice(7), 'base64').toString('hex');
+  const path = join(
+    cache,
+    '_cacache',
+    'content-v2',
+    'sha512',
+    key.slice(0, 2),
+    key.slice(2, 4),
+    key.slice(4)
+  );
+  try {
+    if (!lstatSync(path).isFile()) return undefined;
+    const bytes = readFileSync(path);
+    if ('sha512-' + createHash('sha512').update(bytes).digest('base64') === integrity) return bytes;
+  } catch {
+    // The optional cache may be unreadable or concurrently evicted.
+  }
+  return undefined;
+}
+
+it('only reuses physical npm archives matching the lockfile integrity', () => {
+  const cache = mkdtempSync(join(tmpdir(), 'gennady-archive-test-'));
+  try {
+    const bytes = readFileSync(join(ROOT, 'package.json'));
+    const digest = createHash('sha512').update(bytes).digest();
+    const key = digest.toString('hex');
+    const integrity = 'sha512-' + digest.toString('base64');
+    const file = join(
+      cache,
+      '_cacache',
+      'content-v2',
+      'sha512',
+      key.slice(0, 2),
+      key.slice(2, 4),
+      key.slice(4)
+    );
+    mkdirSync(dirname(file), { recursive: true });
+    assert.equal(lockedArchive(cache, integrity), undefined);
+    writeFileSync(file, bytes);
+    assert.deepEqual(lockedArchive(cache, integrity), bytes);
+    assert.equal(lockedArchive(cache, 'sha512-../'), undefined);
+    writeFileSync(file, 'changed');
+    assert.equal(lockedArchive(cache, integrity), undefined);
+    rmSync(file);
+    symlinkSync(join(ROOT, 'package.json'), file);
+    assert.equal(lockedArchive(cache, integrity), undefined);
+  } finally {
+    rmSync(cache, { recursive: true, force: true });
+  }
+});
+
 describe('declared local package exports (R3)', () => {
   before(() => {
     context.fixture = mkdtempSync(join(tmpdir(), 'gennady-declared-exports-'));
@@ -220,10 +278,10 @@ describe('declared local package exports (R3)', () => {
     ) as Array<{ filename: string; files: Array<{ path: string }> }>;
     context.files = new Set(pack.files.map(({ path }) => path));
 
-    // Physical copies of already installed runtime dependencies allow npm to install the exact
-    // tarball offline, without registry credentials/cache, symlink or ancestor module resolution.
+    // Reuse verified package bytes if available. Never require the caller's npm cache.
+    const cache = process.env.npm_config_cache || join(homedir(), '.npm');
     const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')) as {
-      packages: Record<string, { dev?: boolean; optional?: boolean }>;
+      packages: Record<string, { dev?: boolean; optional?: boolean; integrity?: string }>;
     };
     const runtimePackages: Record<string, unknown> = {};
     for (const [path, info] of Object.entries(lock.packages)) {
@@ -236,12 +294,18 @@ describe('declared local package exports (R3)', () => {
         continue;
       const archiveRoot = join(fixture, 'runtime', String(Object.keys(runtimePackages).length));
       const localSource = join(archiveRoot, 'package');
-      mkdirSync(dirname(localSource), { recursive: true });
+      mkdirSync(archiveRoot, { recursive: true });
+      const archive = join(archiveRoot, 'installed.tgz');
+      const packed = lockedArchive(cache, info.integrity);
+      if (packed) {
+        writeFileSync(archive, packed);
+        runtimePackages[path] = { ...info, resolved: `file:${archive}` };
+        continue;
+      }
       cpSync(join(ROOT, path), localSource, { recursive: true, dereference: true });
       // A directory file: dependency triggers npm's prepare lifecycle even with ignore-scripts
       // on some npm versions. Installed registry packages lack those development-only sources.
       // Rewrap the already-installed bytes as a registry-like tarball, not a source dependency.
-      const archive = join(archiveRoot, 'installed.tgz');
       run('tar', ['-czf', archive, '-C', archiveRoot, 'package'], fixture);
       runtimePackages[path] = { ...info, resolved: `file:${archive}`, integrity: undefined };
     }

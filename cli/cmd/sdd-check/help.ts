@@ -19,7 +19,7 @@ export function printHelp(): void {
   console.info('    Coverage mode is separate from existing --all/--changed/--authoring modes.');
   console.info('  npx gennady sdd-check --task <ticket>        # check one ticket');
   console.info(
-    '  npx gennady sdd-check --spec <created-spec-path> --authoring [--format json]  # structural draft receipt + trivial auto-fix; hints never block'
+    '  npx gennady sdd-check --spec <created-spec-path> --authoring [--format json]  # structural draft receipt + trivial auto-fix; remaining findings block'
   );
   console.info(
     '  npx gennady sdd-check --task <created-ticket-path> --authoring  # pre-index ticket-only authoring gate'

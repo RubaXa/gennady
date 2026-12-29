@@ -29,9 +29,16 @@ export const anystackPlugin: StackPlugin = {
   id: 'anystack',
   preview: {
     supports: (artifact) => process.platform === 'darwin' && artifact.endsWith('.app'),
-    async run(root, id, artifact, request) {
+    async run(root, id, artifact, request, onReplaced) {
       const { preview } = await import('./macos/preview.ts');
-      return preview(root, id, artifact, request.mode === 'launch' && request.replace, request);
+      return preview(
+        root,
+        id,
+        artifact,
+        request.mode === 'launch' && request.replace,
+        request,
+        onReplaced
+      );
     },
   },
   marker: 'any repository',
