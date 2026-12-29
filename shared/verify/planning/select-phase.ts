@@ -16,12 +16,14 @@ import { VerifyPlanError } from './verify-plan.error.ts';
  * @param phase Exact phase name every composed preset must declare.
  * @param [seedPlugins] Optional scope-affected plugins allowed to contribute phase seeds; the full
  *   composed DAG remains available to dependency closure.
+ * @param [additional] Include a second selector on one provider in the same dependency closure.
  * @returns Qualified phase plan containing seeds and their dependency closure.
  */
 export function selectPhase(
   presets: readonly VerifyPreset[],
   phase: string,
-  seedPlugins?: readonly PluginId[]
+  seedPlugins?: readonly PluginId[],
+  additional?: { plugin: PluginId; phase: string }
 ): VerifyPlan {
   const plan = validatePlan(presets);
   const selectedIds: QualifiedStepId[] = [];
@@ -30,26 +32,28 @@ export function selectPhase(
 
   for (const preset of plan.presets) {
     if (allowedPlugins !== null && !allowedPlugins.has(preset.plugin)) continue;
-    const selector = preset.phases[phase];
-    if (selector === undefined) {
-      throw new VerifyPlanError(
-        'VERIFY_PLAN_UNKNOWN_PHASE',
-        `plugin "${preset.plugin}" does not declare phase "${phase}"; known phases: ${
-          Object.keys(preset.phases).sort().join(', ') || 'none'
-        }`,
-        { plugin: preset.plugin, phase, knownPhases: Object.keys(preset.phases).sort() }
-      );
-    }
-    const trust = selector.trust ?? 'local-runner';
-    const sources = selectorTrust.get(trust) ?? [];
-    sources.push(selector.trustSource ?? `builtin:${preset.plugin}.phases.${phase}`);
-    selectorTrust.set(trust, sources);
+    for (const name of additional?.plugin === preset.plugin ? [phase, additional.phase] : [phase]) {
+      const selector = preset.phases[name];
+      if (selector === undefined) {
+        throw new VerifyPlanError(
+          'VERIFY_PLAN_UNKNOWN_PHASE',
+          `plugin "${preset.plugin}" does not declare phase "${name}"; known phases: ${
+            Object.keys(preset.phases).sort().join(', ') || 'none'
+          }`,
+          { plugin: preset.plugin, phase, knownPhases: Object.keys(preset.phases).sort() }
+        );
+      }
+      const trust = selector.trust ?? 'local-runner';
+      const sources = selectorTrust.get(trust) ?? [];
+      sources.push(selector.trustSource ?? `builtin:${preset.plugin}.phases.${name}`);
+      selectorTrust.set(trust, sources);
 
-    const excluded = new Set(selector.exclude ?? []);
-    for (const step of preset.steps) {
-      const included = step.tags.some((tag) => selector.include.includes(tag));
-      const excludedSeed = step.tags.some((tag) => excluded.has(tag));
-      if (included && !excludedSeed) selectedIds.push(step.id);
+      const excluded = new Set(selector.exclude ?? []);
+      for (const step of preset.steps) {
+        const included = step.tags.some((tag) => selector.include.includes(tag));
+        const excludedSeed = step.tags.some((tag) => excluded.has(tag));
+        if (included && !excludedSeed) selectedIds.push(step.id);
+      }
     }
   }
 
@@ -68,6 +72,6 @@ export function selectPhase(
       level: trust as 'local-runner' | 'remote-provider',
       source: sources.sort().join('+'),
     },
-    steps: resolveDependencies(plan.steps, selectedIds),
+    steps: resolveDependencies(plan.steps, [...new Set(selectedIds)]),
   };
 }

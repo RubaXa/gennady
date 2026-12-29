@@ -12,6 +12,8 @@ import { resolveMultistackVerifyPlan } from '../../../shared/verify/planning/res
 import { runVerifyCommand } from './verify.cmd.ts';
 import type { VerifyScope } from '../../../shared/verify/model/verify-context.type.ts';
 import type { VerifyInvocation } from './verify.types.ts';
+import { BUILTIN_STACK_PLUGINS } from '../../../shared/verify/stack-registry.ts';
+import { normalizeLauncher } from './launch-context.ts';
 import { checkDirectory } from './directory.ts';
 
 const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
@@ -119,27 +121,28 @@ function focusedPhase(root: string, files: string[], phase: string) {
   )
     return;
   const sources = files.filter((file) => !/^specs\/.+\.md$/.test(file));
-  if (!sources.length && phase === 'ready' && configured(root, 'ready-specs')) return 'ready-specs';
-  const swift = phase + '-swift';
-  if (
-    !sources.length ||
-    !sources.every((file) => file.endsWith('.swift')) ||
-    !configured(root, swift)
-  )
-    return;
+  if (!sources.length && phase === 'ready' && configured(root, 'ready-specs'))
+    return { phase: 'ready-specs' };
   const config = path.join(root, 'gennady.yaml');
-  if (!fs.existsSync(config)) return;
-  const pkg = parseYaml(fs.readFileSync(config, 'utf8'), { maxAliasCount: 10 })?.delivery
-    ?.swiftPackage;
-  if (
-    typeof pkg === 'string' &&
-    sources.every(
-      (file) =>
-        file.startsWith(pkg + '/') &&
-        /^(Sources|Tests)\/.+\.swift$/.test(file.slice(pkg.length + 1))
-    )
-  )
-    return swift;
+  if (!sources.length || !fs.existsSync(config)) return;
+  const project = parseYaml(fs.readFileSync(config, 'utf8'), { maxAliasCount: 10 });
+  for (const plugin of BUILTIN_STACK_PLUGINS) {
+    if (!plugin.developmentScope) continue;
+    const owned = (file: string) => plugin.developmentScope!(project?.delivery ?? {}, file);
+    const focused = phase + '-' + plugin.id;
+    if (!sources.some(owned) || !configured(root, focused)) continue;
+    const extra = sources.filter((f) => !owned(f));
+    if (!extra.length) return { phase: focused };
+    if (phase === 'ready' && project?.verify?.presets?.anystack?.phases?.[focused]) {
+      const scope = project?.stack?.anystack?.scope;
+      const packaging = extra.every(
+        (f) =>
+          /^(?:docs\/.+|(?:.*\/)?README)\.md$/.test(f) ||
+          (f.endsWith('.sh') && Array.isArray(scope) && scope.includes(f))
+      );
+      return { phase: packaging ? focused : phase, additional: packaging ? phase : focused };
+    }
+  }
   return undefined;
 }
 
@@ -156,6 +159,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
   const prefix = process.env.GIT_EXEC_PATH + path.delimiter;
   if (staged && process.env.GIT_EXEC_PATH && process.env.PATH?.startsWith(prefix))
     process.env.PATH = process.env.PATH.slice(prefix.length);
+  normalizeLauncher(process.env);
   if (process.platform === 'darwin' && !process.env.SDKROOT && fs.existsSync('/usr/bin/xcrun')) {
     const captured = execFileSync('/usr/bin/xcrun', ['/usr/bin/env', '-0'], { encoding: 'utf8' });
     for (const line of captured.split('\0')) {
@@ -188,6 +192,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
       return null;
     }
   };
+  let additional: { plugin: 'anystack'; phase: string } | undefined;
   let committed: { parent: string; tree: string } | undefined;
   let scope: VerifyScope = { mode: 'all', files: [] };
   if (repo && ['code', 'unit', 'ready'].includes(request.phase)) {
@@ -207,7 +212,13 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         if (parent && tree && !parent.includes(' ')) {
           committed = { parent, tree };
           if (
-            ['ready-specs', 'ready-swift'].some((name) => {
+            [
+              'ready',
+              'ready-specs',
+              ...BUILTIN_STACK_PLUGINS.filter((plugin) => plugin.developmentScope).map(
+                (plugin) => 'ready-' + plugin.id
+              ),
+            ].some((name) => {
               const ref = readCache(keyFor(name))?.stagedRef;
               return ref?.parent === parent && ref.tree === tree;
             })
@@ -222,8 +233,14 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     }
     const selected = focusedPhase(root, files, request.phase);
     if (selected) {
-      console.log('[verify] Using ' + selected, JSON.stringify(files.slice(0, 12)));
-      request = { ...request, phase: selected };
+      if (selected.additional) additional = { plugin: 'anystack', phase: selected.additional };
+      console.log(
+        '[verify] Using ' +
+          selected.phase +
+          (additional ? ' + ' + additional.plugin + ':' + additional.phase : ''),
+        JSON.stringify(files.slice(0, 12))
+      );
+      request = { ...request, phase: selected.phase };
     } else if (
       request.phase !== 'ready' &&
       files.length &&
@@ -236,7 +253,8 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     )
       scope = { mode: 'files', files };
   }
-  const planning = resolveMultistackVerifyPlan(root, request.phase, { scope });
+  const context = { scope, ...(additional ? { additional } : {}) };
+  const planning = resolveMultistackVerifyPlan(root, request.phase, context);
   if (planning.plan.steps.some((s) => s.executor !== 'local') || !planning.plan.steps.length)
     throw Error('Incremental requires a nonempty local plan.');
   const key = keyFor(request.phase);
@@ -296,15 +314,20 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
           paths,
         ])
       );
+    const parts = {
+      plan: hash(JSON.stringify([scope, planning.plan, planning.readiness])),
+      environment: hash(JSON.stringify(env)),
+      tools: hash(JSON.stringify([tools, toolPaths, process.version])),
+    };
     const identity = fingerprint(repo ? git(root, ['rev-parse', 'HEAD']) : null);
     const previous = committed && fingerprint(committed.parent + '\n');
-    return { identity, paths, previous };
+    return { identity, paths, previous, parts };
   };
   const before = entry();
   // The hook checks the index against its parent. The new HEAD has a different id
   // even though it contains that exact tree. Retain the association on cache hits too.
   const stagedRef = () =>
-    staged && ['ready', 'ready-specs', 'ready-swift'].includes(request.phase)
+    staged && (request.phase === 'ready' || request.phase.startsWith('ready-'))
       ? { parent: git(root, ['rev-parse', 'HEAD']).trim(), tree: git(root, ['write-tree']).trim() }
       : undefined;
   const save = () => {
@@ -349,7 +372,11 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         ? 'Initial verification'
         : changed.length
           ? JSON.stringify(changed.slice(0, 12))
-          : 'Plan, runtime or environment changed')
+          : 'Changed: ' +
+            (Object.entries(before.parts)
+              .filter(([k, value]) => prior.parts?.[k] !== value)
+              .map(([k]) => k)
+              .join(', ') || 'revision'))
   );
   const result = repo
     ? await runVerifyCommand(root, request, {
@@ -357,7 +384,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         signal,
         failFast: true,
         expectedPlan: planning.plan,
-        request: { scope },
+        request: context,
       })
     : await checkDirectory(root, request.phase, signal, Object.keys(before.paths));
   process.stdout.write(result.stdout);

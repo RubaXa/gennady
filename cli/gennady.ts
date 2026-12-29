@@ -223,7 +223,7 @@ if (helpArgs.some((a) => helpFlags.has(a))) {
       break;
     case 'preview':
       console.info(
-        'gennady preview BUNDLE_ID PATH.app [--replace] — macOS npm preview:local adapter. Exit 3 when another preview owns the slot.'
+        'gennady preview ID ARTIFACT [--replace] — project preview adapter. Exit 3 when another preview owns the slot.\n  Already running: --status | --inspect | --check "label" --expect "new visible label" [--measure]. No rebuild. One click, no automatic retry.'
       );
       helpLoaded = true;
       break;
@@ -452,11 +452,18 @@ switch (command) {
 
   case 'preview': {
     try {
-      const replace = process.argv.length === 6 && process.argv[5] === '--replace';
-      if (process.argv.length !== 5 && !replace)
-        throw new Error('Usage: gennady preview BUNDLE_ID PATH.app [--replace]');
+      if (process.argv.length < 5)
+        throw Error(
+          'Usage: gennady preview ID ARTIFACT [--replace | --status | --inspect | --check LABEL --expect RESULT [--measure]]'
+        );
       const { preview } = await import('./cmd/preview/index.ts');
-      const result = preview(process.cwd(), process.argv[3]!, process.argv[4]!, replace);
+      const result = await preview(
+        process.cwd(),
+        process.argv[3]!,
+        process.argv[4]!,
+        process.argv.slice(5)
+      );
+      if (result.status === 'UNCONFIRMED') process.exitCode = 2;
       console.info(JSON.stringify(result));
       if (result.status === 'FAILED') process.exitCode = 1;
       if (result.status === 'WAITING') process.exitCode = 3;

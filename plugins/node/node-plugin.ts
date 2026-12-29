@@ -13,6 +13,25 @@ import { createNodeVerifyPreset, evaluateNodeReadiness } from './node-target.log
  */
 export const nodePlugin: StackPlugin = {
   id: 'node',
+  filterTests(argv, filter) {
+    const index = argv.indexOf('--test');
+    if (
+      argv[0]?.split('/').at(-1) !== 'node' ||
+      index < 1 ||
+      argv.some((x) => /^--test-(?:name-pattern|reporter|skip-pattern|only)/.test(x))
+    )
+      return;
+    return {
+      argv: [
+        ...argv.slice(0, index + 1),
+        '--test-name-pattern=' + filter,
+        '--test-reporter=' +
+          new URL(/* @vite-ignore */ './selection-reporter.mjs', import.meta.url).href,
+        ...argv.slice(index + 1),
+      ],
+      executed: (output) => /^# passed cases [1-9]\d*\s*$/m.test(output),
+    };
+  },
   marker: 'package.json',
   description: 'Node package scripts as one target VerifyPreset DAG with selected-slice readiness',
   gateIds: [],

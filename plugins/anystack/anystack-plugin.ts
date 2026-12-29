@@ -27,6 +27,13 @@ export const ANYSTACK_GATE_IDS: readonly string[] = [];
  */
 export const anystackPlugin: StackPlugin = {
   id: 'anystack',
+  preview: {
+    supports: (artifact) => process.platform === 'darwin' && artifact.endsWith('.app'),
+    async run(root, id, artifact, request) {
+      const { preview } = await import('./macos/preview.ts');
+      return preview(root, id, artifact, request.mode === 'launch' && request.replace, request);
+    },
+  },
   marker: 'any repository',
   description: 'no stack detection; every gate comes from stack.anystack.extraGates',
   gateIds: ANYSTACK_GATE_IDS,

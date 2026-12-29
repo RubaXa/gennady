@@ -78,23 +78,16 @@ const EXPERIMENTAL_ROOTS = [
   'cli/cmd/agent-mon/',
   'test/agent-inbox/',
 ] as const;
-// Several local suites launch real CLI/npm/git subprocesses, and sdd-verify already overlaps four
-// fixture CLIs internally, so the outer pool stays bounded rather than tracking the host's CPU
-// count. Ten (capped by available parallelism) keeps the heaviest-layer-first wave resident in one
-// pass without letting the inner fan-out oversubscribe the machine.
-const OUTER_TEST_CONCURRENCY = Math.min(10, Math.max(6, availableParallelism()));
-// REL-7 (V-BATCH-03 finding F6): the `local` layer's subprocess-heavy suites (real `git`/CLI
-// children via `execFileSync`/`spawnSync`) put the most IPC pressure on `node --test`'s parent<->
-// child structured-clone pipe, which manifests under load either as an `uncaughtException`
-// ("Unable to deserialize cloned data...") or as a `testTimeoutFailure` cascade — see R-REL-15.md
-// and V-BATCH-03.md §5/§6. Running `local` as its own partition at a lower concurrency (variant
-// (б), not a blanket `=1`) cuts that pressure precisely where it originates while leaving
-// contract/external/unit — which carry no comparable subprocess fan-out — at the existing bounded
-// concurrency. The earlier bound was four; EA follow-up tightens it without serializing the
-// unrelated hermetic unit/contract corpus or excluding any mandatory file.
-// EA follow-up: each file may fan out into several real CLI/Git processes. Bound the ordinary
-// local pool to two; long-budget build/history/fixture suites below run serially, not beside peers.
-const LOCAL_PARTITION_CONCURRENCY = 2;
+/** @purpose Bound concurrent files by the runner CPU allocation, reserving room for nested CLIs. */
+export function testWorkerBudget(cpus = availableParallelism()) {
+  const available = Math.max(1, Math.floor(cpus));
+  return {
+    outer: Math.min(4, available),
+    local: Math.max(1, Math.min(2, Math.floor(available / 2))),
+  };
+}
+const { outer: OUTER_TEST_CONCURRENCY, local: LOCAL_PARTITION_CONCURRENCY } = testWorkerBudget();
+
 // These full-flow suites each compose several real CLI/Git operations. Isolate their bounded
 // workloads from sibling suites while keeping the ordinary 30s file deadline and local pool.
 const SERIAL_LOCAL_FILES = new Set([
@@ -675,6 +668,7 @@ function runNodeTestBatch(
       ]
     : nodeArgs;
   try {
+    const start = performance.now();
     const result = spawnSync(process.execPath, args, {
       cwd: PROJECT_ROOT,
       stdio: 'inherit',
@@ -685,6 +679,9 @@ function runNodeTestBatch(
           : {}),
       },
     });
+    process.stdout.write(
+      `[test-topology] files=${files.length} workers=${options.concurrency} coverage=${options.coverage} durationMs=${Math.round(performance.now() - start)}\n`
+    );
     if (result.error) {
       process.stderr.write(`[test-topology] cannot start test runner: ${result.error.message}\n`);
       return { status: 1 };

@@ -69,6 +69,7 @@ export default defineConfig({
         'providers/claude': resolve(__dirname, 'services/agent-mon/providers/claude/index.ts'),
         'providers/opencode': resolve(__dirname, 'services/agent-mon/providers/opencode/index.ts'),
         stack: resolve(__dirname, 'shared/verify/plugin-api.ts'),
+        'selection-reporter': resolve(__dirname, 'plugins/node/selection-reporter.mjs'),
         'update-check-worker': resolve(__dirname, 'cli/cmd/_shared/update-check-worker.ts'),
       },
       formats: ['es'],
@@ -82,6 +83,7 @@ export default defineConfig({
       // deps, loaded lazily (see shared/mermaid/mermaid.ts) only when a diagram is validated.
       external: [
         ...nodeBuiltins,
+        'node:test/reporters',
         'node:sqlite',
         'tree-sitter',
         'tree-sitter-typescript',
@@ -91,13 +93,15 @@ export default defineConfig({
       output: {
         chunkFileNames: 'chunks/[name]-[hash].js',
         entryFileNames: (chunkInfo) =>
-          chunkInfo.name === 'cli'
-            ? 'gennady.js'
-            : chunkInfo.name === 'index'
-              ? 'index.js'
-              : chunkInfo.name === 'update-check-worker'
-                ? 'chunks/update-check-worker.js'
-                : '[name].js',
+          chunkInfo.name === 'selection-reporter'
+            ? 'chunks/selection-reporter.mjs'
+            : chunkInfo.name === 'cli'
+              ? 'gennady.js'
+              : chunkInfo.name === 'index'
+                ? 'index.js'
+                : chunkInfo.name === 'update-check-worker'
+                  ? 'chunks/update-check-worker.js'
+                  : '[name].js',
         manualChunks(id) {
           // Worker top-level execution must never be hoisted into the shared runtime chunk.
           if (id.endsWith('/cli/cmd/_shared/update-check-worker.ts')) return undefined;

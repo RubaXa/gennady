@@ -14,6 +14,11 @@ verify:
         # Node preset's 10m default under load; give unit the same 20m budget as coverage.
         unit:
           timeout: 20m
+        # test:coverage already runs every mandatory file once, including black-box suites.
+        coverage:
+          needs: [format]
       phases:
         full:
-          include: [code, unit, coverage]
+          include: [code, coverage]
+        coverage:
+          include: [code, coverage]

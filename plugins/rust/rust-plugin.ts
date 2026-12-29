@@ -35,6 +35,23 @@ function summarize(project: RustProject): string[] {
  */
 export const rustPlugin: StackPlugin = {
   id: 'rust',
+  filterTests(argv, filter) {
+    if (
+      argv[0]?.split('/').at(-1) !== 'cargo' ||
+      (argv[1] !== 'test' && !(argv[1] === 'nextest' && argv[2] === 'run')) ||
+      argv.includes('--') ||
+      argv.includes('--no-run')
+    )
+      return;
+    return {
+      argv: [...argv, '--', filter],
+      executed:
+        argv[1] === 'nextest'
+          ? (output) =>
+              /^\s*Summary\s+\[[^\]]+\]\s+[1-9]\d* tests? run: [1-9]\d* passed\b/m.test(output)
+          : (output) => /^test result: ok\. [1-9]\d* passed;/m.test(output),
+    };
+  },
   marker: 'Cargo.toml',
   description:
     'cargo fmt --check, cargo check, cargo clippy -D warnings, cargo test | nextest, cargo deny; -p <crate> scoping',

@@ -2,6 +2,7 @@
 // @spec: SHARED
 // @consumers: stack-registry, stack-config, gate-runner, node-plugin, golang-plugin, verify.cmd
 
+import type { previewOptions } from './preview.ts';
 import type { PluginId } from './model/plugin-id.type.ts';
 import type { VerifyPreset } from './model/verify-preset.type.ts';
 import type { CapabilityMatrix } from './model/verify-readiness.type.ts';
@@ -360,6 +361,34 @@ export type StackTargetVerifyCapability = {
  * @consumer stack-registry, verify.cmd
  */
 export type StackPlugin = {
+  /** @purpose Offer platform-specific presentation without exposing native commands to the CLI. */
+  readonly preview?: {
+    supports: (artifact: string) => boolean;
+    run: (
+      root: string,
+      id: string,
+      artifact: string,
+      request: ReturnType<typeof previewOptions>
+    ) => Promise<{ status: string }>;
+  };
+  /** @purpose Describe a safe filter for a recognised test runner. Only the host executes it.
+   * @param argv Configured local command.
+   * @param filter Requested test name or pattern.
+   * @returns Filtered arguments with a test counter, or undefined for unsupported runners.
+   */
+  readonly filterTests?: (
+    argv: readonly string[],
+    filter: string
+  ) => { argv: readonly string[]; executed: (output: string) => boolean } | undefined;
+  /** @purpose Supply project-defined phase aliases and file ownership for incremental checks.
+   * @param delivery Project delivery settings.
+   * @param file Relative source path.
+   * @returns True for files covered by the stack's configured phase.
+   */
+  readonly developmentScope?: (
+    delivery: Readonly<Record<string, unknown>>,
+    file: string
+  ) => boolean;
   /** @purpose Unique plugin identifier. */
   readonly id: PluginId;
   /** @purpose Root marker file the detection checks (e.g. `go.mod`) — rendered in rosters. */

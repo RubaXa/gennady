@@ -542,6 +542,7 @@ export function resolveMultistackVerifyPlan(
   options: {
     readonly scope: VerifyScope;
     readonly homeDirectory?: string;
+    readonly additional?: { plugin: PluginId; phase: string };
     /** @purpose Exact SDD tombstones allowed to be absent while still affecting plugin scope. */
     readonly knownDeletedFiles?: readonly string[];
   }
@@ -662,7 +663,8 @@ export function resolveMultistackVerifyPlan(
   const plan = selectPhase(
     composed.presets,
     phase,
-    seedPlugins.length > 0 ? seedPlugins : [...affected]
+    seedPlugins.length > 0 ? seedPlugins : [...affected],
+    options.additional
   );
   const planPlugins = new Set(plan.steps.map((step) => step.plugin));
   const policyByPlugin = new Map(composed.policies.map((policy) => [policy.plugin, policy]));

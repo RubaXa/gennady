@@ -198,8 +198,9 @@
       <Action>
         Before selecting tests use gennady verify --related on the touched sources and tests.
         Check the result against the scenarios. Exercise related cases with the native selector.
-        For Swift use swift test with the project package, scratch path and --filter. An empty
-        selection is a gap. Include fixture consumers. Ask before changing old expectations.
+        Use gennady verify --phase PHASE --filter NAME with a single test runner from the
+        configured phase. The plugin retains project flags and caches. An empty selection is a gap. Include fixture
+        consumers. Group known changes to old expectations for explicit approval before edits.
 
         Per `AX_RED_BEFORE_GREEN`, write the tests of the plan with names that mirror the scenario
         titles, using the test level and commands the project already uses for the touched area. Run
@@ -230,7 +231,10 @@
         implement each scenario and the fallback path; does any test assert code shape instead of
         the outcome; does the diff contradict another statement of the owning spec; is anything in
         the diff inside «Не делаем»; does a new entity duplicate an existing one; is every
-        new requirement line of the delta testable as written. It returns `CLEAN`
+        new requirement line of the delta testable as written. Compare with the original request
+        and prior behaviour. A narrower condition, hidden control or rewritten test needs a
+        product decision if the user loses an action. For totals verify missing and partial
+        inputs separately from true zeros. For navigation verify the destination and data version. It returns `CLEAN`
         or at most five findings with `file:line` evidence, never edits, and is not retained.
 
         Verify each finding against the code: real → fix in one pass and re-run the affected tests;
@@ -253,7 +257,11 @@
         a concrete resolution and defer option. No Git or MR workflow: use the agreed local handoff.
         Apply FEATURE_REPORT_FORMAT. For an MR ask via AskUserQuestion to install this demo or
         defer. On consent check the exact MR revision and use the project preview command. On
-        failure ask interactively how to resolve it. After launch ask for acceptance. No automatic merge.
+        failure ask interactively how to resolve it. On the running revision exercise each changed
+        route from real input to visible result. A controller call, launch or timing sample alone
+        cannot confirm an interaction. When an approved action fails, fix and repeat its path.
+        Use the preview adapter described by the skill. If access is missing, offer one concrete
+        resolution and defer. After launch ask for acceptance of what was shown. No automatic merge.
       </Action>
     </Step>
   </ExecutionPlan>
@@ -262,7 +270,8 @@
     <Contract id="FEATURE_REPORT_FORMAT">
       First line exactly one verdict in the operator language. НЕ ВЫПОЛНЕНО with the blocker
       while required steps remain. ГОТОВО К ПРИЁМКЕ with linked MR after checks and delivery.
-      ВЫПОЛНЕНО only after explicit acceptance. Give the visible result and two or three achievable
+      ВЫПОЛНЕНО only after explicit acceptance of the whole requested scope. Later defects
+      reopen the affected scenario without cancelling progress on unrelated work. Give the visible result and two or three achievable
       actions with expected outcomes. Keep command lists, timings and resource details in logs.
       A text-only client asks the same question in plain language. Never end with a silent report.
     </Contract>

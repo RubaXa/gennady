@@ -196,10 +196,13 @@ function step(
   const commandReady =
     facts.packageManager.supported &&
     (!repair || nodeRepairIsArgumentForwarding(facts.scripts, script));
-  const testStep = id === 'unit' || id === 'integration';
   const scriptBody = facts.scripts[script] ?? '';
+  const topologyCoverage =
+    id === 'coverage' && scriptBody === 'node --import tsx scripts/test-topology.ts coverage';
+  const testStep = id === 'unit' || id === 'integration' || topologyCoverage;
   const nodeTestProtocol = /(^|\s)--test(?=\s|$)/.test(scriptBody);
   const gennadyTopologyProtocol =
+    topologyCoverage ||
     scriptBody.trim() === 'node --import tsx scripts/test-topology.ts deterministic';
   const vitestProtocol =
     facts.packageNames.includes('vitest') &&
@@ -239,7 +242,7 @@ function step(
                   ? { protocol: 'vitest-json-v1' as const, runner: 'vitest' as const }
                   : {}),
             source: gennadyTopologyProtocol
-              ? 'detected:package.json#scripts.test+scripts/test-topology.ts'
+              ? `detected:package.json#scripts.${script}+scripts/test-topology.ts`
               : vitestProtocol
                 ? `detected:${facts.packageSources['vitest']}`
                 : `builtin:node.steps.${id}.testStats`,

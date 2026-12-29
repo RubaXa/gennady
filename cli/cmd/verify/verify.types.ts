@@ -10,6 +10,8 @@ const ERR_CLI_VERIFY_BAD_INVOCATION = 'ERR_CLI_VERIFY_BAD_INVOCATION' as const;
 export type VerifyInvocation = {
   /** @purpose Exact preset phase selected by the operator. */
   readonly phase: string;
+  /** @purpose Test name for development feedback only. */
+  readonly filter?: string;
   /** @purpose True only for the strict no-spawn projection path. */
   readonly planOnly: boolean;
   /** @purpose Explicit JSON or default operator text presentation. */
@@ -42,6 +44,7 @@ export function parseVerifyInvocation(argv: string[]): VerifyInvocationResult {
     parsed = parseArgs(
       argv,
       {
+        filter: { aliases: ['filter'], takesValue: true },
         phase: { aliases: ['phase'], takesValue: true },
         plan: { aliases: ['plan'] },
         json: { aliases: ['json'] },
@@ -55,6 +58,14 @@ export function parseVerifyInvocation(argv: string[]): VerifyInvocationResult {
     };
   }
 
+  if (
+    parsed.filter !== undefined &&
+    (typeof parsed.filter !== 'string' || !parsed.filter.trim() || parsed.plan || parsed.json)
+  )
+    return {
+      ok: false,
+      message: badInvocationMessage('Use --filter NAME once for local tests only.'),
+    };
   const positional = parsed._.slice(1);
   if (positional.length > 0) {
     return {
@@ -90,6 +101,7 @@ export function parseVerifyInvocation(argv: string[]): VerifyInvocationResult {
     ok: true,
     invocation: {
       phase,
+      ...(typeof parsed.filter === 'string' ? { filter: parsed.filter } : {}),
       planOnly,
       format: parsed.json === true ? 'json' : 'text',
     },

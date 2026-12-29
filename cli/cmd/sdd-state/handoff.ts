@@ -60,6 +60,8 @@ export function handoff(
   clean();
   return {
     status: 'VERIFIED',
+    scope: 'technical checks only',
+    acceptance: 'PENDING',
     branch,
     head,
     next: 'Open the MR when authorized. Offer Install demo / Later interactively. Await acceptance.',

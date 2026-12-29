@@ -13,17 +13,33 @@ import { getFileInfo } from 'prettier';
 const ROOT = resolve(import.meta.dirname, '../..');
 const CODE = ['node:type-check', 'node:lint-fix', 'node:lint', 'node:format-fix', 'node:format'];
 
-it('the real project full selector preserves code, unit and coverage while experimental integration stays explicit', () => {
+it('the real project full selector runs the full corpus once with coverage while experimental integration stays explicit', () => {
   const project = resolveNodeVerifyPlan(ROOT, 'full', { homeDirectory: ROOT });
   assert.deepEqual(
     project.plan.steps.map((step) => step.id),
-    [...CODE, 'node:unit', 'node:coverage']
+    [...CODE, 'node:coverage']
   );
   assert.equal(
     project.composed.provenance.get('verify.presets.node.phases.full.include'),
     'gennady.yaml'
   );
-  assert.deepEqual(project.plan.steps.find((step) => step.id === 'node:unit')?.command?.argv, [
+  const unit = resolveNodeVerifyPlan(ROOT, 'unit', { homeDirectory: ROOT });
+  const coverage = resolveNodeVerifyPlan(ROOT, 'coverage', { homeDirectory: ROOT });
+  assert.deepEqual(
+    coverage.plan.steps.map((step) => step.id),
+    [...CODE, 'node:coverage']
+  );
+  const step = project.plan.steps.find((step) => step.id === 'node:coverage');
+  assert.deepEqual(step?.needs, ['node:format']);
+  const stats = unit.plan.steps.find((step) => step.id === 'node:unit')?.testStats;
+  assert.ok(stats?.protocol && stats.runner);
+  assert.deepEqual(step?.testStats, {
+    policy: 'required',
+    protocol: stats.protocol,
+    runner: stats.runner,
+    source: 'detected:package.json#scripts.test:coverage+scripts/test-topology.ts',
+  });
+  assert.deepEqual(unit.plan.steps.find((step) => step.id === 'node:unit')?.command?.argv, [
     'npm',
     'run',
     'test',
@@ -107,7 +123,7 @@ it('the project Verify DAG observes type-check, format and contract lint once wh
   });
   assert.deepEqual(
     project.plan.steps.map((step) => step.id),
-    [...CODE, 'node:unit', 'node:coverage']
+    [...CODE, 'node:coverage']
   );
   const root = mkdtempSync(join(tmpdir(), 'gennady-composite-lint-control-'));
   try {
@@ -119,7 +135,7 @@ it('the project Verify DAG observes type-check, format and contract lint once wh
     const previous = resolveNodeVerifyPlan(root, 'full', { homeDirectory: root });
     assert.deepEqual(
       previous.plan.steps.map((step) => step.id),
-      project.plan.steps.map((step) => step.id)
+      [...CODE, 'node:unit', 'node:coverage']
     );
     assert.deepEqual(observationCounts(previous.plan, document.scripts), {
       'type-check': 2,

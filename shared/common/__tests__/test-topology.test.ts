@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { availableParallelism, tmpdir } from 'node:os';
+import { testWorkerBudget } from '../../../scripts/test-topology.ts';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const RUNNER = join(ROOT, 'scripts/test-topology.ts');
@@ -133,11 +134,14 @@ const CREDENTIAL_KEYS = [
 ] as const;
 const NETWORK_MARKER = 'ERR_TEST_UNEXPECTED_NETWORK';
 const COVERAGE_CHILD_ENV_GUARD_MARKER = "process.env.NODE_V8_COVERAGE%20%3D%20''";
-const BOUNDED_OUTER_CONCURRENCY = `--test-concurrency=${Math.min(10, Math.max(6, availableParallelism()))}`;
-// REL-7: `deterministic` runs `local` as its own partition at a reduced, fixed concurrency —
-// independent of `availableParallelism()` — to cut IPC pressure from local's subprocess-heavy
-// suites (see R-REL-15.md / V-BATCH-03.md finding F6).
-const LOCAL_PARTITION_CONCURRENCY = '--test-concurrency=2';
+const BOUNDED_OUTER_CONCURRENCY = `--test-concurrency=${Math.max(1, Math.min(4, availableParallelism()))}`;
+const LOCAL_PARTITION_CONCURRENCY = `--test-concurrency=${Math.max(1, Math.min(2, Math.floor(availableParallelism() / 2)))}`;
+it('fits both pools to small CI runners and caps nested CLI fan-out', () => {
+  assert.deepEqual(testWorkerBudget(1), { outer: 1, local: 1 });
+  assert.deepEqual(testWorkerBudget(2), { outer: 2, local: 1 });
+  assert.deepEqual(testWorkerBudget(4), { outer: 4, local: 2 });
+  assert.deepEqual(testWorkerBudget(64), { outer: 4, local: 2 });
+});
 const SERIAL_LOCAL_FILES = [
   'ai/flow-eval/__tests__/pilot-verify-probe.test.ts',
   'cli/__tests__/tool-behavior/verify.test.ts',
@@ -427,7 +431,7 @@ describe('test topology contract', () => {
         `${mode}: serial isolation must not change the ordinary local pool`
       );
       const ordinary = spawns.find(({ args }) => args.includes(LOCAL_PARTITION_CONCURRENCY));
-      assert.ok(ordinary, `${mode}: ordinary local pool stays at two`);
+      assert.ok(ordinary, `${mode}: ordinary local pool respects CPU allocation`);
       assert.ok(ordinary.args.includes('--test-timeout=30000'));
     }
   });
@@ -855,7 +859,8 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
         `local partition: ${JSON.stringify(args)}`
       );
       assert.ok(
-        !args.includes(BOUNDED_OUTER_CONCURRENCY),
+        BOUNDED_OUTER_CONCURRENCY === '--test-concurrency=1' ||
+          !args.includes(BOUNDED_OUTER_CONCURRENCY),
         'local partition must not carry unpartitioned concurrency'
       );
     }

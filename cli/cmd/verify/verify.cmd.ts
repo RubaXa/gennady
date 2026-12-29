@@ -23,6 +23,7 @@ import { resolveRemotePipelineObserver } from './remote-provider.ts';
 
 /** @purpose Caller-resolved planning scope; standalone CLI never derives it from SDD state. */
 type VerifyCommandRequest = {
+  readonly additional?: { plugin: 'anystack'; phase: string };
   readonly scope: VerifyScope;
   readonly knownDeletedFiles?: readonly string[];
   /** @purpose Exact pre-dispatch snapshot supplied by a workflow owner; Verify never resolves it. */
@@ -186,6 +187,7 @@ export async function runVerifyCommand(
     const canonicalRoot = fs.realpathSync(root);
     const request = options.request;
     const planning = resolveMultistackVerifyPlan(canonicalRoot, invocation.phase, {
+      ...(request?.additional ? { additional: request.additional } : {}),
       scope: request?.scope ?? { mode: 'all', files: [] },
       ...(request?.knownDeletedFiles === undefined
         ? {}

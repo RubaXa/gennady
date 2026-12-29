@@ -73,7 +73,15 @@ fi
 # universal WorkspaceGuard independently repeats the equality check and locks the tree. The private
 # policy omits repair nodes, then read-only lint/format observations prove convergence; any unexpected
 # write by an executed node is restored to the captured index candidate. No public staged/dirty flag exists.
-GENNADY_INTERNAL_PRECOMMIT_INDEX=1 npm run check || fail "check (npm run check) — verify --phase full: selected provider DAGs, readiness, tests and read-only lint/format observations over the staged candidate. Если красное — npm run fix && git add -u, затем commit заново"
+# As in manual `npm run check -- --incremental`, full reuse requires matching inputs.
+# npm prepends its own bin directories. Drop only Git's leading helper directory before
+# that happens so the full verification sees the same tool search order as a manual run.
+(
+  if [ -n "${GIT_EXEC_PATH:-}" ]; then
+    export PATH="${PATH#"$GIT_EXEC_PATH:"}"
+  fi
+  GENNADY_INTERNAL_PRECOMMIT_INDEX=1 npm run check -- --incremental
+) || fail "check (npm run check) — verify --phase full: selected provider DAGs, readiness, tests and read-only lint/format observations over the staged candidate. Если красное — npm run fix && git add -u, затем commit заново"
 npm run check:directives-fresh || fail "directives-fresh (npm run check:directives-fresh) — ai/directives/** must match a fresh rebuild; see the message above for what to do"
 npm run audit:axioms || fail "audit:axioms (npm run audit:axioms) — see AUTHORING.md §10"
 npm run audit:contracts || fail "audit:contracts (npm run audit:contracts) — see the header of ai/kit/audit-contract-activation.mjs"

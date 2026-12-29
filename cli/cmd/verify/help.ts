@@ -8,6 +8,9 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info(
+    '  npx gennady verify --phase PHASE --filter NAME   Run a test selection through a configured runner. Empty selection fails.'
+  );
+  console.info(
     '  npx gennady verify --related <source|test|spec> [...]   Show links without executing tests.'
   );
   console.info(

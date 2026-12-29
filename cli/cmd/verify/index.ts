@@ -29,6 +29,24 @@ if (!parsed.ok) {
   process.exit(4);
 }
 
+if (parsed.invocation.filter !== undefined) {
+  try {
+    if (reuse || stagedCandidate)
+      throw Error(
+        'A filtered test is development feedback only. Use the complete configured phase for verification.'
+      );
+    const { runTestSelection } = await import('../../../shared/verify/execution/selected-tests.ts');
+    process.exitCode = await runTestSelection(
+      process.cwd(),
+      parsed.invocation.phase,
+      parsed.invocation.filter
+    );
+  } catch (error) {
+    console.error('[verify]', error instanceof Error ? error.message : 'Test selection failed');
+    process.exitCode = 1;
+  }
+  process.exit(process.exitCode ?? 1);
+}
 const abort = new AbortController();
 let cancellationSignal: 'SIGINT' | 'SIGTERM' | undefined;
 const handlers = new Map<'SIGINT' | 'SIGTERM', () => void>();

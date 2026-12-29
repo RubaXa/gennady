@@ -23,6 +23,26 @@ function summary(project: SwiftProject): string[] {
 /** @purpose Register Swift legacy verification and target preset/readiness behind one plugin id. */
 export const swiftPlugin: StackPlugin = {
   id: 'swift',
+  developmentScope: (delivery, file) => {
+    const pkg = delivery['swiftPackage'];
+    return (
+      typeof pkg === 'string' &&
+      file.startsWith(pkg + '/') &&
+      /^(Sources|Tests)\/.+\.swift$/.test(file.slice(pkg.length + 1))
+    );
+  },
+  filterTests(argv, filter) {
+    if (
+      argv[0]?.split('/').at(-1) !== 'swift' ||
+      argv[1] !== 'test' ||
+      argv.some((x) => /^--(?:filter|skip|list-tests|skip-build)(=|$)/.test(x))
+    )
+      return;
+    return {
+      argv: [...argv, '--filter', filter],
+      executed: (output) => /(?:Executed|Test run with)\s+[1-9]\d*\s+tests?\b/i.test(output),
+    };
+  },
   marker: 'Package.swift|Project.swift|*.xcodeproj|*.xcworkspace',
   description:
     'Swift Package/Xcode/Tuist: format, build, test, lint; Xcode argv stays config-owned',
