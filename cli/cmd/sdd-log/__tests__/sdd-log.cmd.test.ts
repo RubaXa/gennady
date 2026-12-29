@@ -954,6 +954,25 @@ describe('SddLogCommand', () => {
   describe('complete mode — one verified phase-state transition', () => {
     const payload = 'artifacts: [src/P1.ts]; decisions: [api=stable]; open: [none]; deviations: []';
 
+    it('preflights completion without consuming authority or changing the ticket', async () => {
+      writeFileSync(ticket, completableTicket(), 'utf-8');
+      const before = readFileSync(ticket, 'utf-8');
+      const plan = await mod.run(
+        argv(ticket, 'complete', payload, '--phase', 'P1', '--plan'),
+        CLOCK
+      );
+      assert.ok(plan.ok && plan.text.includes('plan only'));
+      for (const args of [
+        ['complete', 'bad', '--phase', 'P1'],
+        ['complete', payload, '--phase', 'P2'],
+        ['close'],
+        ['complete', payload, '--phase', 'P1', '--plan'],
+      ]) {
+        assert.equal((await mod.run(argv(ticket, ...args, '--plan'), CLOCK)).ok, false);
+      }
+      assert.equal(readFileSync(ticket, 'utf-8'), before);
+    });
+
     it('closes only P1 in the current Round and makes the P2 dependency gate pass', async () => {
       writeFileSync(ticket, completableTicket(), 'utf-8');
       const before = readFileSync(ticket, 'utf-8');

@@ -1444,8 +1444,16 @@ export function acquireWorkspaceGuard(
   let root: string;
   let gitDirectory: string;
   try {
-    root = fs.realpathSync(git(requestedRoot, ['rev-parse', '--show-toplevel']).trim());
-    gitDirectory = fs.realpathSync(git(root, ['rev-parse', '--absolute-git-dir']).trim());
+    const [top, dir, ...extra] = git(requestedRoot, [
+      'rev-parse',
+      '--show-toplevel',
+      '--absolute-git-dir',
+    ])
+      .trimEnd()
+      .split(/\r?\n/);
+    if (!top || !dir || extra.length) throw Error('Ambiguous Git workspace');
+    root = fs.realpathSync(top);
+    gitDirectory = fs.realpathSync(dir);
   } catch (error) {
     return {
       kind: 'error',

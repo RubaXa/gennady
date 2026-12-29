@@ -4,7 +4,8 @@
 // @consumers: tool-behavior/*.test.ts
 
 import { spawn, spawnSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { mkdtempSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { readTestCliBundleEntry, TEST_CLI_BUNDLE_ENV } from '../../../scripts/test-cli-bundle.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..');
@@ -48,6 +49,21 @@ export function cliNodeArgs(args: readonly string[]): string[] {
   return bundled ? [bundled, ...args] : ['--import', TSX_LOADER, GENNADY_ENTRY, ...args];
 }
 
+// Cache only V8 bytecode for repeated black-box calls in one test worker. The trusted
+// runner deletes this directory with its bundle, even if the worker times out.
+const workerCaches = new Map<string, string>();
+function fixtureEnv(): NodeJS.ProcessEnv {
+  const env = cleanTestChildEnv(process.env);
+  const manifest = process.env[TEST_CLI_BUNDLE_ENV];
+  delete env.NODE_COMPILE_CACHE;
+  if (manifest && readTestCliBundleEntry(REPO_ROOT, process.env)) {
+    const cache = workerCaches.get(manifest) ?? mkdtempSync(join(dirname(manifest), 'bytecode-'));
+    workerCaches.set(manifest, cache);
+    env.NODE_COMPILE_CACHE = cache;
+  }
+  return env;
+}
+
 /**
  * @purpose Run the real `cli/gennady.ts` entry point against a fixture, with GIT_*, NODE_TEST_*,
  *   and NODE_V8_COVERAGE disabled in the child's env. GIT_* would redirect a git-scoped tool call into the real repo
@@ -61,7 +77,7 @@ export function cliNodeArgs(args: readonly string[]): string[] {
  * @returns Combined stdout/stderr and exit code (1 when the process could not even be spawned).
  */
 export function runCli(args: string[], cwd: string): CliResult {
-  const env = cleanTestChildEnv(process.env);
+  const env = fixtureEnv();
   const res = spawnSync(process.execPath, cliNodeArgs(args), {
     cwd,
     encoding: 'utf-8',
@@ -86,7 +102,7 @@ export function runCliAsync(args: string[], cwd: string): Promise<CliResult> {
   return new Promise((resolveResult) => {
     const child = spawn(process.execPath, cliNodeArgs(args), {
       cwd,
-      env: cleanTestChildEnv(process.env),
+      env: fixtureEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

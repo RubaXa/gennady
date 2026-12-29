@@ -13,6 +13,12 @@ export function printHelp(): void {
   console.info(
     '  gennady verify --action local:workspace    Read current checkout identity and short Git status.'
   );
+  console.info(
+    '  Append --at ABSOLUTE_ROOT FULL_HEAD to --action or --actions to reject checkout drift. Never switches directory or grants permissions.'
+  );
+  console.info(
+    '  gennady verify --action NAME --isolated [--plan] --at ABSOLUTE_ROOT FULL_HEAD   Offline observation with disposable writes. Fails closed without a nested sandbox.'
+  );
   console.info('  gennady verify --actions    Discover configured phases and external operations.');
   console.info(
     '  gennady verify --action NAME [--plan]    Local observations only, current sandbox. host:NAME checks prerequisites only and never grants access.'

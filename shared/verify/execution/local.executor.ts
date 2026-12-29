@@ -2,6 +2,7 @@
 // @spec: CLI-VERIFY
 // @consumers: target verify runner (UV-10), executor contract tests
 
+import { isolatedCommand } from './action-isolation.ts';
 import { buildEnvironment } from './resource-policy.ts';
 import { observeBatchStep } from './batch-observations.ts';
 import { observeRustPrefix } from './rust-recheck-observations.ts';
@@ -512,7 +513,10 @@ async function runProcess(
     try {
       markSddScratchSpawnPending();
       pending = true;
-      const childEnv = { ...process.env, ...env, ...buildEnvironment() };
+      const limits = buildEnvironment();
+      const isolated = isolatedCommand(argv, limits);
+      const command = isolated?.argv ?? argv;
+      const childEnv = isolated?.env ?? { ...process.env, ...env, ...limits };
       // Different aliases of one Cargo registry invalidate dependency fingerprints in linked tasks.
       if (childEnv.CARGO_HOME && path.isAbsolute(childEnv.CARGO_HOME)) {
         try {
@@ -521,7 +525,7 @@ async function runProcess(
           // Preserve Cargo's own first-use and error handling for an absent or inaccessible home.
         }
       }
-      child = spawn(argv[0]!, [...argv.slice(1)], {
+      child = spawn(command[0]!, [...command.slice(1)], {
         cwd,
         env: childEnv,
         shell: false,

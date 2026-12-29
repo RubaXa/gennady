@@ -513,6 +513,58 @@ describe('scope-aware multistack target planner', () => {
     );
   });
 
+  it('does not require a phantom phase from a second stack for a named project diagnostic', () => {
+    withRepo(
+      (root, home) => {
+        const options = { homeDirectory: home, scope: { mode: 'all' as const, files: [] } };
+        const exam = resolveMultistackVerifyPlan(root, 'repo-doctor', options);
+        assert.deepEqual(
+          exam.plan.steps.map((step) => step.id),
+          ['node:health']
+        );
+        assert.equal(
+          exam.readiness.entries.some(
+            (entry) => entry.requirementId === 'anystack:declarative-steps'
+          ),
+          false
+        );
+        assert.equal(
+          exam.stacks.find((stack) => stack.plugin === 'anystack')?.participation,
+          'unaffected'
+        );
+        const full = resolveMultistackVerifyPlan(root, 'full', options);
+        assert.equal(
+          full.readiness.entries.some(
+            (entry) =>
+              entry.requirementId === 'anystack:declarative-steps' && entry.status === 'BLOCKED'
+          ),
+          true
+        );
+      },
+      {
+        markers: 'node-go',
+        yaml: `stack:
+  use: [node, anystack]
+verify:
+  presets:
+    node:
+      phases:
+        repo-doctor:
+          include: [health]
+      steps:
+        health:
+          tags: [health]
+          executor: local
+          effect: observe
+          command:
+            argv: [node, scripts/doctor.mjs]
+            cwd: .
+          timeout: 2m
+          onFailure: stop-phase
+`,
+      }
+    );
+  });
   it('lets anystack provide config-only arbitrary selectors without loading external code', () => {
     withRepo(
       (root, home) => {

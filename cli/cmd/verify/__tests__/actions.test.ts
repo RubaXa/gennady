@@ -117,3 +117,96 @@ test('host manifest cannot supply code, allow rules, traversal or secrets to the
     assert.doesNotMatch(r.stdout, /leak/);
   }
 });
+test('bound operations reject a sibling checkout, changed HEAD, overrides and malformed options before dispatch', async (t) => {
+  const { root, run } = setup(t);
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Probe',
+      '-c',
+      'user.email=probe@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'first',
+    ],
+    { cwd: root }
+  );
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  for (const args of [
+    ['--action', 'local:workspace'],
+    ['--actions'],
+    ['--action', 'probe', '--plan'],
+  ]) {
+    const ok = await run(...args, '--at', root, head);
+    assert.equal(ok.exitCode, 0, ok.stdout);
+    assert.equal(JSON.parse(ok.stdout).grantsAccess, false);
+  }
+  for (const binding of [
+    [root, '0'.repeat(40)],
+    [root, head.slice(0, 8)],
+    [root + '-other', head],
+    [root, head, '--plan'],
+    [root],
+  ]) {
+    const failure = await run('--action', 'probe', '--at', ...binding);
+    assert.equal(failure.exitCode, 4);
+    assert.equal(JSON.parse(failure.stdout).executed, false);
+  }
+  const saved = process.env.GIT_COMMON_DIR;
+  try {
+    process.env.GIT_COMMON_DIR = join(root, '.git');
+    assert.equal((await run('--actions', '--at', root, head)).exitCode, 4);
+  } finally {
+    if (saved === undefined) delete process.env.GIT_COMMON_DIR;
+    else process.env.GIT_COMMON_DIR = saved;
+  }
+});
+
+test('an isolated observation needs an exact checkout and cannot fall back to ordinary execution', async (t) => {
+  const { supportsIsolatedActions } =
+    await import('../../../../shared/verify/execution/action-isolation.ts');
+  const { root: dir } = setup(t);
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  fs.writeFileSync(
+    join(dir, 'check.mjs'),
+    `
+  import fs from 'node:fs';
+  import net from 'node:net';
+  import assert from 'node:assert/strict';
+  assert.equal(process.env.ACTION_PRIVATE_CANARY,undefined);
+  fs.writeFileSync(process.env.TMPDIR+'/test','ok');
+  assert.throws(()=>fs.writeFileSync('outside','blocked'),{code:'EPERM'});
+  const client=net.connect(1,'127.0.0.1');
+  client.on('connect',()=>process.exit(7));
+  client.on('error',err=>assert.match(err.code,/^(EPERM|EACCES)$/));
+ `
+  );
+  execFileSync('git', ['add', '.'], { cwd: dir });
+  execFileSync(
+    'git',
+    ['-c', 'user.name=Eval', '-c', 'user.email=eval@example.invalid', 'commit', '-qm', 'start'],
+    { cwd: dir }
+  );
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  const args = ['--action', 'probe', '--isolated'];
+  assert.equal((await dispatchAction(dir, args)).exitCode, 4);
+  const bound = [...args, '--at', dir, head];
+  const previous = process.env.ACTION_PRIVATE_CANARY;
+  process.env.ACTION_PRIVATE_CANARY = 'private';
+  try {
+    const result = await dispatchAction(dir, bound);
+    if (supportsIsolatedActions()) {
+      assert.equal(result.exitCode, 0, result.stderr + result.stdout);
+    } else {
+      assert.equal(result.exitCode, 4);
+      assert.equal(JSON.parse(result.stdout).reason, 'isolation-unavailable');
+    }
+    assert.equal(fs.existsSync(join(dir, 'outside')), false);
+  } finally {
+    if (previous === undefined) delete process.env.ACTION_PRIVATE_CANARY;
+    else process.env.ACTION_PRIVATE_CANARY = previous;
+  }
+});

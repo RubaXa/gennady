@@ -185,17 +185,15 @@ export function capturePilotFreshnessProbe(repository: string) {
     const afterSyncFiles = snapshot();
     const indexChanged = indexBefore !== readFileSync(join(root, c.index), 'utf8');
     const coherenceAfterSync = invoke('sdd-check', '--all', '.', '--format', 'json');
-    // Separate causal controls: use real re-verification only to isolate each following write.
-    // These extra commands are the current workaround, not the desired final trajectory.
+    // Run sync, audit and review on the original proofs. Refreshing between them
+    // would mask cumulative drift. Keep the independent re-verification control at the end.
     const reverify = () => {
       for (const phase of ['P1', 'P2'])
         requireSuccess('sdd-verify', '--task', c.ticket, '--phase', phase);
     };
-    reverify();
     const beforeAudit = current();
     requireSuccess('sdd-log', c.ticket, 'audit-receipt', 'PASS');
     const afterAudit = current();
-    reverify();
     const beforeReview = current();
     requireSuccess('sdd-log', c.ticket, 'review-receipt', 'PASS');
     const afterReview = current();

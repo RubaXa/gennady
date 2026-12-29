@@ -44,6 +44,7 @@ export function printHelp(): void {
   console.info(
     '  npx gennady sdd-log <ticket> resolved "<what removed it>" --phase P<N>   # paired close for blocker — ✅ RESOLVED marker'
   );
+  console.info('  Add --plan to complete for read-only validation before requesting a write.');
   console.info(
     '  npx gennady sdd-log <ticket> complete "artifacts: [...]; decisions: [...]; open: [...]; deviations: [...]" --phase P<N>'
   );

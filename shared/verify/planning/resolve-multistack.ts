@@ -689,11 +689,20 @@ export function resolveMultistackVerifyPlan(
     const policy = policyByPlugin.get(active.plugin.id)!;
     return {
       plugin: active.plugin.id,
-      participation: affected.has(active.plugin.id)
-        ? ('affected' as const)
-        : planPlugins.has(active.plugin.id)
-          ? ('dependency' as const)
-          : ('unaffected' as const),
+      // A custom whole-project selector may belong to a single provider. Keep
+      // declared phases, dependencies, file ownership and empty-plan diagnostics.
+      participation:
+        scope.mode === 'all' &&
+        plan.steps.length > 0 &&
+        seedPlugins.length > 0 &&
+        !declaringPlugins.includes(active.plugin.id) &&
+        !planPlugins.has(active.plugin.id)
+          ? ('unaffected' as const)
+          : affected.has(active.plugin.id)
+            ? ('affected' as const)
+            : planPlugins.has(active.plugin.id)
+              ? ('dependency' as const)
+              : ('unaffected' as const),
       blocking: policy.blocking,
       ...(policy.reason === undefined ? {} : { policyReason: policy.reason }),
       policySource: policy.source,

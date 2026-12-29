@@ -5,7 +5,14 @@
 // @consumers: tool-behavior/*.test.ts
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { BUILTIN_RULE_SOURCES } from '../../../shared/rules/builtin-rule-sources.ts';
@@ -125,8 +132,11 @@ export function buildRepoFixture(state: RepoFixtureState = {}): { root: string }
   if (state.git !== false) {
     const env = cleanGitEnv();
     execFileSync('git', ['init', '-q'], { cwd: root, env });
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root, env });
-    execFileSync('git', ['config', 'user.name', 'test'], { cwd: root, env });
+    // Only the private, freshly initialized fixture receives this local identity.
+    appendFileSync(
+      join(root, '.git', 'config'),
+      '\n[user]\n\temail = test@example.com\n\tname = test\n'
+    );
     execFileSync('git', ['add', '-A'], { cwd: root, env });
     execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: root, env });
   }

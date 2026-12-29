@@ -166,6 +166,8 @@ export async function runVerifyCommand(
     readonly request?: VerifyCommandRequest;
     /** @internal A wave must not spawn if its prepared plan changed. */
     readonly expectedPlan?: VerifyPlan;
+    /** @purpose Reject checkout drift between bound preflight and execution. */
+    readonly expectedHead?: string;
     /** @internal Full plan already admitted by the SDD journal. */
     readonly rustRecheck?: boolean;
     /** @purpose Ordered SDD requests stop before independent successors on failure. */
@@ -205,6 +207,8 @@ export async function runVerifyCommand(
       };
     }
     const plannedHeadSha = headSha(canonicalRoot);
+    if (options.expectedHead !== undefined && plannedHeadSha !== options.expectedHead)
+      return { exitCode: 1, stdout: '', stderr: '[verify] checkout changed before execution\n' };
     let executionPlanning = planning;
     if (options.rustRecheck) {
       if (options.expectedPlan === undefined || invocation.planOnly)

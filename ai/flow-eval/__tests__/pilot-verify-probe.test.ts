@@ -59,6 +59,18 @@ test('GREEN P2: sync and group receipts keep both phase proofs current; product 
   );
   // Each flow bookkeeping write alone keeps the proofs current: no re-verify workaround is needed.
   assert.equal(allCurrent(result.afterSync), true, issues(result.afterSync));
+  assert.equal(allCurrent(result.beforeAudit), true, issues(result.beforeAudit));
+  assert.equal(allCurrent(result.beforeReview), true, issues(result.beforeReview));
+  const review = result.commands.findIndex(({ args }) => args.includes('review-receipt'));
+  assert.ok(review > 0);
+  assert.equal(
+    result.commands.slice(0, review).filter(({ args }) => args[0] === 'sdd-verify').length,
+    2
+  );
+  assert.equal(
+    result.commands.slice(review).filter(({ args }) => args[0] === 'sdd-verify').length,
+    2
+  );
   assert.equal(allCurrent(result.afterAudit), true, issues(result.afterAudit));
   assert.equal(allCurrent(result.afterReview), true, issues(result.afterReview));
   assert.equal(

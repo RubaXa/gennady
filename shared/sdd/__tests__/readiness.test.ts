@@ -795,11 +795,9 @@ describe('readiness engine — adapters (V-06)', () => {
       );
       assert.ok(!broken.missing.includes('xcodebuild toolchain'));
 
-      fs.writeFileSync(
-        path.join(bin, 'which'),
-        '#!/bin/sh\nif [ "$1" = xcodebuild ]; then exit 1; fi\ncommand -v "$1"\n'
-      );
-      fs.chmodSync(path.join(bin, 'which'), 0o755);
+      // Remove the actual fixture binary and exclude the machine's Xcode installation.
+      fs.unlinkSync(xcodebuild);
+      process.env['PATH'] = bin;
       const missing = adapter.evaluate(adapter.gather(root));
       assert.equal(missing.executionReady, false);
       assert.ok(missing.missing.includes('xcodebuild toolchain'));

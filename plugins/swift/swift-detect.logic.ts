@@ -5,7 +5,6 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { execFileTrimSafe } from '../../shared/verify/plugin-api.ts';
 import type { StackDiagnostic } from 'gennady/stack';
 
 const SKIP_DIRECTORIES = new Set([
@@ -125,9 +124,20 @@ export function discoverSwiftBuildDefinitions(root: string): string[] {
   return files.sort();
 }
 
-function resolveTool(root: string, id: SwiftToolId): SwiftTool {
-  const bin = execFileTrimSafe('which', [id], root).split(/\r?\n/, 1)[0]?.trim() || null;
-  return { id, bin };
+function resolveTool(id: SwiftToolId): SwiftTool {
+  // Probe the current search path every time. A previous executable may have disappeared.
+  for (const directory of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!path.isAbsolute(directory)) continue;
+    const bin = path.join(directory, id);
+    try {
+      if (!fs.statSync(bin).isFile()) continue;
+      fs.accessSync(bin, fs.constants.X_OK);
+      return { id, bin };
+    } catch {
+      continue;
+    }
+  }
+  return { id, bin: null };
 }
 
 /**
@@ -157,10 +167,10 @@ export function detectSwiftProject(root: string): SwiftProject | null {
   );
   const kind = packageAtRoot && !xcodeMarker ? 'package' : 'xcode';
   const tools = {
-    swift: resolveTool(root, 'swift'),
-    swiftformat: resolveTool(root, 'swiftformat'),
-    swiftlint: resolveTool(root, 'swiftlint'),
-    xcodebuild: resolveTool(root, 'xcodebuild'),
+    swift: resolveTool('swift'),
+    swiftformat: resolveTool('swiftformat'),
+    swiftlint: resolveTool('swiftlint'),
+    xcodebuild: resolveTool('xcodebuild'),
   } as const;
   const diagnostics: StackDiagnostic[] = [];
   if (kind === 'package' && tools.swift.bin === null) {

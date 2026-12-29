@@ -55,7 +55,8 @@ if (
 // invariant: non-blocking; spawn + unref ensures it never blocks exit
 const actionMode =
   command === 'verify' && ['--actions', '--action'].includes(process.argv[3] ?? '');
-if (!sddBeta && !actionMode) checkForUpdates({ name: 'gennady', version: _version });
+if (!sddBeta && !actionMode && !(command === 'sdd-log' && process.argv.includes('--plan')))
+  checkForUpdates({ name: 'gennady', version: _version });
 
 // #region START_PER_COMMAND_HELP — if rest args contain --help/-h, dispatch to command help and exit
 const restArgs = process.argv.slice(3);

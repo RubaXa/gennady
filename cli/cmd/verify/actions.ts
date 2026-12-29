@@ -11,6 +11,10 @@ import {
   listVerifyActions,
   resolveMultistackVerifyPlan,
 } from '../../../shared/verify/planning/resolve-multistack.ts';
+import {
+  isolatedAction,
+  supportsIsolatedActions,
+} from '../../../shared/verify/execution/action-isolation.ts';
 import { runVerifyCommand } from './verify.cmd.ts';
 
 function response(exitCode: number, data: object) {
@@ -29,6 +33,35 @@ function response(exitCode: number, data: object) {
 export async function dispatchAction(root: string, args: readonly string[]) {
   try {
     root = realpathSync(root);
+    // Compare a caller-supplied checkout, never follow it or change the working directory.
+    const at = args.indexOf('--at');
+    let observed: ReturnType<typeof import('./workspace.ts').workspaceObservation> | undefined;
+    if (at !== -1) {
+      if (
+        at < 1 ||
+        args.length !== at + 3 ||
+        args[at + 1] !== root ||
+        (args[0] !== '--action' && args[0] !== '--actions')
+      )
+        return response(4, { reason: 'workspace-mismatch', automaticRetry: false });
+      const { workspaceObservation } = await import('./workspace.ts');
+      observed = workspaceObservation(root);
+      if (observed.head !== args[at + 2])
+        return response(4, { reason: 'revision-mismatch', automaticRetry: false });
+      args = args.slice(0, at);
+    }
+    const isolated = args[2] === '--isolated';
+    if (isolated) {
+      if (
+        !observed ||
+        args[0] !== '--action' ||
+        args[1]?.includes(':') ||
+        args.length > 4 ||
+        (args.length === 4 && args[3] !== '--plan')
+      )
+        return response(4, { reason: 'isolation-requires-bound-phase' });
+      args = [...args.slice(0, 2), ...args.slice(3)];
+    }
     const [flag, name, option] = args;
     const valid = /^[a-zA-Z][a-zA-Z0-9_.-]{0,95}$/;
     if (flag === '--actions' && args.length === 1) {
@@ -76,8 +109,11 @@ export async function dispatchAction(root: string, args: readonly string[]) {
       return {
         exitCode: 0,
         stdout:
-          JSON.stringify({ ...workspaceObservation(root), executed: true, grantsAccess: false }) +
-          '\n',
+          JSON.stringify({
+            ...(observed ?? workspaceObservation(root)),
+            executed: true,
+            grantsAccess: false,
+          }) + '\n',
         stderr: '',
       };
     }
@@ -92,6 +128,8 @@ export async function dispatchAction(root: string, args: readonly string[]) {
     const { plan, readiness } = resolveMultistackVerifyPlan(root, name, {
       scope: { mode: 'all', files: [] },
     });
+    if (isolated && plan.steps.some((step) => Object.keys(step.command?.env ?? {}).length))
+      return response(4, { reason: 'isolated-environment-override' });
     const problem = localBoundary(root, plan);
     if (problem === 'not-local' || problem === 'not-observation' || problem === 'indirect-command')
       return response(4, { status: 'REQUIRES_STANDARD_WORKFLOW', reason: problem });
@@ -105,13 +143,17 @@ export async function dispatchAction(root: string, args: readonly string[]) {
     const reason = guardBoundary(root, resourcePolicy(root) !== undefined);
     if (reason)
       return response(3, { status: 'EXTERNAL_AUTHORITY_REQUIRED', reason, automaticRetry: false });
+    if (isolated && !supportsIsolatedActions())
+      return response(4, { reason: 'isolation-unavailable', automaticRetry: false });
     if (option === '--plan')
       return response(0, { phase: name, status: 'LOCAL', steps: plan.steps.length });
-    return await runVerifyCommand(
-      root,
-      { phase: name, format: 'json', planOnly: false },
-      { expectedPlan: plan, failFast: true }
-    );
+    const execute = () =>
+      runVerifyCommand(
+        root,
+        { phase: name, format: 'json', planOnly: false },
+        { expectedPlan: plan, failFast: true, ...(observed ? { expectedHead: observed.head } : {}) }
+      );
+    return await (isolated ? isolatedAction(root, execute) : execute());
   } catch {
     return response(4, { status: 'RECOVERABLE_TECHNICAL', reason: 'invalid-configuration' });
   }

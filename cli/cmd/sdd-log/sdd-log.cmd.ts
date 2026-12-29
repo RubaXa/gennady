@@ -144,6 +144,7 @@ function deviationLogTarget(path: string, content: string): DeviationLogTarget {
 
 type BlockerPayload = { reason: string; axiom: string; unblock: string };
 const LOG_ARGUMENTS = {
+  plan: { aliases: ['plan'], takesValue: false },
   axiom: { aliases: ['axiom'], takesValue: true },
   unblock: { aliases: ['unblock'], takesValue: true },
   phase: { aliases: ['phase'], takesValue: true },
@@ -222,6 +223,11 @@ async function runCommand(
 
   const ticket = positional[0];
   const mode = positional[1] as (typeof MODES)[number] | undefined;
+  if (
+    args.plan !== undefined &&
+    (args.plan !== true || mode !== 'complete' || !rawArgs.includes('--plan'))
+  )
+    return badInvocation('--plan applies once to complete only');
   if (!ticket) return badInvocation('missing <ticket>');
   if (!mode || !MODES.includes(mode)) {
     return badInvocation(`unknown mode "${mode ?? ''}" — use ${MODES.join(' | ')}`);
@@ -798,6 +804,11 @@ async function runCommand(
       'phase-exit'
     );
     if (coverageIssue) return phaseCompletionError(coverageIssue);
+    if (args.plan === true)
+      return {
+        ok: true,
+        text: '[sdd-log] plan only. Completion checks passed. No ticket or payload changed. Revalidate on write.',
+      };
     const written = writeProvenRepoFile(resolved.identity, completed.content);
     if (!written.ok) return fileError(displayPath);
     const cleanupFailure = scratch?.consume() ?? null;
@@ -1001,6 +1012,7 @@ export async function run(
     const positional = (parsed._ as string[]).filter((value) => value !== 'sdd-log');
     replan = positional[1] === 'replan';
     if (
+      parsed.plan === undefined &&
       positional[0] &&
       !['authoring-complete', 'audit-receipt', 'review-receipt'].includes(positional[1] ?? '') &&
       MODES.includes(positional[1] as (typeof MODES)[number])

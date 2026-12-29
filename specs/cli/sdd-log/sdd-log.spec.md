@@ -48,7 +48,7 @@ SC3: `complete` дополнительно перечитывает ownership в
 **Key properties:**
 
 - Append-only event modes — `findSectionBounds` находит close-маркер, новые события вставляются перед ним; прошлые event-строки не меняются. `close` — отдельный структурный переход: заменяет подготовленный Round-close skeleton, а для динамически открытого Round добавляет блок ровно один раз
-- Atomic phase close — `complete` сначала валидирует все предусловия в памяти и только затем одной записью меняет три CLI-owned точки текущей фазы
+- Atomic phase close — `complete --plan` проверяет те же условия без записи, блокировки и расходования файла. При записи проверяет всё заново. `complete` сначала валидирует все предусловия в памяти и только затем одной записью меняет три CLI-owned точки текущей фазы
 - Evidence before completion — без current PASS Verify attempt или historical `SDD_PHASE_RECEIPT:<PhaseID>` завершение отклоняется без изменения файла
 - Post-completion freshness — CLI-owned DONE/Handoff/overview/Meta transitions не self-stale attempt; любой последующий source/plan/rule drift либо latest non-PASS блокирует dependency dispatch/check/close
 - No fabricated DONE — `<…>`-плейсхолдер в контенте → отказ (exit 2); это audit-BLOCKER в ручном режиме
