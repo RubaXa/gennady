@@ -101,9 +101,23 @@ verify:
   assert.match(verify(), /0 checks started/);
   assert.equal(readFileSync(join(root, '.git/swift'), 'utf8'), 's');
   assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'x');
+  // Same tree as the tested topic tip but a different base cannot inherit the receipt.
+  git('switch', '-q', 'main');
+  git('merge', '--no-ff', '-qm', 'two topic commits', 'task');
+  assert.doesNotMatch(verify(), /0 checks started/);
+  assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'xx');
+  git('switch', '-qc', 'panel-only');
+  write('tray-app/Sources/Panel.swift', '// next');
+  git('add', '.');
+  git('commit', '-qm', 'single checked topic');
+  git('switch', '-q', 'main');
+  git('merge', '--no-ff', '-qm', 'unchanged base and tree', 'panel-only');
+  assert.match(verify(), /0 checks started/);
+  assert.equal(readFileSync(join(root, '.git/swift'), 'utf8'), 'ss');
+  assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'xx');
   write('tray-app/Sources/Panel.swift', '// UI changed');
   write('lib.rs', '// mixed');
   write('bad', 'invalid');
   assert.throws(verify);
-  assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'xx');
+  assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'xxx');
 });

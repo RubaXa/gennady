@@ -227,10 +227,19 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     ].sort();
     if (request.phase === 'ready') {
       if (!files.length && !staged) {
-        const [parent, tree] = git(root, ['show', '-s', '--format=%P%n%T', 'HEAD'])
+        const [parents, tree] = git(root, ['show', '-s', '--format=%P%n%T', 'HEAD'])
           .trim()
           .split('\n');
-        if (parent && tree && !parent.includes(' ')) {
+        // A server may wrap one verified topic commit in a merge without changing
+        // its tree or base. Never infer equivalence from the result tree alone.
+        const [parent, topic, third] = parents?.split(' ') ?? [];
+        if (
+          parent &&
+          tree &&
+          !third &&
+          (!topic ||
+            git(root, ['show', '-s', '--format=%P%n%T', topic]).trim() === parent + '\n' + tree)
+        ) {
           committed = { parent, tree };
           if (
             [
