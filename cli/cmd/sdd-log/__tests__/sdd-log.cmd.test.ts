@@ -17,7 +17,11 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import {
+  groupReceiptShapeIssue,
+  parseGroupReceipts,
+} from '../../../../shared/sdd/group-receipt.ts';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cleanTestChildEnv, runCli } from '../../../__tests__/tool-behavior/run-cli.ts';
 import { DEVIATION_VERDICT_FILES } from '../../../../ai/flow-eval/fixtures/deviation-verdict.ts';
 import { readScratchPayloadFile } from '../../../../shared/common/scratch-payload-file.ts';
@@ -180,6 +184,71 @@ describe('SddLogCommand', () => {
     for (const id of ['P1', 'P2'])
       writeFileSync(join(dir, `src/${id}.ts`), '// @spec: DEMO\nexport {};\n');
     writeFileSync(ticket, BASE, 'utf-8');
+  });
+
+  it('preserves an independent risk verdict and rejects altered or stale conclusions', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reviewer-'));
+    mkdirSync(join(dir, 'specs/core'), { recursive: true });
+    writeFileSync(
+      join(dir, 'specs/core/core.spec.md'),
+      '# Core\n<!--SECTION:SPEC_ID-->\nCORE\n<!--/SECTION:SPEC_ID-->\n<!--SECTION:SCOPE_TYPE-->\nproduct\n<!--/SECTION:SCOPE_TYPE-->\n'
+    );
+    for (const id of ['a', 'b'])
+      writeFileSync(
+        join(dir, 'specs/core/core.task.CORE-' + id + '.md'),
+        BASE.replace('cli-foo', 'CORE-' + id).replace('[~] IN_PROGRESS', '[x] DONE')
+      );
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
+    const config = join(dir, 'gennady.yaml');
+    const file = '.claude/tmp/conclusion.json';
+    mkdirSync(join(dir, '.claude/tmp'), { recursive: true });
+    const record = (...a: string[]) =>
+      mod.run(argv('specs/core/core.task.CORE-a.md', 'audit-receipt', ...a), CLOCK, dir);
+    const original = process.cwd();
+    try {
+      process.chdir(dir);
+      git('init', '-q');
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.org',
+        'commit',
+        '--allow-empty',
+        '-qm',
+        'base'
+      );
+      const head = git('rev-parse', 'HEAD');
+      writeFileSync(config, 'delivery:\n  receiptSources: true\n');
+      assert.equal((await record('PASS')).ok, false);
+      const group = 'specs/core/core.spec.md';
+      for (const data of [
+        ['review', group, head],
+        ['audit', group, 'wrong'],
+        ['audit', 'other', head],
+      ]) {
+        writeFileSync(join(dir, file), JSON.stringify([...data, 'PASS']));
+        assert.equal((await record('--content-file', file)).ok, false);
+      }
+      const conclusion = JSON.stringify(['audit', group, head, 'PASS_RISK']);
+      writeFileSync(join(dir, file), conclusion);
+      assert.equal((await record('PASS', '--content-file', file)).ok, false);
+      const result = await record('--content-file', file);
+      assert.equal(result.ok, true, JSON.stringify(result));
+      const saved = parseGroupReceipts(readFileSync(join(dir, group), 'utf8'), 'audit');
+      assert.ok(saved.ok);
+      const receipt = saved.receipts[0]!;
+      assert.equal(receipt.verdict, 'PASS_RISK');
+      assert.equal(receipt.conclusion, conclusion);
+      assert.throws(() => readFileSync(join(dir, file)), /ENOENT/);
+      assert.match(
+        groupReceiptShapeIssue({ ...receipt, verdict: 'PASS' }, 'audit') ?? '',
+        /differs/
+      );
+    } finally {
+      process.chdir(original);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('records a decision through the real CLI and survives fresh-process retry and operator verdict', () => {

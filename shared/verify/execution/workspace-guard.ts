@@ -1227,6 +1227,34 @@ function recoverStaleLock(input: {
   readonly stagedPreflight: boolean;
   readonly sharedWorkspace: boolean;
 }): StaleLockRecovery {
+  // The canonical path briefly disappears during claim publication. Serialize only
+  // recovery on the stable worktree Git directory, never on the replaceable lock inode.
+  if (
+    !fs.existsSync(input.lockPath) &&
+    !recoveryClaims(input.lockPath).length &&
+    !fs.existsSync(input.lockPath)
+  )
+    return { kind: 'recovered' };
+  if (!['darwin', 'linux'].includes(process.platform) || !fs.existsSync('/usr/bin/perl'))
+    return recoverClaim(input);
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(path.dirname(input.lockPath), 'r');
+    execFileSync('/usr/bin/perl', ['-T', '-e', 'flock(STDIN, 6) or exit 1'], {
+      stdio: [descriptor, 'ignore', 'pipe'],
+    });
+  } catch {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    return { kind: 'busy' };
+  }
+  try {
+    return recoverClaim(input);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+function recoverClaim(input: Parameters<typeof recoverStaleLock>[0]): StaleLockRecovery {
   const gitDirectory = path.dirname(input.lockPath);
   const displayLock = displayLockAreaPath(gitDirectory, input.lockPath);
   const claims = recoveryClaims(input.lockPath);

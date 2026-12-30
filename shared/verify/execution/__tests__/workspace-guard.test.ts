@@ -1928,6 +1928,38 @@ describe('WorkspaceGuard checkpoint and write policy', () => {
     });
   });
 
+  it('preserves the published claim when another recovery owns the directory lock', async () => {
+    if (!['darwin', 'linux'].includes(process.platform) || !fs.existsSync('/usr/bin/perl')) return;
+    const root = createRepo();
+    try {
+      await crashGuardProcess(root, false);
+      const before = fs.readFileSync(lockPath(root));
+      const fd = fs.openSync(path.dirname(lockPath(root)), 'r');
+      try {
+        execFileSync('/usr/bin/perl', ['-T', '-e', 'flock(STDIN, 6) or exit 1'], {
+          stdio: [fd, 'ignore', 'pipe'],
+        });
+        const { child, result } = await acquireChild(root);
+        try {
+          assert.equal(result.kind, 'error');
+          assert.equal(result.code, 'VERIFY_WORKSPACE_LOCKED');
+          assert.deepEqual(fs.readFileSync(lockPath(root)), before);
+        } finally {
+          child.kill('SIGKILL');
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+      const { child, result } = await acquireChild(root);
+      try {
+        assert.equal(result.kind, 'guard');
+      } finally {
+        child.kill('SIGKILL');
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('serializes two concurrent recoveries of one stale lock to exactly one owner', async () => {
     const root = createRepo();
     try {
