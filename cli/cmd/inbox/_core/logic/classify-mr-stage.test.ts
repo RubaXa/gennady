@@ -9,6 +9,7 @@ import {
   flattenNotes,
   buildWorkPacket,
   lastNoteAuthor,
+  isServiceAccount,
 } from './classify-mr-stage.logic.ts';
 
 const note = (login: string, at: string, system = false, body = '') => ({
@@ -41,6 +42,26 @@ describe('classifyMrStage', () => {
   it('mentioned with an unanswered note from others → reply_needed', () => {
     const notes = [note('alice', '2026-06-02')];
     assert.strictEqual(classifyMrStage(notes, ME, 'mentioned'), 'reply_needed');
+  });
+
+  it('service/bot notes are ignored for stage, open notes and last author', () => {
+    const bot = note('svc-glp-securitygate', '2026-06-02', false, 'scan passed');
+    const notes = [bot];
+    assert.strictEqual(isServiceAccount('svc-glp-securitygate'), true);
+    assert.strictEqual(isServiceAccount('project_1_bot_abc'), true);
+    assert.strictEqual(isServiceAccount('alice'), false);
+    assert.strictEqual(classifyMrStage(notes, ME, 'reviewer'), 'review_needed');
+    const packet = buildWorkPacket(notes, ME, 'reviewer');
+    assert.strictEqual(packet.stage, 'review_needed');
+    assert.strictEqual(packet.openNotes.length, 0);
+    assert.strictEqual(lastNoteAuthor(notes), '');
+  });
+
+  it('forceReview forces review_needed for any role', () => {
+    const notes = [note('me', '2026-06-03')];
+    assert.strictEqual(classifyMrStage(notes, ME, 'reviewer', true), 'review_needed');
+    assert.strictEqual(classifyMrStage(notes, ME, 'author', true), 'review_needed');
+    assert.strictEqual(classifyMrStage(notes, ME, 'mentioned', true), 'review_needed');
   });
 
   it('I spoke last → awaiting_reply', () => {

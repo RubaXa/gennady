@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveStateDir, mrReportsDir } from '../inbox/_core/logic/state-paths.logic.ts';
-import { findStopWords } from '../../../shared/prompt-lint/stop-words.ts';
+import { findStopWords, STOP_WORDS } from '../../../shared/prompt-lint/stop-words.ts';
 import { checkSpecMermaid } from '../../../shared/sdd/mermaid-check.ts';
 import {
   checkSpecPlantUml,
@@ -872,6 +872,55 @@ function readJiraRefs(dir: string): { keys: string[]; ambiguous: string[]; urls:
   }
 }
 
+/**
+ * @purpose Render compact MR metadata block injected at the top of the task context section.
+ * @param dir Per-MR report dir.
+ * @param ref MR reference.
+ * @param headSha Resolved MR head SHA.
+ * @param base Diff base SHA.
+ * @param worktreePath Local worktree path.
+ * @returns Markdown metadata lines (never contains FILL placeholders).
+ */
+function renderReviewContextMetadata(
+  dir: string,
+  ref: string,
+  headSha: string,
+  base: string,
+  worktreePath: string
+): string {
+  let webUrl = '';
+  let author = '';
+  let myRole = '';
+  let lastReviewedHeadSha = '';
+  const contextPath = join(dir, 'context.json');
+  if (existsSync(contextPath)) {
+    try {
+      const ctx = JSON.parse(readFileSync(contextPath, 'utf8')) as {
+        webUrl?: string;
+        author?: string;
+        myRole?: string;
+        lastReviewedHeadSha?: string | null;
+      };
+      webUrl = ctx.webUrl ?? '';
+      author = ctx.author ?? '';
+      myRole = ctx.myRole ?? '';
+      lastReviewedHeadSha = ctx.lastReviewedHeadSha ?? '';
+    } catch {
+      /* context.json is optional metadata */
+    }
+  }
+  const lines = [
+    '**Метаданные ревью:**',
+    `- **Worktree:** \`${worktreePath}\` · **Base:** \`${base}\` · **Head:** \`${headSha}\``,
+    `- **MR:** ${webUrl || ref} (\`${ref}\`)${author ? ` · автор \`${author}\`` : ''}${myRole ? ` · роль \`${myRole}\`` : ''}`,
+    `- **Отчёт:** \`${dir}\` · **Контекст:** \`${contextPath}\` · **Дискуссии:** \`${join(dir, 'discussions.json')}\``,
+    lastReviewedHeadSha
+      ? `- **Прошлое ревью:** \`${lastReviewedHeadSha}\``
+      : '- **Прошлое ревью:** нет (первый проход)',
+  ];
+  return lines.join('\n');
+}
+
 function renderTaskTemplate(
   ref: string,
   headSha: string,
@@ -883,7 +932,8 @@ function renderTaskTemplate(
   dynamicRequirements?: InjectedRequirement[],
   focusItems?: FocusItem[],
   jiraMarkdown?: string,
-  yagniMarkdown?: string
+  yagniMarkdown?: string,
+  initialStatus: 'scaffolded' | 'enriched' = 'scaffolded'
 ): string {
   const frontmatterLines = [
     '---',
@@ -892,7 +942,7 @@ function renderTaskTemplate(
     `track: ${track}`,
     files.length > 0 ? 'files:' : 'files: []',
     ...files.map((f) => `  - ${f}`),
-    'status: scaffolded',
+    `status: ${initialStatus}`,
     '---',
   ];
 
@@ -904,8 +954,8 @@ function renderTaskTemplate(
 
   const trackInstructions =
     track === 'spec'
-      ? 'Выполни этот трек первым по `specification-interrogation.directive.xml`. При отсутствии изменённых документов найди связанные спецификации и графы по целям MR и затронутым точкам входа.'
-      : 'Сначала прочитай заполненные `spec.task.md` (в этом каталоге) и `research.md` (в корне отчёта, `<reportsDir>/research.md`) — оба обязательны. Сопоставь свой вывод с его графом и свойствами системы. Если симптом может быть следствием причины в неизменённом узле — проследи цепочку вызовов/данных/механизма до владельца (path+symbol).';
+      ? 'Выполни этот трек первым по `specification-interrogation.directive.xml`. Контракт проверки и допустимые значения — `inbox-review-plan --schema`; не читай исходники CLI, заполняй секции по шаблону и исправляй по ошибкам `--validate`. При отсутствии изменённых документов найди связанные спецификации и графы по целям MR и затронутым точкам входа.'
+      : 'Сначала прочитай заполненные `spec.task.md` (в этом каталоге) и `research.md` (в корне отчёта, `<reportsDir>/research.md`) — оба обязательны. Сопоставь свой вывод с его графом и свойствами системы. Контракт проверки и допустимые значения — `inbox-review-plan --schema`; не читай исходники CLI, исправляй по ошибкам `--validate`. Если симптом может быть следствием причины в неизменённом узле — проследи цепочку вызовов/данных/механизма до владельца (path+symbol).';
   const testInstructions =
     track === 'verification' || track === 'review'
       ? '\nПроверь тесты или отсутствие покрытия по `test-interrogation.directive.xml`.\n'
@@ -1228,6 +1278,7 @@ export async function scaffoldReviewReports(
   const dynamicRequirements: Record<string, InjectedRequirement[]> = {};
 
   const focus = worktreePath ? await focusRankingForWorktree(base, worktreePath) : [];
+  const defaultStatus: 'scaffolded' | 'enriched' = worktreePath ? 'enriched' : 'scaffolded';
 
   // #region START_SCOPE_SIGNALS — Jira task refs + new entities with non-test consumer counts.
   const jiraRefs = readJiraRefs(dir);
@@ -1266,7 +1317,8 @@ export async function scaffoldReviewReports(
           fileStats
         );
         const context = await buildTrackContext(spec.track, scopedChangeset, base, worktreePath);
-        contextMarkdown = context.markdown;
+        const metadata = renderReviewContextMetadata(dir, ref, headSha, base, worktreePath);
+        contextMarkdown = `${metadata}\n\n${context.markdown}`;
         injectedEntities[spec.track] = context.injectedEntities;
         dynamicRequirements[spec.track] = context.dynamicRequirements;
       }
@@ -1289,7 +1341,8 @@ export async function scaffoldReviewReports(
             ? ''
             : renderYagniSection(
                 rankByYagniRisk(entityUsage.filter((e) => spec.files.includes(e.file)))
-              )
+              ),
+          contextMarkdown ? 'enriched' : 'scaffolded'
         )
       );
     }
@@ -1302,7 +1355,7 @@ export async function scaffoldReviewReports(
         0
       ),
       focus: spec.focus,
-      status: existingStatus ?? 'scaffolded',
+      status: existingStatus && existingStatus !== 'scaffolded' ? existingStatus : defaultStatus,
     });
   }
   // #endregion END_WRITE_TASK_FILES
@@ -2766,7 +2819,7 @@ function validateTaskFile(
   if (!status || !requiredStatuses.includes(status)) {
     errors.push({
       file: taskPath,
-      error: `invalid status: expected one of [${requiredStatuses.join(', ')}], got ${status ?? 'missing'}`,
+      error: `invalid status: expected one of [${requiredStatuses.join(', ')}], got ${status ?? 'missing'} — run --scaffold with --path (auto-enriched) or set status: enriched after filling ## Контекст; see --schema`,
     });
   }
 
@@ -4809,7 +4862,105 @@ function runState(dir: string): number {
 }
 
 /**
- * @purpose CLI entry for `inbox-review-plan`: dispatches --help / --scaffold / --validate / --quality / --state / default-plan modes off `process.argv`.
+ * @purpose Machine-readable contract of task/report gates for workers (no need to read CLI sources).
+ * @returns Compact schema of statuses, stages, sections, tables, allowed tokens and stop-words.
+ */
+function reviewPlanSchema(): Record<string, unknown> {
+  return {
+    statuses: {
+      scaffolded: 'черновик без авто-контекста; не проходит --stage enriched',
+      enriched: '## Контекст заполнен (авто при --scaffold --path); проходит --stage enriched',
+      filled: 'все обязательные секции трека заполнены; проходит --stage filled',
+    },
+    stages: {
+      enriched: {
+        acceptedStatuses: ['enriched', 'filled'],
+        requiredSections: ['Контекст'],
+        note: '--require-spec additionally requires spec.task.md sections',
+      },
+      filled: {
+        acceptedStatuses: ['filled'],
+        commonRequiredSections: [
+          'Контекст',
+          'Находки',
+          'Доказательства',
+          'Вердикт',
+          'Примеры',
+          'Точки обсуждения',
+          'Кандидаты',
+        ],
+        sectionsByTrack: {
+          spec: [
+            'Спецификация поведения',
+            'Граф сценариев',
+            'Свойства системы',
+            'Минимальное достаточное решение',
+            'Архитектурные принципы и переиспользуемое',
+            'Аудит спецификаций',
+          ],
+          architecture: [
+            'Дубли',
+            'Обоснование объёма',
+            'Соответствие архитектуре',
+            'Архитектурные тезисы',
+          ],
+          review: [
+            'Дубли',
+            'Обоснование объёма',
+            'Соответствие архитектуре',
+            'Архитектурные тезисы',
+            'Достижимость тестов',
+            'Почему тесты не поймали',
+            'Удалённые и изменённые тесты',
+          ],
+          verification: [
+            'Достижимость тестов',
+            'Почему тесты не поймали',
+            'Удалённые и изменённые тесты',
+          ],
+        },
+        examples: {
+          required: 'реальный code fence + file.ext:line, либо "n/a — <причина>"',
+          specGraph: 'закрытый ```mermaid блок в разделе «Граф сценариев»',
+        },
+      },
+    },
+    tables: {
+      candidates: CANDIDATES_COLUMNS,
+      discussionPoints: DISCUSSION_POINTS_COLUMNS,
+      conformance: CONFORMANCE_COLUMNS,
+      gap: GAP_COLUMNS,
+      reachability: REACHABILITY_COLUMNS,
+      removedTests: REMOVED_TESTS_COLUMNS,
+      researchTopics: RESEARCH_TOPICS_COLUMNS,
+    },
+    allowed: {
+      kinds: [...VALID_KINDS],
+      axes: [...VALID_AXES],
+      triage: [...VALID_TRIAGE],
+      proof: [...VALID_PROOF],
+      severity: [...VALID_SEVERITY],
+      conformance: [...VALID_CONFORMANCE],
+      gapVerdicts: [...VALID_GAP_VERDICTS],
+      entryClasses: [...VALID_ENTRY_CLASSES],
+      reachabilityVerdicts: [...VALID_REACHABILITY_VERDICTS],
+      testChangeVerdicts: [...VALID_TEST_CHANGE_VERDICTS],
+      testChangeApprovals: [...VALID_TEST_CHANGE_APPROVALS],
+      discussionPointTypes: [...VALID_DISCUSSION_POINT_TYPES],
+      discussionPointStatuses: [...VALID_DISCUSSION_POINT_STATUSES],
+      researchDecisions: [...VALID_RESEARCH_DECISIONS],
+      schemeTokens: [...VALID_SCHEME_TOKENS],
+    },
+    stopWords: STOP_WORDS.map((item) => ({
+      pattern: item.re.source,
+      why: item.why,
+      use: item.use,
+    })),
+  };
+}
+
+/**
+ * @purpose CLI entry for `inbox-review-plan`: dispatches --help / --schema / --scaffold / --validate / --quality / --state / default-plan modes off `process.argv`.
  * @returns Process exit code — 0 on success, non-zero on argument, worktree, or validation errors.
  */
 export async function run(): Promise<number> {
@@ -4842,8 +4993,12 @@ export async function run(): Promise<number> {
     console.info('  ' + b('Флаги:'));
     console.info('    --path <worktree>   Путь к git worktree (из ответа inbox-context)');
     console.info('    --base <sha>        Базовый SHA для git diff (из ответа inbox-context)');
+    console.info('    npx tsx ~/Developer/gennady/cli/gennady.ts inbox-review-plan --schema');
     console.info(
       '    --scaffold          Материализовать PLAN.md + tasks/*.task.md + README.md + HISTORY.md'
+    );
+    console.info(
+      '                        с --path tasks сразу enriched (контекст + метаданные из context.json)'
     );
     console.info('    --ref <ref>         MR-референс group/project!iid (требуется с --scaffold)');
     console.info(
@@ -4864,6 +5019,9 @@ export async function run(): Promise<number> {
     );
     console.info(
       '    --state-dir <dir>   Корень состояния, default ~/.gennady — только с --scaffold'
+    );
+    console.info(
+      '    --schema            JSON-контракт гейтов: статусы, секции, таблицы, словари, стоп-слова'
     );
     console.info('    --help              Этот текст');
     console.info('');
@@ -4897,6 +5055,10 @@ export async function run(): Promise<number> {
     return 0;
   }
 
+  if (hasFlag(argv, '--schema')) {
+    console.info(JSON.stringify(reviewPlanSchema(), null, 2));
+    return 0;
+  }
   const descriptionPath = getFlagValue(argv, '--validate-description');
   if (descriptionPath) {
     const result = await validateDescriptionsFile(descriptionPath);

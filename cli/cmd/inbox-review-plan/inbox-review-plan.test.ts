@@ -345,6 +345,17 @@ describe('inbox-review-plan', () => {
     assert.ok(r.stdout.includes('--base'));
   });
 
+  it('--schema prints machine-readable gate contract', () => {
+    const r = runPlan(['--schema']);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const schema = JSON.parse(r.stdout.trim());
+    assert.ok(schema.statuses.enriched);
+    assert.ok(schema.stages.filled.commonRequiredSections.includes('Находки'));
+    assert.ok(schema.stages.filled.sectionsByTrack.spec.includes('Аудит спецификаций'));
+    assert.ok(schema.allowed.axes.includes('SPEC'));
+    assert.ok(Array.isArray(schema.stopWords) && schema.stopWords.length > 0);
+  });
+
   it('missing --path → INVALID_ARGS error', () => {
     const r = runPlan(['--base', 'HEAD~1']);
     assert.notStrictEqual(r.status, 0);
@@ -656,15 +667,19 @@ describe('inbox-review-plan --scaffold', () => {
       assert.ok(reviewTask, 'inline review blob present alongside docs');
 
       const content = readFileSync(reviewTask!, 'utf8');
-      assert.match(content, /status: scaffolded/);
+      assert.match(content, /status: enriched/);
       assert.match(content, /## Область[\s\S]*foo\.ts[\s\S]*\(\+1\/-1\)/);
+      assert.match(content, /\*\*Метаданные ревью:\*\*/);
+      assert.match(content, /\*\*Worktree:\*\*/);
       // --scaffold always passes worktreePath (TSK-134): ## Контекст is filled with real
       // buildTrackContext markdown (commits + hunks), the old FILL-placeholder is gone.
-      assert.match(content, /## Контекст\s*\n\s*\*\*Коммитов \(1\):\*\*/);
+      assert.match(content, /## Контекст[\s\S]*?\*\*Коммитов \(1\):\*\*/);
       assert.match(content, /### `foo\.ts`/);
       assert.ok(!/## Контекст[\s\S]*<!-- FILL: orchestrator/.test(content));
       assert.match(content, /## Находки\s*\n\s*<!-- FILL: agent/);
       assert.match(content, /## Вердикт\s*\n\s*<!-- FILL: agent/);
+      const enriched = runPlan(['--validate', dirname(result.plan), '--stage', 'enriched']);
+      assert.strictEqual(enriched.status, 0, enriched.stdout + enriched.stderr);
     } finally {
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
@@ -704,7 +719,7 @@ describe('inbox-review-plan --scaffold', () => {
 
       for (const taskPath of result.tasks) {
         const content = readFileSync(taskPath, 'utf8');
-        assert.match(content, /## Контекст\s*\n\s*\*\*Коммитов \(2\):\*\*/);
+        assert.match(content, /## Контекст[\s\S]*?\*\*Коммитов \(2\):\*\*/);
         assert.match(content, /```diff/);
       }
 
@@ -754,7 +769,7 @@ describe('inbox-review-plan --scaffold', () => {
       const taskPath = firstResult.tasks[0];
 
       const filledContent = readFileSync(taskPath, 'utf8').replace(
-        'status: scaffolded',
+        'status: enriched',
         'status: filled'
       );
       writeFileSync(taskPath, filledContent);
@@ -835,7 +850,7 @@ describe('inbox-review-plan --scaffold', () => {
       const taskPath = JSON.parse(first.stdout.trim()).tasks[0];
       writeFileSync(
         taskPath,
-        readFileSync(taskPath, 'utf8').replace('status: scaffolded', 'status: filled')
+        readFileSync(taskPath, 'utf8').replace('status: enriched', 'status: filled')
       );
 
       // Author pushes a new commit → new head → same flat dir, but a fresh visit.
@@ -845,7 +860,7 @@ describe('inbox-review-plan --scaffold', () => {
       const second = runPlan(args);
       assert.strictEqual(second.status, 0);
       const refreshed = readFileSync(taskPath, 'utf8');
-      assert.match(refreshed, /status: scaffolded/, 'new head must refresh the filled task');
+      assert.match(refreshed, /status: enriched/, 'new head must refresh the filled task');
     } finally {
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });

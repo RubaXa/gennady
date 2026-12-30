@@ -23,6 +23,22 @@ export type RawNote = {
 
 type RawDiscussion = { notes?: RawNote[] | null };
 
+const SERVICE_ACCOUNT_RE = /^(?:svc[-_.]|bot[-_.])|(?:^|[-_.])bot(?:[-_.]|$)|\[bot\]|securitygate/i;
+
+/**
+ * @purpose Detect service/bot accounts whose informational notes must not drive human stage/actions.
+ * @param [username] VCS note author username.
+ * @returns true for service/bot accounts (svc-prefixed, bot-like usernames, securitygate).
+ */
+export function isServiceAccount(username?: string | null): boolean {
+  if (!username) return false;
+  return SERVICE_ACCOUNT_RE.test(username.trim());
+}
+
+function humanNotes(notes: RawNote[]): RawNote[] {
+  return notes.filter((n) => !n.system && !isServiceAccount(n.author?.username));
+}
+
 /** @purpose One note the user still needs to respond to. */
 export type OpenNote = {
   /** @purpose Author username */
@@ -70,9 +86,9 @@ export function classifyMrStage(
   role: VcsActionableRole | null,
   forceReview = false
 ): MrStage {
-  if (forceReview && role === 'reviewer') return 'review_needed';
+  if (forceReview) return 'review_needed';
   const ts = (n: RawNote) => Date.parse(n.updated_at ?? n.created_at ?? '') || 0;
-  const real = notes.filter((n) => !n.system);
+  const real = humanNotes(notes);
   const mine = real.filter((n) => n.author?.username === myLogin);
   const others = real.filter((n) => n.author?.username && n.author.username !== myLogin);
 
@@ -109,7 +125,7 @@ export function classifyMrStage(
  */
 export function lastNoteAuthor(notes: RawNote[]): string {
   const ts = (n: RawNote) => Date.parse(n.updated_at ?? n.created_at ?? '') || 0;
-  const real = notes.filter((n) => !n.system && n.author?.username);
+  const real = humanNotes(notes).filter((n) => n.author?.username);
   if (real.length === 0) return '';
   return real.reduce((a, b) => (ts(b) >= ts(a) ? b : a)).author?.username ?? '';
 }
@@ -130,7 +146,7 @@ export function buildWorkPacket(
   forceReview = false
 ): WorkPacket {
   const ts = (n: RawNote) => Date.parse(n.updated_at ?? n.created_at ?? '') || 0;
-  const real = notes.filter((n) => !n.system);
+  const real = humanNotes(notes);
   const mine = real.filter((n) => n.author?.username === myLogin);
   const myLast = mine.length > 0 ? Math.max(...mine.map(ts)) : null;
 

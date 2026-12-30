@@ -122,7 +122,7 @@ describe('inbox-context result shape — flat format (AI-16)', () => {
     assert.ok(resultBlock.includes('newCommits,'), 'newCommits should be at root');
   });
 
-  it('reviewPlanRequired covers author self-review (AuthorMode = full pipeline, AI-29/AI-34)', () => {
+  it('reviewPlanRequired is always true when worktree is present (explicit URL always reviews)', () => {
     const resultBlock = CMD_SRC.slice(CMD_SRC.indexOf('const result:'));
     const routeBlock = CMD_SRC.slice(
       CMD_SRC.indexOf('const reviewPlanRequired'),
@@ -130,9 +130,27 @@ describe('inbox-context result shape — flat format (AI-16)', () => {
     );
     assert.ok(resultBlock.includes('reviewPlanRequired,'), 'reviewPlanRequired at root');
     assert.ok(
-      routeBlock.includes("myRole === 'author'"),
-      'author must require a review plan — same document pipeline as reviewer'
+      routeBlock.includes('const reviewPlanRequired = worktree !== null;'),
+      'explicit MR context with worktree must require a review plan regardless of stage/role'
     );
+  });
+
+  it('normalizes mentioned/unknown roles to reviewer; only explicit author/my-assigned MR is author', () => {
+    assert.ok(
+      CMD_SRC.includes("role === 'author' || fallbackRole === 'author' ? 'author' : 'reviewer'"),
+      'non-author fallback must be reviewer'
+    );
+    assert.ok(
+      CMD_SRC.includes("isMrAssignee || isMrAuthor ? 'author' : 'reviewer'"),
+      'fallbackRole must not produce mentioned'
+    );
+    assert.ok(!CMD_SRC.includes("'mentioned'"), 'inbox-context must not assign mentioned role');
+  });
+
+  it('passes absolute CLI command prefix and forceReview into route resolution', () => {
+    const routeCall = CMD_SRC.slice(CMD_SRC.indexOf('const route = resolveInboxRoute'));
+    assert.ok(routeCall.includes('forceReview,'), 'forceReview passed to route');
+    assert.ok(routeCall.includes('cliCommand: routeCliCommand()'), 'cli command prefix passed');
   });
 
   it('surfaces myApprovalReset + lastApprovedHeadSha (approval-reset detection, AI-38)', () => {

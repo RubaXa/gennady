@@ -4,9 +4,10 @@
 // @tasks: TSK-AI-16, TSK-93, TSK-95, TSK-91, TSK-94
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { style } from '../../../shared/common/style.ts';
 import {
   resolveStateDir,
@@ -58,6 +59,22 @@ function git(args: string[], cwd: string): string {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trim();
+}
+
+/**
+ * @purpose Build a shell-safe CLI prefix using the current node binary and local tsx loader.
+ * @invariant Avoids relying on npx/node being on the agent shell PATH.
+ * @returns Quoted node+tsx command prefix (falls back to npx when repo files are unavailable).
+ */
+function routeCliCommand(): string {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+  const cliEntry = join(repoRoot, 'cli', 'gennady.ts');
+  const tsxCli = join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  if (existsSync(tsxCli) && existsSync(cliEntry)) {
+    const quote = (value: string): string => `"${value.replace(/"/g, '\\"')}"`;
+    return `${quote(process.execPath)} ${quote(tsxCli)} ${quote(cliEntry)}`;
+  }
+  return 'npx tsx ~/Developer/gennady/cli/gennady.ts';
 }
 
 type FileChange = {
@@ -409,15 +426,10 @@ async function run(): Promise<number> {
     const myLogin: string = me.login;
 
     const isMrAuthor = mrAuthorLogin === myLogin;
-    const isMrReviewer = mrReviewerLogins.includes(myLogin);
     const isMrAssignee = mrAssigneeLogins.includes(myLogin);
-    const fallbackRole: VcsActionableRole = isMrAssignee
-      ? 'author'
-      : isMrAuthor && mrAssigneeLogins.length === 0
-        ? 'author'
-        : isMrReviewer || isMrAuthor
-          ? 'reviewer'
-          : 'mentioned';
+    const fallbackRole: VcsActionableRole = isMrAssignee || isMrAuthor ? 'author' : 'reviewer';
+    const normalizeRole = (role: VcsActionableRole | null): VcsActionableRole =>
+      role === 'author' || fallbackRole === 'author' ? 'author' : 'reviewer';
 
     let myRole: VcsActionableRole | null = null;
     let author = mrAuthorLogin;
@@ -429,7 +441,7 @@ async function run(): Promise<number> {
       const items = await inboxClient.Inbox.getActionable({ iid });
       const mrItem = items.find((m) => m.project === project && m.iid === iid);
       if (mrItem) {
-        myRole = mrItem.role;
+        myRole = normalizeRole(mrItem.role ?? fallbackRole);
         author = mrItem.author || author;
         reviewers = mrItem.reviewers.length > 0 ? mrItem.reviewers : reviewers;
         description = mrItem.description || description;
@@ -588,12 +600,7 @@ async function run(): Promise<number> {
       discussions: join(reportDir, 'discussions.json'),
       research: join(reportDir, 'research.md'),
     };
-    const reviewPlanRequired =
-      worktree !== null &&
-      (stage === 'review_needed' ||
-        (stage === null && myRole === 'reviewer') ||
-        myRole === 'author' ||
-        headChanged?.kind === 'fast_forward');
+    const reviewPlanRequired = worktree !== null;
     const route = resolveInboxRoute({
       myRole,
       stage,
@@ -604,6 +611,8 @@ async function run(): Promise<number> {
       worktreeBase: worktree?.base,
       webUrl,
       ref: fullRef,
+      forceReview,
+      cliCommand: routeCliCommand(),
     });
 
     const result: Record<string, unknown> = {

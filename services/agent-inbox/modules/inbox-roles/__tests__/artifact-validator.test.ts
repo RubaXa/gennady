@@ -531,7 +531,7 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
       const docsPath = scaffold.tasks.find((t) => t.endsWith('spec.task.md'));
       assert.ok(docsPath, 'spec.task.md must be scaffolded first');
       const docsFilled = readFileSync(docsPath!, 'utf8')
-        .replace('status: scaffolded', 'status: filled')
+        .replace('status: enriched', 'status: filled')
         .replace(
           /## Спецификация поведения\n\n<!-- FILL: agent -->/,
           '## Спецификация поведения\n\nВызывающий код получает realFn.'
@@ -588,7 +588,7 @@ describe('ArtifactValidator — injection-coverage grounding (TSK-137, D-86 over
         '| C1 | `does-not-exist.ts` | 2 | Обработка ошибок не покрыта | NAT | new-line-comment | minor | point-fix | — | proven | src.ts:2 | defect-path |';
 
       const filled = scaffolded
-        .replace('status: scaffolded', 'status: filled')
+        .replace('status: enriched', 'status: filled')
         .replace(
           /## Находки\n\n<!-- FILL: agent[^\n]*-->\n\n## Доказательства\n\n<!-- FILL: agent[\s\S]*?-->/,
           '## Находки\n\nВ файле `src.ts` обнаружена находка по символу realFn.\n\n## Доказательства\n\n[C1] — proven: `src.ts:2` → симптом; контрпроверка: guard не найден.\n\n```mermaid\nflowchart LR\n  A --> B\n```'
