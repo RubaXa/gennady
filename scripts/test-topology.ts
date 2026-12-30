@@ -696,7 +696,12 @@ function runNodeTestBatch(
       env: {
         ...createTestEnvironment(),
         ...(!options.coverage && options.cliBundle
-          ? { [TEST_CLI_BUNDLE_ENV]: options.cliBundle.manifestPath }
+          ? {
+              [TEST_CLI_BUNDLE_ENV]: options.cliBundle.manifestPath,
+              ...(options.cliBundle.integrationPath
+                ? { PATH: options.cliBundle.integrationPath }
+                : {}),
+            }
           : {}),
       },
     });

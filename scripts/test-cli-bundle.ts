@@ -4,6 +4,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  existsSync,
   lstatSync,
   mkdtempSync,
   readFileSync,
@@ -35,6 +36,7 @@ const SOURCE_EXCLUDED = new Set(['__tests__', 'node_modules', 'dist', 'coverage'
 export type TestCliBundle = {
   root: string;
   manifestPath: string;
+  integrationPath?: string;
   sourceDigest: string;
   outputDigest: string;
 };
@@ -150,6 +152,7 @@ export function prepareTestCliBundle(
     const capability = Object.freeze({
       root,
       manifestPath,
+      integrationPath: integrationGitPath(options.env),
       sourceDigest: before,
       outputDigest: outputs,
     });
@@ -223,4 +226,57 @@ export function readTestCliBundleEntry(
     validatedOutputs.add(identity);
   }
   return entry;
+}
+
+/**
+ * @purpose Resolve Apple's Git launcher once per integration run. Keep the selected Git,
+ *   its helpers and templates together. Custom developer tools and PATH overrides win.
+ * @param env Sanitized test environment.
+ * @returns Original search path on ambiguous selection or unsupported hosts.
+ */
+export function integrationGitPath(env: NodeJS.ProcessEnv): string | undefined {
+  const original = env.PATH;
+  if (
+    process.platform !== 'darwin' ||
+    !original ||
+    env.DEVELOPER_DIR !== undefined ||
+    env.SDKROOT !== undefined ||
+    env.TOOLCHAINS !== undefined
+  )
+    return original;
+  const entries = original.split(':');
+  const index = entries.indexOf('/usr/bin');
+  if (
+    index < 0 ||
+    entries.slice(0, index).some((dir) => !dir.startsWith('/') || existsSync(join(dir, 'git')))
+  )
+    return original;
+  // Git sets GIT_EXEC_PATH inside hooks. Probe the launcher's own selection without
+  // the override and accelerate only if both identify the same helper directory.
+  const probeEnv = { ...env };
+  delete probeEnv.GIT_EXEC_PATH;
+  const probe = (file: string, arg: string) => {
+    const result = spawnSync(file, [arg], { env: probeEnv, encoding: 'utf8', timeout: 3000 });
+    return result.status === 0 ? result.stdout.trim() : '';
+  };
+  const core = probe('/usr/bin/git', '--exec-path');
+  if (
+    ![
+      '/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core',
+      '/Library/Developer/CommandLineTools/usr/libexec/git-core',
+    ].includes(core)
+  )
+    return original;
+  if (env.GIT_EXEC_PATH !== undefined && env.GIT_EXEC_PATH !== core) return original;
+  const git = join(core, 'git');
+  try {
+    if (realpathSync(git) !== resolve(core, '../../bin/git') || probe(git, '--exec-path') !== core)
+      return original;
+    const version = probe('/usr/bin/git', '--version');
+    if (!version || probe(git, '--version') !== version) return original;
+  } catch {
+    return original;
+  }
+  entries.splice(index, 0, core);
+  return entries.join(':');
 }

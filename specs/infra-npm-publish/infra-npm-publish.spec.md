@@ -100,7 +100,7 @@ source-path or tsconfig-path fallback.
 
 Acceptance uses a real isolated build → local npm pack → offline npm install of the exact manifest
 → plain Node cold imports and a strict NodeNext consumer (`skipLibCheck: false`, no source paths or
-tsx loader). The fixture provides physical copies of the installed locked runtime dependency
+tsx loader). On hosts with more than two available CPUs, the fixture prepares runtime archives alongside the isolated build. Both must succeed before packing. The fixture provides physical copies of the installed locked runtime dependency
 closure, local file resolutions and explicit Node/undici types; it matches existing
 `legacy-peer-deps=true`. It is not a fresh registry/native-build readiness proof. No provider scan,
 agent process, network or publication is authorized. Every traversed JS/declaration relative target

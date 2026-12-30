@@ -3,7 +3,8 @@
 // @consumers: deterministic package regression suite
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   cpSync,
@@ -18,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { isBuiltin, createRequire } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import ts from 'typescript';
@@ -74,16 +75,11 @@ const context = {
   files: new Set<string>(),
 };
 
-function run(
-  command: string,
-  args: string[],
-  cwd: string,
-  overrides: NodeJS.ProcessEnv = {}
-): string {
+function commandOptions(cwd: string, overrides: NodeJS.ProcessEnv = {}) {
   const { fixture } = context;
-  const result = spawnSync(command, args, {
+  return {
     cwd,
-    encoding: 'utf8',
+    encoding: 'utf8' as const,
     timeout: 180_000,
     maxBuffer: 16 * 1024 * 1024,
     env: {
@@ -99,7 +95,16 @@ function run(
       npm_config_offline: 'true',
       ...overrides,
     },
-  });
+  };
+}
+
+function run(
+  command: string,
+  args: string[],
+  cwd: string,
+  overrides: NodeJS.ProcessEnv = {}
+): string {
+  const result = spawnSync(command, args, commandOptions(cwd, overrides));
   assert.equal(
     result.status,
     0,
@@ -237,8 +242,43 @@ it('only reuses physical npm archives matching the lockfile integrity', () => {
   }
 });
 
+function prepareRuntime(fixture: string): Record<string, unknown> {
+  // Reuse verified package bytes if available. Never require the caller's npm cache.
+  const cache = process.env.npm_config_cache || join(homedir(), '.npm');
+  const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')) as {
+    packages: Record<string, { dev?: boolean; optional?: boolean; integrity?: string }>;
+  };
+  const runtimePackages: Record<string, unknown> = {};
+  for (const [path, info] of Object.entries(lock.packages)) {
+    if (
+      !path.startsWith('node_modules/') ||
+      info.dev ||
+      info.optional ||
+      !existsSync(join(ROOT, path))
+    )
+      continue;
+    const archiveRoot = join(fixture, 'runtime', String(Object.keys(runtimePackages).length));
+    const localSource = join(archiveRoot, 'package');
+    mkdirSync(archiveRoot, { recursive: true });
+    const archive = join(archiveRoot, 'installed.tgz');
+    const packed = lockedArchive(cache, info.integrity);
+    if (packed) {
+      writeFileSync(archive, packed);
+      runtimePackages[path] = { ...info, resolved: `file:${archive}` };
+      continue;
+    }
+    cpSync(join(ROOT, path), localSource, { recursive: true, dereference: true });
+    // A directory file: dependency triggers npm's prepare lifecycle even with ignore-scripts
+    // on some npm versions. Installed registry packages lack those development-only sources.
+    // Rewrap the already-installed bytes as a registry-like tarball, not a source dependency.
+    run('tar', ['-czf', archive, '-C', archiveRoot, 'package'], fixture);
+    runtimePackages[path] = { ...info, resolved: `file:${archive}`, integrity: undefined };
+  }
+  return runtimePackages;
+}
+
 describe('declared local package exports (R3)', () => {
-  before(() => {
+  before(async () => {
     context.fixture = mkdtempSync(join(tmpdir(), 'gennady-declared-exports-'));
     const { fixture } = context;
     const build = (context.build = join(fixture, 'build'));
@@ -272,43 +312,21 @@ describe('declared local package exports (R3)', () => {
       });
     }
     symlinkSync(realpathSync(join(ROOT, 'node_modules')), join(build, 'node_modules'), 'dir');
-    run('npm', ['run', 'build:publish'], build);
+    // The runtime archives use the locked dependency tree, never files in build/dist.
+    // Always join the compiler before a failure can release the fixture.
+    const compile = promisify(execFile)('npm', ['run', 'build:publish'], commandOptions(build));
+    if (availableParallelism() <= 2) await compile;
+    let runtimePackages;
+    try {
+      runtimePackages = prepareRuntime(fixture);
+    } finally {
+      await compile;
+    }
     const [pack] = JSON.parse(
       run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', fixture], build)
     ) as Array<{ filename: string; files: Array<{ path: string }> }>;
     context.files = new Set(pack.files.map(({ path }) => path));
 
-    // Reuse verified package bytes if available. Never require the caller's npm cache.
-    const cache = process.env.npm_config_cache || join(homedir(), '.npm');
-    const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')) as {
-      packages: Record<string, { dev?: boolean; optional?: boolean; integrity?: string }>;
-    };
-    const runtimePackages: Record<string, unknown> = {};
-    for (const [path, info] of Object.entries(lock.packages)) {
-      if (
-        !path.startsWith('node_modules/') ||
-        info.dev ||
-        info.optional ||
-        !existsSync(join(ROOT, path))
-      )
-        continue;
-      const archiveRoot = join(fixture, 'runtime', String(Object.keys(runtimePackages).length));
-      const localSource = join(archiveRoot, 'package');
-      mkdirSync(archiveRoot, { recursive: true });
-      const archive = join(archiveRoot, 'installed.tgz');
-      const packed = lockedArchive(cache, info.integrity);
-      if (packed) {
-        writeFileSync(archive, packed);
-        runtimePackages[path] = { ...info, resolved: `file:${archive}` };
-        continue;
-      }
-      cpSync(join(ROOT, path), localSource, { recursive: true, dereference: true });
-      // A directory file: dependency triggers npm's prepare lifecycle even with ignore-scripts
-      // on some npm versions. Installed registry packages lack those development-only sources.
-      // Rewrap the already-installed bytes as a registry-like tarball, not a source dependency.
-      run('tar', ['-czf', archive, '-C', archiveRoot, 'package'], fixture);
-      runtimePackages[path] = { ...info, resolved: `file:${archive}`, integrity: undefined };
-    }
     const dependency = `file:${join(fixture, pack.filename)}`;
     const original = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const consumerPackage = {

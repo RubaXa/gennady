@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { availableParallelism, tmpdir } from 'node:os';
+import { integrationGitPath } from '../../../scripts/test-cli-bundle.ts';
 import { testWorkerBudget } from '../../../scripts/test-topology.ts';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -1206,4 +1207,32 @@ describe('fresh black-box CLI provenance', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+it('keeps custom Git selections and preserves the system Git identity for integration workers', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'git-selection-'));
+  try {
+    writeFileSync(join(fixture, 'git'), 'custom');
+    for (const env of [
+      { PATH: fixture + ':/usr/bin' },
+      { PATH: 'bin:/usr/bin' },
+      { PATH: '/bin' },
+      { PATH: '/usr/bin', DEVELOPER_DIR: fixture },
+      { PATH: '/usr/bin', GIT_EXEC_PATH: fixture },
+    ])
+      assert.equal(integrationGitPath(env), env.PATH);
+    if (process.platform !== 'darwin') return;
+    const env = { ...process.env, PATH: '/usr/bin:/bin' };
+    const selected = { ...env, PATH: integrationGitPath(env) };
+    const core = spawnSync('git', ['--exec-path'], { env, encoding: 'utf8' }).stdout.trim();
+    assert.equal(integrationGitPath({ ...env, GIT_EXEC_PATH: core }), selected.PATH);
+    for (const arg of ['--version', '--exec-path']) {
+      const old = spawnSync('git', [arg], { env, encoding: 'utf8' });
+      const current = spawnSync('git', [arg], { env: selected, encoding: 'utf8' });
+      assert.equal(current.status, 0);
+      assert.equal(current.stdout, old.stdout);
+    }
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });
