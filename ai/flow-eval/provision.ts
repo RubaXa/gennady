@@ -371,9 +371,10 @@ func TestSlugifyBasic(t *testing.T) {
 `;
 
 function canonicalGoModule(): string {
-  return canonicalModule('golang-slugify', 'GSL', 'core', 'slugify', 'slugify.go')
-    .replaceAll('node-test', 'baseline-testing')
-    .replace('slugify.go\n```', 'slugify.go\nslugify_test.go\n```');
+  return canonicalModule('golang-slugify', 'GSL', 'core', 'slugify', 'slugify.go').replaceAll(
+    'node-test',
+    'baseline-testing'
+  );
 }
 
 function canonicalGoTask(): string {

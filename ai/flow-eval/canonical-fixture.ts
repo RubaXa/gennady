@@ -161,15 +161,16 @@ export function canonicalModule(
     'PUBLIC_OPTIONS',
     `## Public Options & Policies\nBehavior is fixed by the approved contract; the fixture exposes no runtime options.\n\n<details>\n<summary>Options and policies</summary>\n\n- No configurable options.\n\n</details>`
   );
+  const testFile = sourceFile.replace(/\.ts$/, '.test.ts').replace(/\.go$/, '_test.go');
   document = replaceSection(
     document,
     'FILE_STRUCTURE',
-    `## File Structure\n\`\`\`text\n${module}/${module}.spec.md\n${sourceFile}\n\`\`\`\n\n**File Mapping:**\n- \`${sourceFile}\`: rule implementation`
+    `## File Structure\n\`\`\`text\n${module}/${module}.spec.md\n${sourceFile}\n${testFile}\n\`\`\`\n\n**File Mapping:**\n- \`${sourceFile}\`: rule implementation\n- \`${testFile}\`: contract tests`
   );
   document = replaceSection(
     document,
     'HANDOFF',
-    `## Handoff to Tasks\n- **Implementation files to be created:** ${sourceFile}\n- **Test files to be created:** ${sourceFile.replace(/\.ts$/, '.test.ts')}\n- **Stack dependencies:**\n  - Language: \`typescript\`\n  - Test framework: \`node-test\`\n- **Module Rules Additions:** None\n- **Open risks & validation needs:** none`
+    `## Handoff to Tasks\n- **Implementation files to be created:** ${sourceFile}\n- **Test files to be created:** ${testFile}\n- **Stack dependencies:**\n  - Language: \`typescript\`\n  - Test framework: \`node-test\`\n- **Module Rules Additions:** None\n- **Open risks & validation needs:** none`
   );
   document = replaceSection(
     document,
