@@ -508,9 +508,11 @@ goes back to the verification track before handoff. IDs are permanent (a closed 
 
   <ChatOutput id="IX_ChatOutput">
     The author chat output is the SAME canonical report as reviewer mode — `arch-interrogation`
-    `OutputFormat` + `golden-chat-output.example.md` (header, change map, C4, behaviour, scenarios,
-    API/DX examples, entities, relationships/risks, verdicts, candidates, threads, checks, diagrams
-    in the probed chat medium). Do NOT replace it with a short digest. The ONLY difference is the
+    `OutputFormat` + `golden-chat-output.example.md` (header, change map, C4 L1–L4, behaviour,
+    scenarios, API/DX examples, entities, relationships/risks, verdicts, candidates, threads, checks,
+    diagrams in the probed chat medium). **Visual-first, text-last:** diagrams and compact tables
+    carry the report; text is captions/labels/one-line verdicts/minimal reproduction, never a wall
+    of prose. Do NOT replace it with a short digest. The ONLY difference is the
     finalization block appended AFTER the report: the copyable review-results block below + the
     artifact paths + the author-variant Actions Ask (after Discussion). On later rounds start the report header with a
     delta-first line (what changed since the previous round), keeping the same structure:

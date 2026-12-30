@@ -146,6 +146,11 @@
            - Some threads need reply OR new proven issues found OR discussion points await the operator → prepare the Discussion block (compact фактура + findings + `## Точки обсуждения` + topics); only after the operator chooses «к действиям» prepare the reply list. Unresolved threads and unresolved H/Q points stay open (not posted).
         3. Report to operator (in chat, Russian), following the canonical skeleton + icons
            (`AX_CHAT_ICON_STANDARD`, `golden-chat-output.example.md` «Стандартные иконки»).
+           **Visual-first, text-last** (`visual-vocabulary AX_VISUAL_FIRST_TEXT_LAST`): the delta
+           report is visual too — a delta/change-map diagram first, a **decision tree** for
+           approve/reply/ask outcomes, a mindmap for grouped new commits/areas, a quadrant/table for
+           risk; text is captions, labels and one-line verdicts only. No wall of prose describing
+           what a diagram can show.
            Визуальный медиум — адаптивный по `AX_VISUAL_TRANSPORT` (доступный desktop visual tool или
            Mermaid в чате; ASCII — только fallback). Вывод автору и ревьюверу идентичен; различается
            только финализация (reviewer постит/отвечает, author передаёт результаты разработчику и

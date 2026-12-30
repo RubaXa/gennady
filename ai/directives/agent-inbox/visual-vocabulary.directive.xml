@@ -1,4 +1,4 @@
-<VisualVocabulary keywords="diagram selection, mermaid, ascii, bird's-eye view, infographic, visualization cheat sheet, c4, flowchart, sequence, state, quadrant, er, fishbone" type="directive" ver="1.0">
+<VisualVocabulary keywords="diagram selection, mermaid, ascii, bird's-eye view, infographic, visualization cheat sheet, c4, c4 l1 l2 l3 l4, flowchart, decision tree, mindmap, sequence, state, quadrant, er, fishbone, timeline, journey, requirement, class" type="directive" ver="1.1">
   <Mission>
     Diagram-selection cheat sheet for agent-inbox output. The point of this project is control over
     what the AI (author or reviewer) actually decided: the biggest risk in AI-assisted development is
@@ -8,18 +8,57 @@
     shows the shape of the decision in seconds.
 
     So: whenever meaning is relational (structure, flow, boundaries, lifecycle, dependencies,
-    risk-priority), SHOW it as a picture, do not describe it in prose. This directive tells the agent
-    WHICH diagram fits WHICH intent, and gives the minimal syntax for both destinations. Loaded by
-    `arch-interrogation` (chat report), `posting-rules` (GitLab), and the review pipeline (artifacts).
+    options, hierarchy, risk-priority, comparison, sequence of events), SHOW it as a picture, do not
+    describe it in prose. This directive tells the agent WHICH diagram fits WHICH intent, and gives
+    the minimal syntax for both destinations. Loaded by `arch-interrogation` (chat report),
+    `posting-rules` (GitLab), and the review pipeline (artifacts).
+
+    **Default posture — visual-first, text-last.** Every operator-facing output is a visual document
+    first and a text document second: an answer without a diagram is incomplete; a section that
+    explains a relationship in a paragraph instead of showing it is a defect. Text carries only
+    captions, labels, one-line verdicts and minimal reproduction — never a retelling of what the
+    diagram already shows. More visualization is better than more text; the right answer to "how do
+    I explain this?" is almost always a diagram (flow, decision tree, mindmap, C4, state, sequence,
+    quadrant, ER, before→after, timeline, fishbone), not a longer paragraph.
   </Mission>
 
   <BeliefState>
+    <Axiom id="AX_VISUAL_FIRST_TEXT_LAST">
+      **Show, don't tell — every time.** For any operator message, report section or artifact section:
+      1. **Diagram-first.** Open the section with a picture when the content is relational; a text
+         block that describes a process, flow, branch, decision, hierarchy, dependency, state,
+         boundary, comparison, cause, timeline or risk without its diagram is incomplete output.
+      2. **Text budget.** Visible prose is reduced to a one-line caption/verdict per diagram/section
+         (normally ≤2 short sentences). If you are about to write a paragraph longer than that — it
+         is a signal a diagram, table or one-line verdict is missing: convert it. Never narrate the
+         diagram in words and never repeat its content in prose (`AX_SAY_IT_ONCE`). Use text only for
+         what a picture cannot carry: an atomic judgement, a one-line expected/actual statement, a
+         caption, or a minimal reproduction snippet.
+      3. **Pick the right picture, not only architecture/flowchart.** The repertoire is broad:
+         flowcharts (process/flow/dependency), **decision trees** (choices, branching conditions,
+         operator gates), **mindmaps** (ideas, options, requirements, root causes, taxonomy),
+         **C4 L1–L4** (Context → Container → Component → Code), sequence (runtime interaction),
+         state (lifecycle), ER (data), quadrant (risk/priority), fishbone (causes),
+         before→after (refactor/API/DX), timeline/journey (time/experience), class/requirement
+         (relations/traceability). Select by intent from `<DiagramSelection>`; do not default to
+         one diagram type for everything.
+      4. **Density floor.** Every chat report carries the comprehension ladder
+         (change map + C4 + behaviour + scenarios) plus a diagram for each relational finding, the
+         risk/priority picture and the discussion/decision picture; every artifact section with
+         relational content carries its diagram instead of prose. A report whose only visual is one
+         architecture diagram is below the floor.
+      5. **No empty pictures.** A diagram still follows `AX_DIAGRAM_DISCIPLINE` (≤7 nodes, one idea,
+         one-line caption, colour/size encodes the point to notice). A single atomic judgement stays
+         a one-line verdict — it is not a diagram and not a paragraph.
+    </Axiom>
+
     <Axiom id="AX_INFOGRAPHIC_FIRST">
       Relational meaning → picture, everywhere the output goes: the chat report, GitLab comments, and
       the generated artifacts (README/task files). A single judgement (one entity's verdict, one
-      necessity call) stays prose — a diagram of one node is noise. The rule is not "always draw"; it
-      is "if the thing to understand is a relationship among ≥2 elements positioned in space, a
-      picture beats a paragraph." Reviewer reads it in seconds, then drills down with questions.
+      necessity call) stays one concise line — a diagram of one node is noise. The rule is not "always
+      draw anything"; it is "if the thing to understand is a relationship among ≥2 elements positioned
+      in space, a picture beats a paragraph." Reviewer reads it in seconds, then drills down with
+      questions.
     </Axiom>
 
     <Axiom id="AX_DEST_DECIDES_MEDIUM">
@@ -69,9 +108,15 @@
     | Intent — what you show | Diagram | Chat form (visual tool / Mermaid / ASCII fallback) | GitLab (Mermaid or PlantUML) |
     |---|---|---|---|
     | File map / hierarchy / MR structure | tree | indented tree | (plain text) |
-    | System boundary + containers (helicopter) | C4-style | boxes grouped in a boundary zone | `flowchart` + `subgraph` |
+    | System context — actors + external systems (C4 L1) | C4 L1 | boxes for people/systems + system-of-interest | `flowchart` + `subgraph` |
+    | Containers / services / apps / stores (C4 L2, helicopter) | C4 L2 | boxes grouped in a boundary zone | `flowchart` + `subgraph` |
+    | Components inside the touched container (C4 L3) | C4 L3 | boxes + arrows inside the container boundary | `flowchart` + `subgraph` |
+    | Classes / interfaces / code-level relations (C4 L4) | C4 L4 | small class/relationship graph | `classDiagram` or `flowchart` |
     | Dependencies / coupling / cycles / direction | flowchart | boxes + arrows | `flowchart` |
+    | Process / runtime flow / steps | flowchart | boxes + arrows | `flowchart` |
     | Who calls whom over time (runtime flow) | sequence | participant columns + arrows (≤4 cols) | `sequenceDiagram` |
+    | Choice / branch / approval / gate / "что делать" | decision tree | question diamond `{?}` → outcomes | `flowchart` with `{…}` decision nodes |
+    | Ideas / options / requirements / root causes / taxonomy | mindmap | root → branches → leaves | `mindmap` (or `flowchart LR`) |
     | Point of a REFACTOR (old shape vs new) | before→after | two small labelled box-graphs side by side | two `flowchart` blocks or one PlantUML combined |
     | Which product scenario(s) it serves (use-cases, «зачем») | use-case | actors → scenario nodes, one line each | `flowchart` TD |
     | Lifecycle / statuses (MR touches a state machine) | state | `A → B` labelled transitions | `stateDiagram-v2` |
@@ -84,20 +129,36 @@
     | Changed/new API/DX: old call vs new call + shape of the change | `api-dx-diff` | two real code call examples + combined before/after diagram | PlantUML combined (preferred) or two diagrams |
     | Actual call chain with real symbols and the failing hop | `call-trace` | boxes with real function names, red break point | `flowchart` LR or PlantUML |
     | State model before vs after (missing transition/race) | `state-diff` | two state diagrams / combined diff | `stateDiagram-v2` or PlantUML combined |
+    | Sequence of events / milestones over time | timeline | time axis with events | `timeline` |
+    | User journey / experience flow (persona steps) | journey | step lanes with satisfaction | `journey` |
+    | Requirements ↔ design / code traceability | requirement | requirement boxes with relations | `requirementDiagram` |
+    | Commit/branch delta on a repeat visit | gitGraph | commit chain with branch | `gitGraph` |
+    | Class/interface inheritance-heavy change | class | class boxes + relations | `classDiagram` |
 
     **Finding-level colour legend (defect path, any medium):** green = path works as intended · yellow
     = unverified/suspect hop · red = the break point (observable failure). Use it alongside — not
     instead of — the change-type colours in the overview: new green / modified yellow / deleted red /
     outside gray. A diagram that colours a working branch red, or the break green, is invalid.
 
-    **Extended — GitLab-only, rare** (no clean ASCII; use ONLY when posting to GitLab and the shape
-    genuinely needs it, never as the default): `classDiagram` (OO inheritance-heavy MR),
-    `gitGraph` (commit/branch delta on re-visit), `mindmap` (requirement/idea hierarchy),
-    `requirementDiagram` (spec↔code traceability). In chat, render the same intent with a core-set
-    ASCII form instead (e.g. class relations → flowchart boxes; commit delta → plain list).
+    **C4 levels are a ladder inside the Architecture rung** (pair with `AX_COMPREHENSION_LADDER`):
+    L1 Context (who uses it, which external systems) → L2 Container (services/apps/stores and their
+    connections — the default helicopter view) → L3 Component (modules inside the touched container)
+    → L4 Code (class/interface/module relations only when code-level structure IS the point). Label
+    the level in the caption (`C4 L2: …`). Show as many levels as the MR complexity warrants; L2 is
+    always present, L1/L3 when the boundary or internals matter, L4 only for a code-structure change.
+    Never dump all four levels mechanically into a one-line diff.
 
-    Not in scope (no ASCII, niche for MR review): pie, gantt, timeline, journey, sankey, radar, venn,
-    wardley, kanban, packet, xychart, block, architecture-beta, treeview-beta, zenuml — skip.
+    **Extended — first-class when the intent fits** (use Mermaid in chat/GitLab; PlantUML combined
+    when layout needs it): `classDiagram` (OO inheritance-heavy MR), `gitGraph` (commit/branch delta
+    on re-visit), `mindmap` (requirement/idea/option/cause hierarchy), `requirementDiagram`
+    (spec↔code traceability), `timeline`/`journey` (time/experience flow). In a visual-tool chat
+    render the same intent through the probe's widget; in Mermaid-only chat emit the matching Mermaid
+    block (e.g. `mindmap`, `timeline`, `classDiagram`, `requirementDiagram`).
+
+    **Niche — allowed only when the data genuinely has that shape** (never as decoration): pie,
+    gantt, sankey, radar, venn, wardley, kanban, packet, xychart, block, architecture-beta,
+    treeview-beta, zenuml — pick them only if the question is literally a proportion, schedule,
+    flow volume, coverage, comparison or topology; otherwise use a core type above.
   </DiagramSelection>
 
   <CodeTiedVisuals>
@@ -128,9 +189,10 @@
     GitLab renders both Mermaid and PlantUML. PlantUML is treated as available on the GitLab destination
     by default (the target GitLab instance has the integration enabled); if a particular instance turns
     out to lack it, the validation check fails and the block is converted to Mermaid. Engine choice:
-    - **Mermaid** — default for single-idea schemas that fit cleanly: `flowchart`, `sequenceDiagram`,
-      `stateDiagram-v2`, `erDiagram`, `quadrantChart`. Neutral, fast, renders identically in chat and
-      GitLab.
+    - **Mermaid** — default for single-idea schemas that fit cleanly: `flowchart`, `decision tree`
+      (diamonds in `flowchart`), `mindmap`, `sequenceDiagram`, `stateDiagram-v2`, `erDiagram`,
+      `quadrantChart`, `timeline`, `classDiagram`, `requirementDiagram`. Neutral, fast, renders
+      identically in chat and GitLab.
     - **PlantUML** — when the intent needs one combined image that Mermaid lays out poorly: a combined
       before→after / `api-dx-diff` in one picture, diff highlighting, rich sequence with
       `group`/`alt`/`opt`/`activate`/`note`, deployment/component with nested boundaries and orthogonal
@@ -150,7 +212,7 @@
   </DiagramEngineSelection>
 
   <Syntax>
-    Minimal skeletons. Left = ASCII (chat fallback), right = Mermaid (GitLab). Keep ≤7 nodes.
+    Minimal skeletons. Left = ASCII (chat fallback), right = Mermaid (chat and GitLab). Keep ≤7 nodes.
 
     <Type name="flowchart / C4-style">
       ASCII:
@@ -171,6 +233,53 @@
           end
         ```
       classDef (GitLab, copy as-is — universal light/dark palette from `writing-style ColorCoding`): new fill #dafbe1 stroke #2da44e color #1f2328 · modified fill #fff8c5 stroke #bf8700 color #1f2328 · deleted fill #ffebe9 stroke #cf222e color #1f2328 · outside fill #f6f8fa stroke #8c959f color #1f2328 dashed. Every node MUST have a class with explicit `color`; never rely on host theme text color.
+    </Type>
+
+    <Type name="decision tree (choices / branches / gates)">
+      Mermaid (decision nodes are `{…}` diamonds; label every edge with the condition):
+        ```mermaid
+        flowchart TD
+          Q0{"Что меняем?"} -->|код| Q1{"Есть доказанный дефект?"}
+          Q0 -->|доки| D1["Обновить спеку"]
+          Q1 -->|да| A1["Завести находку F-N"]
+          Q1 -->|нет| A2["Вопрос Q-N / отозвано"]
+        ```
+      Use for operator gates, triage choices, `Discussion gate`, `Actions Ask`, approval/deny logic —
+      instead of a prose list of options. One decision per box, outcomes as leaves; ≤7 nodes.
+    </Type>
+
+    <Type name="mindmap (ideas / options / causes / hierarchy)">
+      Mermaid:
+        ```mermaid
+        mindmap
+          root((Зачем менять))
+            Пользователь
+              Сценарий A
+              Сценарий B
+            Архитектура
+              Граница слоя
+              Общий механизм
+        ```
+      Use for decomposing a requirement, option tree, root-cause branches or a taxonomy; in chat
+      render with the probed visual tool or this Mermaid block. Keep ≤7 leaves; omit colours — they
+      clarify nothing in a mindmap.
+    </Type>
+
+    <Type name="C4 levels (L1 → L4)">
+      Mermaid (same syntax for each level; label the level in the caption):
+        ```mermaid
+        flowchart LR
+          subgraph L2["C4 L2 — Container"]
+            UI["Web UI"] --> API["API service"]
+            API --> DB[("Store")]
+          end
+          EXT["External system"] -.-> API
+        ```
+      L1 Context: people + external systems around the system-of-interest. L2 Container: internal
+      containers (apps/services/stores/databases) — always present. L3 Component: modules inside the
+      touched container (changed component highlighted). L4 Code: class/interface/module relations
+      (`classDiagram` or flowchart) only when code structure is the question. Do not enumerate all
+      levels for a tiny change — pick the level(s) that carry the decision and show the level tag.
     </Type>
 
     <Type name="sequence">
@@ -337,14 +446,16 @@
   </Syntax>
 
   <CommentInfographicRule>
-    For a GitLab comment (not the overview): embed a small Mermaid diagram INSTEAD of a paragraph only
-    when the point is relational AND fits ≤5 nodes (a flow the author must trace, a dependency they
-    missed, a state transition, the defect path). A single-point remark stays prose. When the finding
+    For a GitLab comment (not the overview): embed a small Mermaid/PlantUML diagram INSTEAD of a
+    paragraph whenever the point is relational AND fits ≤5 nodes (a flow the author must trace, a
+    decision branch, a dependency they missed, a state transition, the defect path). Text is the
+    caption, not a retelling: visible prose stays ≤2 short sentences around the diagram. A
+    single-point remark with no relational content stays one short line. When the finding
     needs both «где сломалось» and «как было→как стало», that is TWO diagrams, not one overloaded
     graph: keep the defect path visible and fold the second into
     `&lt;details&gt;&lt;summary&gt;Схемы&lt;/summary&gt;…&lt;/details&gt;`. A wall of diagrams erodes
-    author trust as much as a wall of text. Choose Mermaid vs PlantUML per `DiagramEngineSelection`;
-    validate every block before posting. Governed together with `posting-rules.directive.xml`
-    AX_POSTING_MERMAID_ONLY.
+    author trust as much as a wall of text. Choose the diagram type from `<DiagramSelection>` (not
+    only flowchart); Mermaid vs PlantUML per `DiagramEngineSelection`; validate every block before
+    posting. Governed together with `posting-rules.directive.xml` AX_POSTING_MERMAID_ONLY.
   </CommentInfographicRule>
 </VisualVocabulary>

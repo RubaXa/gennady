@@ -723,31 +723,41 @@ const RESEARCH_RESULT_FIELDS: Array<{
 
 const README_TEMPLATE = `# Отчёт ревью
 
-<!-- Инфографика вместо стены текста: реляционное — диаграммой (Mermaid/PlantUML, тип по
-     ai/directives/agent-inbox/visual-vocabulary.directive.xml), одиночное суждение — сплошным текстом. -->
+<!-- Визуал первым, текст последним: реляционное — диаграммой (Mermaid/PlantUML, тип по
+     ai/directives/agent-inbox/visual-vocabulary.directive.xml), текст — подпись/лейбл/однострочный
+     вердикт/минимальное воспроизведение. Абзац >2 коротких предложений, пересказывающий схему, —
+     дефект. Используй разные типы: flowchart, decision tree, mindmap, C4 L1–L4, sequence, state,
+     ER, quadrant, before→after, fishbone, timeline — не только архитектурные схемы. -->
 
 ## Обзор
 
-<!-- FILL: orchestrator — размер + карта файлов (дерево); карта изменения — в чате/диаграмме -->
+<!-- FILL: orchestrator — размер + карта файлов (дерево); текст — короткие подписи. Карта изменения
+     обязательна схемой в «Архитектура» (или здесь); «один flowchart на всё» недостаточно. -->
 
 ## Фактура MR
 
 <!-- FILL: orchestrator — компактно: задача/проблема, гарантии, минимальное достаточное решение,
      ключевые узлы графа и риски; детали — в spec.task.md, основания research — в research.md.
-     Тривиально → n/a — <причина>. -->
+     Тривиально → n/a — <причина>. Текст — не длинные абзацы, а короткие пункты/таблица. -->
 
 
 ## Архитектура
 
-<!-- FILL: orchestrator — C4/helicopter (Mermaid или PlantUML, всегда, даже на дельте), ≤7 узлов, не сплошной текст -->
+<!-- FILL: orchestrator — ОБЯЗАТЕЛЬНА схема Mermaid/PlantUML (не сплошной текст): C4 L1–L4 с
+     подписанным уровнем в caption (L2 Container — всегда: контейнеры/сервисы/хранилища цветом по
+     вердикту, внешние системы чёрным ящиком; L1 Context и L3 Component — когда важны границы/внутренности;
+     L4 Code/classDiagram — когда вопрос в классовой структуре). Карта изменения + C4, ≤7 узлов на схему;
+     проза — только одна строка-подпись. -->
 
 ## Поведение
 
-<!-- FILL: orchestrator — как работает: sequenceDiagram (новый флоу) ИЛИ было→стало (рефактор). Тривиально → n/a — <причина> -->
+<!-- FILL: orchestrator — ОБЯЗАТЕЛЬНА схема ИЛИ ровно «n/a — <причина>»: sequenceDiagram (новый флоу)
+     ИЛИ before→after (рефактор). Текст — одна строка-подпись. Схема без n/a обязательна (валидатор). -->
 
 ## Сценарии
 
-<!-- FILL: orchestrator — use-case «зачем»: продуктовые сценарии из описания MR/тикета; не заявлено → «предполагаемый». Тривиально → n/a — <причина> -->
+<!-- FILL: orchestrator — ОБЯЗАТЕЛЬНА схема use-case «зачем» ИЛИ ровно «n/a — <причина>»: продуктовые
+     сценарии из описания MR/тикета; не заявлено → «предполагаемый». Схема без n/a обязательна (валидатор). -->
 
 ## API/DX
 
@@ -757,41 +767,48 @@ const README_TEMPLATE = `# Отчёт ревью
 
 ## Рост радиуса
 
-<!-- FILL: orchestrator — обоснование роста/радиуса или n/a — <причина> -->
+<!-- FILL: orchestrator — обоснование роста/радиуса или n/a — <причина>; по возможности схемой
+     (before→after / mindmap причин), текст — подпись. -->
 
 ## Точки обсуждения
 
 <!-- FILL: orchestrator — отдельный канал гипотез, вопросов и точек остановки (H-01/Q-01), НЕ находки.
      Таблица: ID | Тип | Подозрение / вопрос | Факты (путь + символ) | Что проверить | Статус.
      Тип ∈ hypothesis | question | stop-point; Статус ∈ open | in-discussion | resolved | converted | dropped.
-     Нет точек → n/a — <причина>. В Кандидаты/постинг/handoff попадают только подтверждённые находки
-     или явно решённые вопросы (Статус resolved|converted). -->
+     Нет точек → n/a — <причина>. Если есть выбор/ветвление — добавь decision tree или mindmap;
+     таблица компактная, без прозаических пересказов. В Кандидаты/постинг/handoff попадают только
+     подтверждённые находки или явно решённые вопросы (Статус resolved|converted). -->
 
 ## Решения обсуждения
 
 <!-- FILL: orchestrator — что оператор решил на обязательном этапе «Обсуждение»: какие темы углубить,
-     какие H/Q-ID закрыты/преобразованы/отброшены; для чистого MR — короткое подтверждение «к действиям». -->
+     какие H/Q-ID закрыты/преобразованы/отброшены; для чистого MR — короткое подтверждение «к действиям».
+     Если решений несколько — decision tree/таблица, не абзац. -->
 
 ## Исследование
 
 <!-- FILL: orchestrator — фактура MR и темы из research.md с основанием (факты/узлы) и решением
      оператора, применимость к MR со ссылками на источники; сжатый вывод базы review-research,
-     ID использованных/добавленных узлов и команды получения деталей; иначе ровно «n/a — ресерч не проводился». -->
+     ID использованных/добавленных узлов и команды получения деталей; иначе ровно «n/a — ресерч не проводился».
+     Для обзора тем/выводов — mindmap или таблица, текст — подписи. -->
 
 ## Вердикты
 
-<!-- FILL: orchestrator -->
+<!-- FILL: orchestrator — таблица вердиктов + при ветвлении рекомендации (approve/request changes/ask)
+     decision tree; при рисках — quadrantChart (impact × вероятность) или компактная матрица 2×2. -->
 
 ## Кандидаты
 
 <!-- FILL: orchestrator — таблица ID|Файл|Строка|Проблема|Ось|Вид|Важность|Разбор|Локус|Доказательство|Пример|Схема,
      затем proof-блок, реальный пример кода и triage-блок на каждую находку, затем «Отозвано при проверке».
-     Находка без proof-блока, примера или схемы в таблицу не попадает. Только proven или решённые вопросы;
-     plausible/arch-suspect/undecided допускаются со ссылкой на resolved/converted H/Q-ID из «Точки обсуждения». -->
+     Находка без proof-блока, примера или схемы в таблицу не попадает; реляционная находка несёт свою
+     схему (defect-path / call-trace / decision tree / state-diff / mindmap) вместо абзаца. Только proven
+     или решённые вопросы; plausible/arch-suspect/undecided допускаются со ссылкой на resolved/converted
+     H/Q-ID из «Точки обсуждения». -->
 
 ## Треды
 
-<!-- FILL: orchestrator -->
+<!-- FILL: orchestrator — компактная таблица; при эскалации/выборе — decision tree. -->
 `;
 
 function renderHistoryTemplate(ref: string): string {
@@ -954,8 +971,8 @@ function renderTaskTemplate(
 
   const trackInstructions =
     track === 'spec'
-      ? 'Выполни этот трек первым по `specification-interrogation.directive.xml`. Контракт проверки и допустимые значения — `inbox-review-plan --schema`; не читай исходники CLI, заполняй секции по шаблону и исправляй по ошибкам `--validate`. При отсутствии изменённых документов найди связанные спецификации и графы по целям MR и затронутым точкам входа.'
-      : 'Сначала прочитай заполненные `spec.task.md` (в этом каталоге) и `research.md` (в корне отчёта, `<reportsDir>/research.md`) — оба обязательны. Сопоставь свой вывод с его графом и свойствами системы. Контракт проверки и допустимые значения — `inbox-review-plan --schema`; не читай исходники CLI, исправляй по ошибкам `--validate`. Если симптом может быть следствием причины в неизменённом узле — проследи цепочку вызовов/данных/механизма до владельца (path+symbol).';
+      ? 'Выполни этот трек первым по `specification-interrogation.directive.xml`. Контракт проверки и допустимые значения — `inbox-review-plan --schema`; не читай исходники CLI, заполняй секции по шаблону и исправляй по ошибкам `--validate`. При отсутствии изменённых документов найди связанные спецификации и графы по целям MR и затронутым точкам входа. Визуал первичен: «Граф сценариев» и реляционные тезисы — схемой (Mermaid/PlantUML: flowchart, decision tree, mindmap, C4 L1–L4, sequence, state), текст — только подписи/лейблы/однострочные вердикты; абзац >2 коротких предложений, пересказывающий схему, — дефект.'
+      : 'Сначала прочитай заполненные `spec.task.md` (в этом каталоге) и `research.md` (в корне отчёта, `<reportsDir>/research.md`) — оба обязательны. Сопоставь свой вывод с его графом и свойствами системы. Контракт проверки и допустимые значения — `inbox-review-plan --schema`; не читай исходники CLI, исправляй по ошибкам `--validate`. Если симптом может быть следствием причины в неизменённом узле — проследи цепочку вызовов/данных/механизма до владельца (path+symbol). Визуал первичен: реляционная находка/тезис/выбор/иерархия/риск — схемой (flowchart, decision tree, mindmap, C4 L1–L4, sequence, state, ER, quadrant, fishbone, before→after), текст — подпись/лейбл/однострочный вердикт, не стена текста.';
   const testInstructions =
     track === 'verification' || track === 'review'
       ? '\nПроверь тесты или отсутствие покрытия по `test-interrogation.directive.xml`.\n'
@@ -978,7 +995,7 @@ function renderTaskTemplate(
       : '';
   const thesisSections =
     track === 'architecture' || track === 'review'
-      ? '\n## Архитектурные тезисы\n\n<!-- FILL: agent — по одному тезису на корень: владелец/цикл, контракт результата, модель состояния, область общего механизма, компенсация и рост. Каждый тезис — с двумя схемами (как сейчас / как должно быть) и без патча. Нет архитектурных проблем → «n/a — ...». -->\n'
+      ? '\n## Архитектурные тезисы\n\n<!-- FILL: agent — по одному тезису на корень: владелец/цикл, контракт результата, модель состояния, область общего механизма, компенсация и рост. Каждый тезис — с двумя схемами (как сейчас / как должно быть; flowchart/state/sequence/decision tree/mindmap по смыслу) и без патча; текст — только подпись/лейбл. Нет архитектурных проблем → «n/a — ...». -->\n'
       : '';
   const reachabilitySections =
     track === 'verification' || track === 'review'
@@ -1074,7 +1091,9 @@ ${DISCUSSION_POINTS_SEPARATOR}
 
 <!-- FILL: agent — один блок на каждую находку (arch-interrogation STEP_4_DEFECT_PROOF): Путь file:line → … → симптом;
      Условия (триггер); Контрпроверка (что искали и почему не спасает); Вердикт proven|plausible|refuted;
-     Схема для алгоритмических/архитектурных находок (зелёный OK / жёлтый suspect / красный break).
+     Схема ОБЯЗАТЕЛЬНА для реляционной/алгоритмической/архитектурной находки: defect-path (зелёный OK /
+     жёлтый suspect / красный break), call-trace, state-diff, api-dx-diff, decision tree (выбор/ветвление)
+     или mindmap (варианты/причины); текст — подпись/однострочный вердикт, не пересказ схемы.
      refuted сюда не попадает как кандидат: он уходит в «Отозвано при проверке». Без блока находка не
      становится кандидатом. -->
 
@@ -2776,7 +2795,22 @@ function hasRealCodeAnchor(text: string): boolean {
 const VALID_SCHEME_TOKENS = new Set([
   'tree',
   'c4',
+  'c4-l1',
+  'c4-l2',
+  'c4-l3',
+  'c4-l4',
+  'c4-context',
+  'c4-container',
+  'c4-component',
+  'c4-code',
+  'context',
+  'container',
+  'component',
   'flowchart',
+  'process',
+  'decision',
+  'decision-tree',
+  'mindmap',
   'sequence',
   'sequencediagram',
   'before-after',
@@ -2788,6 +2822,15 @@ const VALID_SCHEME_TOKENS = new Set([
   'er',
   'erdiagram',
   'fishbone',
+  'dependency',
+  'impact',
+  'timeline',
+  'journey',
+  'requirement',
+  'requirementdiagram',
+  'class',
+  'classdiagram',
+  'gitgraph',
   'defect-path',
   'call-trace',
   'state-diff',
@@ -3038,10 +3081,39 @@ export function validateReviewReports(
       const arch = extractSection(readme, 'Архитектура') ?? '';
       if (!arch || /^<!--\s*FILL:/.test(arch)) {
         errors.push({ file: readmePath, error: '## Архитектура is empty (synthesis incomplete)' });
+      } else if (
+        !/^n\/a\b/i.test(arch) &&
+        !hasClosedMermaidBlock(arch) &&
+        extractPlantUmlBlocks(arch).length === 0
+      ) {
+        errors.push({
+          file: readmePath,
+          error:
+            '## Архитектура must include a diagram (Mermaid/PlantUML: C4 L1–L4 / change map; text alone is not synthesis)',
+        });
       }
       validateSectionFilled(readmePath, readme, 'Фактура MR', errors);
       validateSectionFilled(readmePath, readme, 'Поведение', errors);
       validateSectionFilled(readmePath, readme, 'Сценарии', errors);
+      // #region START_VALIDATE_VISUAL_LADDER — every relational rung is a diagram or an explicit n/a.
+      for (const [heading, hint] of [
+        ['Поведение', 'sequenceDiagram or before→after'],
+        ['Сценарии', 'use-case flowchart'],
+      ] as const) {
+        const body = extractSection(readme, heading) ?? '';
+        if (
+          body &&
+          !/^n\/a\b/i.test(body) &&
+          !hasClosedMermaidBlock(body) &&
+          extractPlantUmlBlocks(body).length === 0
+        ) {
+          errors.push({
+            file: readmePath,
+            error: `## ${heading} must include a diagram (${hint}) or start with "n/a — <причина>" — prose alone is not a rung`,
+          });
+        }
+      }
+      // #endregion END_VALIDATE_VISUAL_LADDER
       validateSectionFilled(readmePath, readme, 'Рост радиуса', errors);
       validateDiscussionPointsSection(readmePath, readme, errors);
       validateSectionFilled(readmePath, readme, 'Исследование', errors);
@@ -4956,6 +5028,37 @@ function reviewPlanSchema(): Record<string, unknown> {
       why: item.why,
       use: item.use,
     })),
+    visualContract: {
+      principle:
+        'visual-first, text-last (visual-vocabulary AX_VISUAL_FIRST_TEXT_LAST): relational content is a diagram; text is a caption/label/one-line verdict/minimal reproduction; a paragraph >2 short sentences retelling a diagram is a defect',
+      reportGates: {
+        architecture:
+          'closed Mermaid/PlantUML diagram (C4 L1–L4 / change map), text alone fails --validate',
+        behaviour:
+          'closed Mermaid/PlantUML diagram (sequence | before→after) or section starts with "n/a — <reason>"',
+        scenarios:
+          'closed Mermaid/PlantUML diagram (use-case) or section starts with "n/a — <reason>"',
+        apiDx:
+          'real «было/стало» code examples with file:line + api-dx-diff diagram, or "n/a — <reason>"',
+      },
+      diagramTypes: [
+        'flowchart (process/dependencies)',
+        'decision tree (flowchart with {?} diamonds)',
+        'mindmap (ideas/options/causes/hierarchy)',
+        'C4 L1 Context / L2 Container / L3 Component / L4 Code (classDiagram)',
+        'sequenceDiagram',
+        'stateDiagram-v2',
+        'erDiagram',
+        'quadrantChart (risk/priority)',
+        'before→after pair / PlantUML combined',
+        'fishbone (flowchart LR)',
+        'timeline / journey / requirementDiagram / classDiagram / gitGraph',
+      ],
+      textBudget:
+        'captions/labels/one-line verdicts only; no narrative retelling of a diagram; keep visible prose ≤2 short sentences per block',
+      protocol:
+        '--validate enforces diagram-or-n/a for Architecture/Behaviour/Scenarios and api-dx-diff for API/DX; every Mermaid/PlantUML block must parse/render',
+    },
   };
 }
 

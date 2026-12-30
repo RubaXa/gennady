@@ -135,10 +135,12 @@
       answering ONE distinct question (no two diagrams answer the same thing), comprehension-first —
       the point is that the reviewer SEES what was done and why, not reads a file list:
       1. **Change map** (`AX_CHANGE_MAP`) — WHAT changed (entities + neighbors + intent).
-      2. **Helicopter / C4** — WHERE it sits in the system (containers/layers + external neighbours,
-         coloured by verdict). Present ALWAYS, even on a delta — this is the missing "second view";
-         it is distinct from the change map (map = the delta; C4 = the system it lands in). Never
-         omit C4 by claiming the change map already covers it.
+      2. **Helicopter / C4** — WHERE it sits in the system. A **C4 ladder** (labels in captions):
+         L1 Context (people + external systems) → L2 Container (apps/services/stores; ALWAYS
+         present, even on a delta) → L3 Component (modules inside the touched container, when its
+         internals matter) → L4 Code (class/interface/module relations only when code structure IS
+         the question; `classDiagram`/flowchart). Show as many levels as the MR complexity warrants;
+         never omit L2 by claiming the change map already covers it.
       3. **Behaviour** — HOW it works / what changed in behaviour. Pick ONE by the nature of the MR:
          a `sequenceDiagram` for a new/changed runtime flow (who calls whom, step by step), OR a
          **before→after** pair of small flowcharts for a refactor (the point of the refactor — old
@@ -148,21 +150,34 @@
          scenario from the MR description and linked ticket. If none is stated, reconstruct it from
          the code and mark it «предполагаемый сценарий — подтвердите», never present an inferred
          scenario as fact.
+      5. **Decision + risk visuals** — the operator's decision surface is visual too: a **decision
+         tree** for the Discussion gate / Actions Ask / triage branch (`flowchart` with `{?}`
+         diamonds), a **quadrantChart** (or 2×2 table) for the risk/priority matrix, a **mindmap**
+         for options/root causes/requirement hierarchy, a `stateDiagram-v2` for lifecycle, `erDiagram`
+         for data, fishbone/before→after when those are the question. Use the full repertoire from
+         `visual-vocabulary <DiagramSelection>` — not only architecture/flowchart.
+      **Visual-first, text-last** (`visual-vocabulary AX_VISUAL_FIRST_TEXT_LAST`): each section
+      opens with its picture; text is captions, labels, one-line verdicts and minimal reproduction.
+      If a paragraph describes a flow, branch, hierarchy, state, boundary or relationship — the
+      diagram is missing; convert the paragraph. No wall of prose may replace a diagram.
       **Adaptive — visualization depth scales with MR size/complexity** (thinking depth does not, per
       `AX_CHANGESET_SCALE`; this is about OUTPUT richness). The bigger and more complex the MR, the
       more the report leans on visuals:
-      - **Large / multi-container / many entities:** richer C4 (system view + drill-down sub-diagrams
-        per area), MULTIPLE behaviour flows (one per non-trivial scenario), several use-cases. The
-        harder it is to hold in the head, the more diagrams carry the load.
-      - **Small / medium:** the compact 4-rung ladder, one diagram per rung.
+      - **Large / multi-container / many entities:** richer C4 (L1/L2 + L3 drill-down, L4 class view
+        for structural changes), MULTIPLE behaviour flows (one per non-trivial scenario), several
+        use-cases, decision tree for triage, risk quadrant, per-entity relationship map. The harder
+        it is to hold in the head, the more diagrams carry the load.
+      - **Small / medium:** the compact 4-rung ladder, one diagram per rung, plus decision/risk
+        pictures wherever a choice or ranking exists.
       - **Trivial (typo / one-liner / pure config):** a FLOOR, never nothing — a minimal change map
         that shows WHERE it sits (the touched node + its neighbour/component) AND one line naming WHICH
         product scenario it touches («затрагивает сценарий …»). C4 and behaviour may be `n/a — <reason>`
         (no structure/behaviour changed), but the reviewer still sees where the typo lives and what it
         is part of — a bare "typo fixed" with no overview is not enough.
-      The synthesis validator (`inbox-review-plan --validate`) enforces the C4 diagram in `README.md`
-      and that the Поведение/Сценарии sections are filled or explicitly `n/a — <reason>`, so a rung
-      cannot be silently dropped; the adaptive richness above the floor is on the reviewer.
+      The synthesis validator (`inbox-review-plan --validate`) enforces the diagram in the
+      Architecture section (`README.md`) and that the Поведение/Сценарии sections are filled with a
+      diagram or explicitly `n/a — <reason>`, so a rung cannot be silently dropped; the adaptive
+      richness above the floor is on the reviewer.
     </Axiom>
 
     <Axiom id="AX_PACKAGE_EXTRACTION_PROBE">
@@ -173,8 +188,8 @@
     </Axiom>
 
     <Axiom id="AX_VISUALIZE_WHEN_RELATIONAL">
-      WHEN to draw vs write. A finding whose meaning is a relationship among multiple elements positioned in space MUST be a picture, not prose — boundaries/decomposition (C), data ownership truth-vs-cache (E), flow/coupling direction, cycles, fan-in/out (F). A finding that is a single judgement (A necessity, B reuse pointer, D convention) stays prose. Visual quality, regardless of transport: one visual per finding; ≤7 nodes; encode the one thing to notice first with colour/size/position (preattentive); a one-line caption adjacent. Goal: the operator reads it in seconds, then drills down. Binding, not advisory.
-      WHICH diagram fits which intent (file map / C4 / dependencies / flow / lifecycle / risk-matrix / schema / cause) — see `ai/directives/agent-inbox/visual-vocabulary.directive.xml` `<DiagramSelection>`; load it before drawing. Do not default to a flowchart for everything.
+      WHEN to draw vs write. A finding whose meaning is a relationship among multiple elements positioned in space MUST be a picture, not prose — boundaries/decomposition (C), data ownership truth-vs-cache (E), flow/coupling direction, cycles, fan-in/out (F), and any choice/decision, hierarchy, comparison, state, timeline or priority. A finding that is a single judgement (A necessity, B reuse pointer, D convention) stays one concise line. Visual quality, regardless of transport: one visual per finding; ≤7 nodes; encode the one thing to notice first with colour/size/position (preattentive); a one-line caption adjacent. Goal: the operator reads it in seconds, then drills down. Binding, not advisory.
+      WHICH diagram fits which intent (flowchart, decision tree, mindmap, C4 L1–L4, sequence, state, ER, quadrant, fishbone, before→after, timeline, class, requirement) — see `ai/directives/agent-inbox/visual-vocabulary.directive.xml` `<DiagramSelection>` and `AX_VISUAL_FIRST_TEXT_LAST`; load it before drawing. Do not default to a flowchart (or one architecture diagram) for everything; pick the shape that matches the question, and never answer a relational question with a paragraph when a picture fits.
     </Axiom>
 
     <Axiom id="AX_VISUAL_TRANSPORT">
@@ -185,12 +200,16 @@
     </Axiom>
 
     <Axiom id="AX_CHAT_OPERATOR_VIEW">
-      The chat report is an operator decision surface, not a technical dump. It shows pictures,
-      compact tables and minimal reproduction scenarios. Detailed evidence — exact `file:line` chains,
-      private method names, proofs, test-gap explanations, counter-checks, commands to run, long
-      rationale — lives in README/HISTORY artifacts and GitLab comments, where locations are
-      contextual/clickable. In chat NEVER print raw unclickable `file:line` tokens or scatter many
-      code fragments: name the entity/module/scenario in plain words and link the artifact section.
+      The chat report is an operator decision surface, not a technical dump. **Visual-first,
+      text-last** (`visual-vocabulary AX_VISUAL_FIRST_TEXT_LAST`): it shows pictures, compact tables
+      and minimal reproduction scenarios; every relational block is a diagram, and text is reduced to
+      captions, labels, one-line verdicts and «ожидаемо». A paragraph longer than ~2 short sentences
+      that describes a flow/branch/hierarchy/relationship is a defect — draw it instead. Detailed
+      evidence — exact `file:line` chains, private method names, proofs, test-gap explanations,
+      counter-checks, commands to run, long rationale — lives in README/HISTORY artifacts and GitLab
+      comments, where locations are contextual/clickable. In chat NEVER print raw unclickable
+      `file:line` tokens or scatter many code fragments: name the entity/module/scenario in plain
+      words and link the artifact section.
       Every finding in chat = one-line problem → minimal real call/reproduction snippet showing how
       the error is triggered → state/call/defect diagram showing where it breaks → one-line expected
       behaviour. Code in chat is a readable reproduction of the failure (real call with real
@@ -578,8 +597,17 @@
        <Action>
         1. Choose visual transport per the destination check above (see Precondition). Per `AX_VISUALIZE_WHEN_RELATIONAL`: relational findings → picture; single judgements → prose. Per `AX_SCANNABLE_OUTPUT`: use emoji verdict icons (✅⚠️❌) and risk colours (🟢🟡🔴).
         2. Emit the mandatory scope summary first per `AX_CHANGESET_SCALE` / &lt;OutputFormat&gt; §2: headline line + by-category table + file map. The file map is rendered for every MR size, never skipped.
-        3. Render the context/container diagram per `AX_VISUALIZE_WHEN_RELATIONAL` (C4-style: system boundary zone, internal containers coloured by verdict, external systems as black boxes, legend outside the diagram).
-        4. Add flow diagrams only for non-trivial scenarios; one per scenario, ≤7 nodes, one caption each. Omit the section if no non-trivial flow.
+        3. Render the C4 diagram per `AX_VISUALIZE_WHEN_RELATIONAL` (label the level: L1 context →
+           L2 container — always; L3 component inside the touched container and L4 code/class view
+           when the MR's complexity calls for them; containers coloured by verdict, external systems
+           as black boxes, legend outside the diagram).
+        4. Add behaviour/decision pictures for non-trivial scenarios; one per scenario, ≤7 nodes, one
+           caption each. Use the full `visual-vocabulary` repertoire: `sequenceDiagram`/before→after
+           for behaviour, decision tree (`flowchart` diamonds) for choices/gates, mindmap for
+           options/causes/hierarchy, quadrant for risk/priority, state/ER/fishbone/timeline when they
+           fit. Omit a rung only when it genuinely has no content (trivial change → `n/a`), never
+           because prose feels easier. Text around every diagram is a one-line caption — do not
+           narrate the diagram in prose (`AX_VISUAL_FIRST_TEXT_LAST`).
         5. Emit per-entity cards ordered by reversibility per `AX_REVERSIBILITY_MODULATES_SCRUTINY` (one-way doors first): name · role · reconstructed rationale · verdict with emoji per `AX_SCANNABLE_OUTPUT` · stable ID per `AX_STABLE_FINDING_IDS` · open question (Q-ID if unresolved). Prose for ❌ unjustified; one line for ✅⚠️.
         6. Visualize every relational finding from STEP_7 per `AX_VISUALIZE_WHEN_RELATIONAL`; assign R-IDs per `AX_STABLE_FINDING_IDS`. Single-judgement findings stay prose.
         7. Reconcile candidates against `prior_threads` / `my_drafts` per `AX_PRIOR_DISCUSSION_AWARENESS`: drop duplicates, convert already-raised into reply-to-thread candidate, mark correction-replies, list awaiting-my-reply threads.
@@ -594,7 +622,8 @@
          2а. **Чат — операторский, не технический дамп (`AX_CHAT_OPERATOR_VIEW` + `writing-style ReadabilityContract`):** в чате нет сырых `file:line`, приватных методов, pipe-цепочек (`цепочка: … | триггер: … | …`), внутренних токенов (`proven`, `no-test`, `AX_*`, `D-*`, `major`) и длинных proof/test-gap/команд; API/DX — один компактный блок на модуль с «было/стало»; каждая находка — проблема одной строкой + минимальный воспроизводящий вызов + схема + «ожидаемо». Видимая часть читается человеком за 15 секунд; детали — в README/артефакте/GitLab. Проверка: `gennady readability --surface chat` (тот же чекер, что у `vcs-reply`) или ручная сверка критериев. ✗/✓
          3. **Шапка** — первая строка: `ref` как markdown-ссылка `[ref](webUrl)` (кликабельная, НЕ голый URL и НЕ голый текст), затем `title`. ✗/✓
          4. **Обзор — карта изменения ПЕРВОЙ** (`AX_CHANGE_MAP`): граф сущностей с цветом по типу изменения + файлы подписью + серые соседи + строка «что произошло». Есть хотя бы ОДНА диаграмма (даже на однострочный MR — минимальная карта). Ниже — строка размера + таблица категорий + вторичная карта файлов + компактная `Фактура MR` (проблема/гарантии/минимальное решение/ключевые узлы/риски). Отчёт без диаграммы = ✗, возврат. ✗/✓
-         5. **Лесенка понимания (`AX_COMPREHENSION_LADDER`)** отрисована медиумом (action 0): §3 **C4/helicopter — ВСЕГДА** (даже на дельте, отдельно от карты изменения); §4 **Поведение** — sequence (новый флоу) ИЛИ было→стало (рефактор); §4b **Сценарии** — use-case «зачем», grounded (не заявлено → «предполагаемый»). Нетривиальный MR без C4 / без поведения / без сценариев = ✗. Тривиальный (опечатка/конфиг) — карта + строка «зачем», остальное можно `n/a — <причина>`. ✗/✓
+         5. **Лесенка понимания (`AX_COMPREHENSION_LADDER`)** отрисована медиумом (action 0): §3 **C4/helicopter — ВСЕГДА** (даже на дельте, отдельно от карты изменения; уровни C4 L1–L4 подписаны, L2 обязателен); §4 **Поведение** — sequence (новый флоу) ИЛИ было→стало (рефактор); §4b **Сценарии** — use-case «зачем», grounded (не заявлено → «предполагаемый»); плюс decision tree для выбора/гейтов, quadrant для риска и mindmap/state/ER там, где это несёт смысл — не только архитектурные/flowchart схемы. Нетривиальный MR без C4 / без поведения / без сценариев = ✗. Тривиальный (опечатка/конфиг) — карта + строка «зачем», остальное можно `n/a — <причина>`. ✗/✓
+         5а. **Визуал первым, текст последним (`AX_VISUAL_FIRST_TEXT_LAST`):** каждая реляционная секция открывается схемой, а не абзацем; текст — только подписи/лейблы/однострочные вердикты/минимальное воспроизведение; нет абзаца >2 коротких предложений, пересказывающего схему; нет секции, где процесс/ветвление/иерархия/связь описаны прозой без схемы; в отчёте ≥4 разных типа схем (карта изменения, C4, поведение, сценарии/риски/решения) — «один flowchart на всё» = ✗. ✗/✓
          6. **Разбор сущностей** — карточки с [E-IDs], ролью, вердиктом (✅/⚠️/❌), обоснованием. ✗/✓
          7. **Таблица кандидатов** — колонки ID/Файл/Строка/Проблема/Ось/Вид/Важность/Разбор/Локус/Доказательство; `refuted` в таблице нет; только `proven` или решённые вопросы со ссылкой на H/Q-ID; `plausible`/`weak`/`arch-suspect`/`undecided` в кандидатах только после `resolved|converted`. ✗/✓
          7а. **Точки обсуждения и решения** — `## Точки обсуждения` (H/Q-ID, факты path+symbol, что проверить, статус) заполнена или `n/a — <причина>` в task/README; нерешённые точки не попали в кандидаты/постинг/handoff; секция `## Решения обсуждения` создана в README (её фиксацию выбора оператора, включая «к действиям», проверяет обязательный этап «Обсуждение» после синтеза и `--quality`, а не этот SelfCheck синтеза); при подозрении на причину выше — трассировка в неизменённые узлы с path+symbol и владельцем. ✗/✓
@@ -609,7 +638,7 @@
   </ExecutionPlan>
 
   <OutputFormat>
-    ONE consolidated report document, assembled in `STEP_8` per `AX_REPORT_ASSEMBLY`. Operator-facing Russian in the register defined by `AX_OPERATOR_LANGUAGE`. Visual transport per `AX_VISUAL_TRANSPORT` mandatory precondition. Scannable structure per `AX_SCANNABLE_OUTPUT`: emoji verdict icons (✅⚠️❌), risk colours (🟢🟡🔴), `---` between sections, compact tables over prose, details only for critical. Stable IDs per `AX_STABLE_FINDING_IDS` ([E1], [R2], [Q3]). Cross-references per `AX_SAY_IT_ONCE` — reference IDs, never retell.
+    ONE consolidated report document, assembled in `STEP_8` per `AX_REPORT_ASSEMBLY`. Operator-facing Russian in the register defined by `AX_OPERATOR_LANGUAGE`. Visual transport per `AX_VISUAL_TRANSPORT` mandatory precondition. **Visual-first, text-last (`AX_VISUAL_FIRST_TEXT_LAST`):** the report is a sequence of diagrams with one-line captions, not prose with an occasional diagram; every section below that carries relational meaning opens with its picture; text stays a caption/label/one-line verdict; never write a paragraph that retells a diagram. Use the full repertoire — flow/decision/sequence/state/ER/quadrant/mindmap/C4 L1–L4/before→after/fishbone/timeline/class — selected by intent (`visual-vocabulary <DiagramSelection>`), not only architecture diagrams. Scannable structure per `AX_SCANNABLE_OUTPUT`: emoji verdict icons (✅⚠️❌), risk colours (🟢🟡🔴), `---` between sections, compact tables over prose, details only for critical. Stable IDs per `AX_STABLE_FINDING_IDS` ([E1], [R2], [Q3]). Cross-references per `AX_SAY_IT_ONCE` — reference IDs, never retell.
 
     Document structure, top to bottom:
 
@@ -622,11 +651,11 @@
        - **Фактура MR (compact):** problem/task, guarantees, minimal sufficient solution, key scenario-graph nodes, risks — shown before any research/discussion topics; full details live in `spec.task.md`, research grounds in `research.md`.
        Then 1–2 sentences + verdict tally per `AX_STABLE_FINDING_IDS` (N ✅ / N ⚠️ / N ❌). No findings yet — the shape, not the details.
     ---
-    3. **Архитектура [helicopter / C4] — mandatory, ALWAYS (even on a delta).** Rung 2 of `AX_COMPREHENSION_LADDER`: a C4-style container diagram per `AX_VISUALIZE_WHEN_RELATIONAL` (boundary zone / layers, containers coloured by verdict ✅⚠️❌, external systems as black boxes, legend). Distinct from §2: the change map is the delta, this is the system it lands in. Do NOT omit by claiming the change map covers it. Only a trivial change (typo/config) skips it.
+    3. **Архитектура [helicopter / C4] — mandatory, ALWAYS (even on a delta).** Rung 2 of `AX_COMPREHENSION_LADDER`: a **C4 ladder** per `AX_VISUALIZE_WHEN_RELATIONAL`, level labelled in the caption — L1 Context (people + external systems) and L2 Container (apps/services/stores, always present, coloured by verdict ✅⚠️❌, external systems as black boxes, legend), plus L3 Component inside the touched container and L4 Code (`classDiagram`/flowchart) when the MR's internals/classes matter. Show as many levels as the complexity warrants; never dump all four mechanically on a trivial change. Distinct from §2: the change map is the delta, this is the system it lands in. Do NOT omit by claiming the change map covers it, and do NOT replace it with a text paragraph. Only a trivial change (typo/config) skips the deeper levels, keeping at least a minimal L2 map.
     ---
-    4. **Поведение [behaviour] — HOW it works.** Rung 3: pick ONE by MR nature — a `sequenceDiagram` for a new/changed runtime flow (who calls whom, step by step), OR a **before→after** pair of small flowcharts for a refactor (old shape vs new shape). ≤7 nodes, one caption. Omit only for a trivial change with no behavioural delta.
+    4. **Поведение [behaviour] — HOW it works.** Rung 3: pick ONE by MR nature — a `sequenceDiagram` for a new/changed runtime flow (who calls whom, step by step), OR a **before→after** pair of small flowcharts for a refactor (old shape vs new shape). ≤7 nodes, one caption. Omit only for a trivial change with no behavioural delta (`n/a — <причина>`).
     ---
-    4b. **Сценарии [use-cases] — WHY / зачем.** Rung 4: which product scenario(s) the change serves — actors → scenario nodes, one line «зачем» each (small flowchart). Grounded per `AX_GROUNDED_IN_REPO` / `AX_RECONSTRUCT_RATIONALE` from the MR description + linked ticket; if not stated, reconstruct from code and label «предполагаемый сценарий — подтвердите», never as fact. Trivial change → one line "зачем" instead of a diagram.
+    4b. **Сценарии [use-cases] — WHY / зачем.** Rung 4: which product scenario(s) the change serves — actors → scenario nodes, one line «зачем» each (small flowchart). Grounded per `AX_GROUNDED_IN_REPO` / `AX_RECONSTRUCT_RATIONALE` from the MR description + linked ticket; if not stated, reconstruct from code and label «предполагаемый сценарий — подтвердите», never as fact. Trivial change → one line "зачем" instead of a diagram (`n/a — <причина>` allowed).
     ---
     4c. **API/DX [invocation examples].** README/GitLab carry the full detail (real invocation
        examples «было»/«стало», `file:line`, contract diff, diagram — validated by `--validate`). In
@@ -637,15 +666,19 @@
        No API/DX surface changed → `n/a — <причина>`; details live in the artifact/GitLab.
     ---
     5. **Разбор сущностей [entities].** In CHAT: one compact verdict table
-       `ID | Сущность | Вердикт | Суть одной строкой` ordered by reversibility; detailed
-       rationale/consumers/tests live in README. Add a small state/ownership/relationship diagram
-       where it explains how the entity lives (state model, ownership, flow) — never a list of
-       private methods or prose retelling. `❌ не обоснован` gets one extra sentence; `✅`/`⚠️` is
-       the table line plus optional diagram. Heavy explanation is one click away in the artifact.
+       `ID | Сущность | Вердикт | Суть одной строкой` ordered by reversibility, plus a
+       relationship/ownership **mindmap or flowchart** (entities + who owns/consumes what) whenever
+       there are ≥2 entities — never a prose retelling. Add a small state/ownership/relationship
+       diagram where it explains how the entity lives (state model, ownership, flow). Detailed
+       rationale/consumers/tests live in README. `❌ не обоснован` gets one extra sentence; `✅`/`⚠️`
+       is the table line plus optional diagram. Heavy explanation is one click away in the artifact.
     ---
     6. **Связи и риски [relationships].** Cross-entity findings with R-IDs per `AX_STABLE_FINDING_IDS`. Visualized where relational per `AX_VISUALIZE_WHEN_RELATIONAL`; one caption each. Single-judgement findings stay prose.
 
-       Risk assessment — fixed sub-items adapted for architecture review, in this order:
+       Risk assessment — fixed sub-items adapted for architecture review, in this order, **visualised
+       as one `quadrantChart` (impact × likelihood / severity × confidence) or a compact 2×2 grid**
+       with candidates/entities mapped by ID; each sub-item is one short line with an icon, not a
+       paragraph:
        - 🎯 **Концентрация изменений** — где сосредоточены изменения (файлы/модули с наибольшим churn).
        - 🧪 **Покрытие тестами** — есть ли тесты у затронутых файлов; поведение изменено без тестов = риск.
        - 💥 **Blast-radius** — кто зависит от изменённых сущностей (см. [R-IDs]).
@@ -653,7 +686,7 @@
        - 🚀 **Риски релиза** — миграции, обратная совместимость, смена API, деп-бамп, env/конфиг.
        - 📊 **Уровень риска** — 🟢 низкий / 🟡 средний / 🔴 высокий (mandatory conclusion, ссылается на [E-IDs] и [R-IDs] выше).
     ---
-    7. **Итог и рекомендации [verdict + extraction].** Per `AX_SAY_IT_ONCE`: reference E-IDs and R-IDs, never retell. Table: verdict summary (✅ N / ⚠️ N / ❌ N), package-extraction recommendations per `AX_PACKAGE_EXTRACTION_PROBE`, explicit app↔framework boundary line.
+    7. **Итог и рекомендации [verdict + extraction].** Per `AX_SAY_IT_ONCE`: reference E-IDs and R-IDs, never retell. Table: verdict summary (✅ N / ⚠️ N / ❌ N), package-extraction recommendations per `AX_PACKAGE_EXTRACTION_PROBE`, explicit app↔framework boundary line. When the recommendation branches (approve / request changes / ask / defer) show it as a compact **decision tree** (`flowchart` with `{?}` diamonds, one line per outcome) instead of a prose paragraph; the verdict table stays the only text block.
     ---
     8. **Существующее обсуждение [prior discussion] — only when `prior_threads`/`my_drafts` supplied.** Per `AX_PRIOR_DISCUSSION_AWARENESS`: what other reviewers have already raised (so it is clear what is NOT re-raised below), which threads mention me or await my reply, and which of my own notes/drafts already cover a point. Omit the section entirely when no prior discussion was supplied, and say once in «Обзор» that the analysis ran without prior-discussion context.
     ---
@@ -670,15 +703,22 @@
          символами, который запускает ошибку (как вызывают, в каком случае ломается), НЕ набор
          разрозненных кусков кода и НЕ пересказ приватных методов. Если snippet невозможен —
          нумерованный сценарий из 2–4 шагов.
-       - **Схема** — состояние/поток/дефект-путь, где именно падает состояние или ломается API.
+       - **Схема** — обязательна: состояние/поток/дефект-путь, decision tree (выбор/ветвление),
+         mindmap (варианты/причины) или call-trace/state-diff/api-dx-diff — где именно падает
+         состояние или ломается API. Текст вокруг схемы — одна строка-подпись; не пересказывай
+         схему словами.
        - **Ожидаемо** — одна строка, что должно происходить.
        В чате нет сырых `file:line`, длинных proof-блоков, triage-пересказа, test-gap простыней и
        команд запуска — вместо них ссылка на раздел артефакта (и на комментарий GitLab после
-       постинга). Полный proof-блок остаётся в README/GitLab и проверяется валидатором.
+       постинга). Полный proof-блок остаётся в README/GitLab и проверяется валидатором. Меньше
+       текста — больше схемы: описание проблемы ≤2 коротких предложения, остальное — схема,
+       воспроизведение и «ожидаемо».
     ---
     9a. **Точки обсуждения [discussion points] — separate channel, never findings.** Compact table
        `ID | Тип | Подозрение / вопрос | Факты (путь + символ) | Что проверить | Статус` in README/task
-       and summarized in chat before the Discussion Ask. IDs `H-NN`/`Q-NN`; `Тип` ∈ `hypothesis |
+       и summarized in chat before the Discussion Ask — the summary opens with a **decision tree
+       / mindmap** (topics to deepen → choice → outcome) and keeps the table compact; prose only
+       for one-line captions. IDs `H-NN`/`Q-NN`; `Тип` ∈ `hypothesis |
        question | stop-point`; status `open | in-discussion | resolved | converted | dropped`; facts
        name `file:line` + symbol (including unchanged nodes traced per `AX_CAUSE_TRACE_UNCHANGED`) and
        what to check/owner. `n/a — <reason>` when none. Unresolved points are not posted/handed off.

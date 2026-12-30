@@ -8,7 +8,9 @@ compatibility: opencode
 <Skill name="agent-inbox">
   <Mission>
     Drive review of incoming merge/pull requests as a co-reviewer: bring the change into context →
-    honest fact-check → infographic of WHAT changed → research gate after the spec graph (fact first,
+    honest fact-check → **visual-first infographic** of WHAT changed (minimal text — the less text,
+    the better; maximal visualization — flow, decision tree, mindmap, C4 L1–L4, sequence, state, ER,
+    quadrant, before→after; not only architecture diagrams) → research gate after the spec graph (fact first,
     topics grounded in facts/nodes; selected research/deepening topics queued sequentially one card
     at a time into ONE shared MR worker session, reused across rounds) → workers that trace root
     causes into unchanged neighboring nodes and separate confirmed findings from `Точки обсуждения`
@@ -71,6 +73,11 @@ compatibility: opencode
       (absolute; never `~` in read tools). Single-MR analysis, posting, and self-review — inbox-flow
       loads their rules on the way (`posting-rules`, `arch-interrogation`, `visual-vocabulary`,
       `update-review`). Hold the session invariants to the end, even after context compression.
+      **Visual-first, text-last:** every answer/report carries diagrams in every relational section
+      (change map, C4 L1–L4, behaviour, scenarios, decisions/gates as decision tree, options/causes
+      as mindmap, risk as quadrant, findings with their diagram); visible prose is only captions,
+      labels, one-line verdicts and minimal reproduction — never a wall of text. A text-only or
+      single-architecture-diagram answer is incomplete: redraw it.
     </Step>
   </ExecutionPlan>
 </Skill>

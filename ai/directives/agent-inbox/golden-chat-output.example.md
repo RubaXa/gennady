@@ -4,7 +4,9 @@
 > **Синхронизация:** при любом изменении `OutputFormat` в `arch-interrogation.directive.xml` этот файл обновляется.
 > **Потребление:** агент сверяет с этим примером структуру и степень визуализации своего вывода перед отправкой в чат.
 
-> ⚠️ **Диаграммы здесь нарисованы в ASCII только потому, что markdown-файл не может вызвать визуальный инструмент.** Это НЕ значит «выводи ASCII». Медиум выбирается по `AX_VISUAL_TRANSPORT` + `STEP_8 action 0`: сначала доступный визуальный инструмент (show_widget/visualize/… — если установлен в desktop-хосте), иначе `mermaid`-блок (OpenCode Desktop, Claude Desktop, Codex desktop рендерят Mermaid нативно); ASCII ниже — запасной эталон состава блоков.
+> ⚠️ **Визуал первым, текст последним.** Отчёт — это последовательность схем с однострочными подписями, а не проза с редкой схемой. Текст вокруг схемы — подпись, лейбл, однострочный вердикт или минимальное воспроизведение; абзац >2 коротких предложений, пересказывающий схему, — дефект. Меньше текста — больше схем.
+>
+> Схемы ниже записаны в Mermaid-синтаксисе, потому что этот markdown-файл — эталон состава блоков. В чате медиум выбирается по `AX_VISUAL_TRANSPORT` + `STEP_8 action 0`: сначала доступный визуальный инструмент (show_widget/visualize/… — если установлен в desktop-хосте), иначе `mermaid`-блок (OpenCode Desktop, Claude Desktop, Codex desktop рендерят Mermaid нативно); ASCII — только fallback. Используй всё разнообразие типов: flowchart, **decision tree**, **mindmap**, **C4 L1–L4**, sequence, state, ER, quadrant, before→after, fishbone, timeline — по смыслу (`visual-vocabulary <DiagramSelection>`), не только архитектурные схемы.
 
 ---
 
@@ -16,7 +18,7 @@
 - **Тип изменения:** 🆕 новый · ✏️ изменён · 🗑️ удалён · ↪️ перенесён · `·` было · 🟢 внешняя система
 - **Важность находки:** 🔴 blocker · 🟠 major · 🟡 minor · ⚪ trivial
 - **Оценка рисков:** 🎯 концентрация · 🧪 тесты · 💥 радиус · 🖐 руками · 🚀 релиз · 📊 уровень
-- **Секции:** 🗺 карта изменения · 🏛 архитектура (C4) · 🔄 поведение · 🎬 сценарии · 🔌 API/DX ·
+- **Секции:** 🗺 карта изменения · 🏛 архитектура (C4 L1–L4) · 🔄 поведение · 🎬 сценарии · 🔌 API/DX ·
   🧩 сущности · 🕸 связи и риски · ⚖️ итог · 💬 находки · 💭 точки обсуждения · 🧭 решения обсуждения · 📎 артефакты
 - **Статусы проверок:** 🚦 пайплайны · 🔁 дубли · 🧪 тесты · конфликты — словами
 
@@ -34,16 +36,20 @@ _Вывод: чат — Mermaid (визуальный инструмент в с
 
 **🗺 Карта изменения**
 
+```mermaid
+flowchart LR
+  subgraph Session["Session"]
+    MW["SessionMiddleware ✏️"]:::changed --> IF["SessionStore iface ·"]:::outside
+    IF --> MEM["MemoryStore ·"]:::outside
+    IF --> RDS["RedisSessionStore 🆕"]:::new
+  end
+  RDS --> REDIS[("Redis 🟢")]:::outside
+  classDef new fill:#dafbe1,stroke:#2da44e,color:#1f2328
+  classDef changed fill:#fff8c5,stroke:#bf8700,color:#1f2328
+  classDef outside fill:#f6f8fa,stroke:#8c959f,color:#1f2328
 ```
-┌─ Session ─────────────────────────────────────────────┐
-│  [SessionMiddleware ✏️]──▶[SessionStore iface ·]        │   · = было, не тронуто
-│                    ┌───────────┴───────────┐            │
-│                    ▼                        ▼            │
-│         [MemoryStore ·]          [✅ RedisSessionStore 🆕]│
-│                                    store.ts ──▶ (Redis, внешний 🟢)
-└─────────────────────────────────────────────────────────┘
-Легенда: ✅ обоснован · 🆕 новый · ✏️ изменён · · было · 🟢 внешняя система
-```
+
+_Подпись: новый store за существующим интерфейсом; снаружи — новая зависимость Redis._
 
 **Размер:** средний · 6 файлов · +260/−12 · 3 новых · 2 новых сущности (доминирует код).
 
@@ -66,59 +72,103 @@ src/
 
 </details>
 
-**Фактура MR:** задача — общие сессии для нескольких инстансов; гарантии — сессия переживает рестарт и доступна с любого инстанса; минимальное решение — реализация существующего `SessionStore` поверх внешнего хранилища; ключевые узлы графа — вход `SessionMiddleware` → выбор хранилища → чтение/запись сессии; риск — отказ внешнего хранилища. Детали — в `spec.task.md`, основания ресерча — в `research.md`.
+**Фактура MR:** задача — общие сессии для нескольких инстансов · гарантии — сессия переживает рестарт и доступна с любого инстанса · решение — реализация существующего `SessionStore` поверх внешнего хранилища · риск — отказ внешнего хранилища.
 
 **Проверки:** 🚦 пайплайн — успешно · конфликты — нет · 🔁 дубли — прогнан · 🧪 тесты — новый `store.test.ts` покрывает `RedisSessionStore`.
 
 **DONE:** ✅ ГОТОВО — замечания обработаны, пайплайн зелёный, конфликтов нет.
 
-Итог: 1 ✅ обоснован, 1 ⚠️ слабый.
-
 ---
 
-### 🏛 Архитектура (C4 — всегда)
+### 🏛 Архитектура — C4 L1 (context)
 
-```
-┌─ System: Session ───────────────────────────────┐
-│  [SessionMiddleware ✏️] ──▶ [SessionStore iface] │
-│                    ┌──────────┴──────────┐        │
-│           [MemoryStore ·]      [✅ RedisStore 🆕]──┼─▶ (Redis, внешний 🟢)
-└───────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  U["Пользователь"] --> SYS["Система: Session"]
+  SYS --> IDP["Identity provider 🟢"]
+  SYS --> RDS["Redis (внешний) 🟢"]
 ```
 
-Где встроено: хранилище выбирается за существующим интерфейсом; наружу — новая зависимость Redis.
+_Подпись: C4 L1 — кто пользуется и какие внешние системы рядом._
+
+### 🏛 Архитектура — C4 L2 (container)
+
+```mermaid
+flowchart TB
+  subgraph SYS["Система: Session"]
+    UI["Web UI"]:::outside
+    MW["SessionMiddleware ✏️"]:::changed
+    ST["SessionStore iface ·"]:::outside
+    MEM["MemoryStore ·"]:::outside
+    RDS["RedisSessionStore 🆕"]:::new
+    UI --> MW --> ST
+    ST --> MEM
+    ST --> RDS
+  end
+  RDS --> REDIS[("Redis 🟢")]:::outside
+  classDef new fill:#dafbe1,stroke:#2da44e,color:#1f2328
+  classDef changed fill:#fff8c5,stroke:#bf8700,color:#1f2328
+  classDef outside fill:#f6f8fa,stroke:#8c959f,color:#1f2328
+```
+
+_Подпись: C4 L2 — хранилище выбирается за существующим интерфейсом; наружу — новая зависимость Redis._
+
+> L3 Component (модули внутри `Session`) и L4 Code (`classDiagram`) добавляются, когда MR меняет
+> внутренности контейнера или классовую структуру; на этом MR достаточно L1+L2, L3 — ниже.
+
+### 🏛 Архитектура — C4 L3 (component: Session)
+
+```mermaid
+flowchart LR
+  subgraph API["HTTP layer"]
+    H["/login · /me"]:::outside
+  end
+  subgraph CORE["Session core"]
+    MW["SessionMiddleware ✏️"]:::changed --> CFG["config/redis.ts 🆕"]:::new
+    MW --> FAC["store factory"]:::outside
+  end
+  H --> MW
+  FAC --> RDS["RedisSessionStore 🆕"]:::new
+  FAC --> MEM["MemoryStore ·"]:::outside
+  classDef new fill:#dafbe1,stroke:#2da44e,color:#1f2328
+  classDef changed fill:#fff8c5,stroke:#bf8700,color:#1f2328
+  classDef outside fill:#f6f8fa,stroke:#8c959f,color:#1f2328
+```
+
+_Подпись: C4 L3 — выбор стора и конфиг внутри touched-контейнера._
 
 ---
 
 ### 🔄 Поведение (новый поток)
 
-```
- Клиент        SessionMiddleware      RedisStore        Redis
-   │  запрос         │                    │               │
-   │────────────────▶│  get(sid)          │               │
-   │                 │───────────────────▶│  GET sid      │
-   │                 │                    │──────────────▶│
-   │                 │◀───────────────────│  value        │
-   │◀── сессия ──────│                    │               │
+```mermaid
+sequenceDiagram
+  participant C as Клиент
+  participant M as SessionMiddleware
+  participant W as RedisStore
+  participant R as Redis
+  C->>M: запрос
+  M->>W: get(sid)
+  W->>R: GET sid
+  R-->>W: value
+  W-->>M: сессия
+  M-->>C: ответ с сессией
 ```
 
-Сессия читается из Redis; при промахе создаётся заново.
+_Подпись: сессия читается из Redis; при промахе создаётся заново._
 
 ---
 
 ### 🎬 Сценарии (зачем)
 
-```
-Горизонтальное масштабирование (несколько инстансов)
-        │
-        ▼
-  Сессия общая между инстансами  ──▶  RedisStore (вне процесса)
-        │
-        ▼
-  Пользователь попал на другой инстанс → сессия жива
+```mermaid
+flowchart TD
+  GOAL["Горизонтальное масштабирование"] --> SHARED["Сессия общая между инстансами"]
+  SHARED --> RDS["RedisStore (вне процесса)"]
+  RDS --> OK["Пользователь попал на другой инстанс → сессия жива"]
 ```
 
-_(Источник: описание MR; сценарий заявлен автором.)_
+_Подпись: сценарий из описания MR (заявлен автором)._
 
 ---
 
@@ -131,13 +181,34 @@ _(Источник: описание MR; сценарий заявлен авт�
 + const store = config.redisUrl ? new RedisSessionStore(config.redisUrl) : new MemorySessionStore();
 ```
 
-Одно изменение для вызывающего кода: интерфейс `SessionStore` тот же; без `REDIS_URL` остаётся память.
+```mermaid
+flowchart LR
+  OLD["Было: MemorySessionStore()"]:::outside --> C1["SessionStore"]:::outside
+  NEW["Стало: Redis ? RedisStore : Memory"]:::new --> C2["SessionMiddleware"]:::changed
+  C1 -.->|интерфейс тот же| C2
+  classDef new fill:#dafbe1,stroke:#2da44e,color:#1f2328
+  classDef changed fill:#fff8c5,stroke:#bf8700,color:#1f2328
+  classDef outside fill:#f6f8fa,stroke:#8c959f,color:#1f2328
+```
+
+_Подпись: одно изменение для вызывающего кода; интерфейс `SessionStore` тот же; без `REDIS_URL` остаётся память._
 
 ---
 
 ### 🔎 Исследование
 
-**База знаний:** использован `[PAT-0007]` — выбор хранилища за существующим интерфейсом снижает радиус; пробелы: отказ внешнего хранилища. Детали: `gennady research show PAT-0007 --json` · `research.md` · добавлен knowledge-узел `[PAT-0008]` (ingest).
+```mermaid
+mindmap
+  root((База знаний))
+    Использовано
+      PAT-0007 выбор хранилища за интерфейсом
+    Добавлено
+      PAT-0008 отказ внешнего хранилища
+    Пробелы
+      Нет данных по graceful degradation
+```
+
+_Подпись: детали — `gennady research show PAT-0007 --json`, `research.md`._
 
 ---
 
@@ -156,9 +227,25 @@ stateDiagram-v2
   Redis --> Memory: ошибка записи (сейчас не переключается)
 ```
 
+_Подпись: жизненный цикл выбора хранилища; ветка ошибки записи — находка R2._
+
 ---
 
 ### 🕸 Связи и риски
+
+```mermaid
+quadrantChart
+  title Риски находок: impact × вероятность
+  x-axis Низкая вероятность --> Высокая вероятность
+  y-axis Низкое влияние --> Высокое влияние
+  quadrant-1 Решить сейчас
+  quadrant-2 Наблюдать
+  quadrant-3 Принять
+  quadrant-4 Проверить
+  "R2: сессия не сбрасывается": [0.6, 0.85]
+  "R3: ioredis не объявлен": [0.8, 0.7]
+  "E2: дублирование env": [0.5, 0.3]
+```
 
 - 🎯 **Концентрация:** основной код в `RedisSessionStore`; middleware затронут минимально.
 - 🧪 **Тесты:** покрыт `RedisSessionStore`; middleware — без новых тестов.
@@ -177,7 +264,17 @@ stateDiagram-v2
 | ⚠️ слабый       | 1          | `[E2]` |
 | ❌ не обоснован | 0          | —      |
 
-**Рекомендация:** согласовать конфиг ([Q1]) и убедиться, что при недоступности Redis система продолжает работать, а не падает.
+```mermaid
+flowchart TD
+  Q{"Есть blocker?"} -->|нет| Q2{"Есть major-находки?"}
+  Q -->|да| RC["Request changes"]
+  Q2 -->|да| RC
+  Q2 -->|нет| Q3{"Конфиг Q-01 согласован?"}
+  Q3 -->|да| OK["Approve"]
+  Q3 -->|нет| ASK["Вопрос оператору: Q-01"]
+```
+
+_Подпись: рекомендация — согласовать конфиг ([Q1]) и проверить поведение при недоступном Redis._
 
 ---
 
@@ -217,6 +314,14 @@ flowchart LR
 
 ### 💭 Точки обсуждения
 
+```mermaid
+flowchart TD
+  Q["Q-01: что делать при недоступном Redis?"] --> A["Fallback на память"]
+  Q --> B["Вернуть ошибку наружу"]
+  A --> V["Проверить путь отказа и владельца состояния"]
+  B --> V
+```
+
 | ID   | Тип      | Подозрение / вопрос                                      | Факты (путь + символ)                                                                          | Что проверить                                     | Статус   |
 | ---- | -------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------- |
 | Q-01 | question | что делать при недоступном Redis и кто владелец решения? | `src/session/store.ts:42` `RedisSessionStore.update`; `src/config/app.config.ts:18` `redisUrl` | путь отказа, fallback и владелец состояния сессии | resolved |
@@ -231,7 +336,7 @@ flowchart LR
 
 **Артефакты:** [папка отчёта](/abs/report) · [README](/abs/report/README.md) · [HISTORY](/abs/report/HISTORY.md)
 
-Схемы в чате: карта ✓ · C4 ✓ · поведение ✓ · сценарии ✓ · API/DX ✓ · состояние ✓ · находка ✓
+Схемы в чате: карта ✓ · C4 L1 ✓ · C4 L2 ✓ · C4 L3 ✓ · поведение ✓ · сценарии ✓ · API/DX ✓ · mindmap ✓ · состояние ✓ · quadrant ✓ · decision tree ✓ · находка ✓
 
 **Статус:** [group/proj!510](https://gitlab.example.com/group/proj/-/merge_requests/510) · роль reviewer · найдено 3 · закрыто 3 · открыто 0 · 🚦 успешно · конфликты нет · 📨 пропущено · ✅ ГОТОВО
 

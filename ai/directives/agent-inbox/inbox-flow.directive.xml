@@ -572,14 +572,21 @@
     Hold these to the end of the session, even after context compression. Every time, on each "next
     MR", regardless of size:
 
-    1. **Always visualize the change.** First thing, before prose — a change map in chat (see
-       `AX_CHANGE_MAP` in arch-interrogation): entities/components as nodes coloured by change type
-       (🆕/✏️/🗑️/↪︎), files annotated, greyed neighbors, one caption "что произошло". An answer that
-       is just a link to the MR, with no visual, is forbidden.
+    1. **Visual-first, text-last — always visualize the change.** First thing, before prose — a
+       change map in chat (see `AX_CHANGE_MAP` in arch-interrogation): entities/components as nodes
+       coloured by change type (🆕/✏️/🗑️/↪︎), files annotated, greyed neighbors, one caption "что
+       произошло". An answer that is just a link to the MR, with no visual, is forbidden. **Less
+       text, more diagrams**: text is only captions/labels/one-line verdicts/minimal reproduction; a
+       paragraph longer than ~2 short sentences describing a process, branch, choice, hierarchy,
+       dependency, state, boundary, comparison, cause or risk is a defect — convert it into a
+       diagram or table. More visualization is always better than more prose.
     2. **Everything in chat must render; a visual is mandatory — in EVERY outcome, for EVERY MR.**
-       Relational meaning (file map, C4, flows, delta, API/DX change, call trace) → a picture, not
-       prose. WHICH diagram fits which intent — `INCLUDE_ONCE("ai/directives/agent-inbox/visual-vocabulary.directive.xml")`
-       (not everything is a flowchart). Medium: **probe the actual desktop host capability** — first
+       Relational meaning (file map, C4, flows, delta, decisions, hierarchies, API/DX change, call
+       trace) → a picture, not prose. WHICH diagram fits which intent — `INCLUDE_ONCE("ai/directives/agent-inbox/visual-vocabulary.directive.xml")`
+       (not everything is a flowchart — use the full repertoire: flowchart/process, decision tree
+       for choices and gates, mindmap for options/causes/hierarchy, C4 L1 Context → L2 Container →
+       L3 Component → L4 Code, sequence, state, ER, quadrant, fishbone, before→after, timeline,
+       class, requirement). Medium: **probe the actual desktop host capability** — first
        any installed visual tool whose name/description mentions show_widget / visualize / visual /
        render_diagram / diagram / chart / artifact / canvas → USE IT; otherwise emit a ```mermaid block
        (OpenCode Desktop, Claude Desktop/Cowork and Codex desktop render Mermaid natively in chat).
@@ -594,9 +601,11 @@
        название интента, не обязательный синтаксис в чате, но Mermaid в чате допустим и является
        основным медиумом при отсутствии визуального инструмента.
        Текст — для мотивации, не для пересказа процесса.
-       **The change map (invariant 1) and the comprehension ladder (change map + C4 + behaviour +
-       scenarios) are DIFFERENT diagrams — all four are emitted in chat as separate blocks. The change
-       map does NOT replace C4/behaviour/scenarios.**
+       **The change map (invariant 1) and the comprehension ladder (change map + C4 L1–L4 + behaviour
+       + scenarios + decision/risk visuals) are DIFFERENT diagrams — all are emitted in chat as
+       separate blocks. The change map does NOT replace C4/behaviour/scenarios; one architecture
+       diagram does NOT satisfy the visual contract. Report without decision tree/quadrant/mindmap
+       where a choice, risk or hierarchy exists = incomplete. Wall of prose instead of diagrams = ✗.**
        **Примеры кода и API/DX:** реальные примеры вызова с `file:line` и настоящими символами
        обязательны для API/DX-изменений и находок про API/поведение/состояние/контракт (не псевдокод);
        все Mermaid/PlantUML-блоки валидируются (`inbox-review-plan --validate`).
@@ -704,7 +713,8 @@
   </InboxPresentation>
 
   <HardRules>
-    1. **Always visualize** (invariant 1) — no answer without a change map / diagram.
+    1. **Always visualize** (invariant 1) — no answer without a change map / diagram; visual-first,
+       text-last (`visual-vocabulary AX_VISUAL_FIRST_TEXT_LAST`).
     2. **Post only after Ask.** A checkbox in the menu = consent to the shown text (show texts next to
        the checkboxes). No check → no post. No dry-run (Ask already confirmed; the CLI flag is for
        manual debugging).
@@ -1056,11 +1066,16 @@
        а Ask «ответить или явно отказаться». After synthesis/validation and BEFORE any action Ask,
        show compactly:
        - **Фактура MR** — задача/проблема, гарантии, минимальное решение, ключевые узлы графа, риски;
-       - **Находки** — только подтверждённые (proven) или решённые вопросы;
+         открывается схемой/таблицей, текст — одна строка-подпись на пункт;
+       - **Находки** — только подтверждённые (proven) или решённые вопросы; у каждой реляционной —
+         своя схема (decision tree/mindmap/defect-path и т.п.), не абзац текста;
        - **Точки обсуждения** — `## Точки обсуждения` (H/Q-ID: тип, подозрение/вопрос, факты с
-         путём+символом, что проверить, статус);
+         путём+символом, что проверить, статус); в чате перед Ask — **decision tree** (темы → выбор
+         → исход) или mindmap и компактная таблица;
        - **Темы углубить** — проверка причины в неизменённых узлах/владельце, универсальность/второй
          экземпляр, вопросы автору/оператору.
+       Весь блок — визуально-первый: меньше текста, больше схем (decision tree для выбора, mindmap
+       для тем, quadrant для приоритетов); абзацы только как подписи ≤2 коротких предложений.
        Fire ONE native Ask (`AX_ASK_NATIVE`, multiSelect) with the topics plus an explicit
        **«к действиям»** option (Other for custom question/topic). If the operator selects topics —
        queue ALL selected topics and dispatch them ONE AT A TIME to the MR's existing
@@ -1370,9 +1385,17 @@
     - **Причина в неизменённых узлах (`AX_CAUSE_TRACE_UNCHANGED`):** если изменённый симптом может быть следствием неизменённого узла/механизма — обязательна трассировка вызовов/данных/механизма до владельца (repo search/read), в артефактах путь `file:line` + символ и узел-владелец; цепочка рассматривается в `## Точки обсуждения`, пока не доказана. Стилевые NIT к нетронутому коду запрещены. Если причина доказана локально и владелец выше не меняет вывод — `point-fix` и стоп.
     - **Research (шаг 5b — после spec-графа, до групп):** сначала `gennady research brief "<фактура/механизмы/риски>" --json` по `~/.gennady/review-research`; показать компактную `Фактура MR` + сжатый вывод базы/пробелы/ID/команды + таблицу `Тема | Из каких фактов / узлов следует | Что ищем | Зачем`, различая узлы базы и честный внешний ресерч; Ask `multiSelect` с темами + «не делать ресерч — сразу к трекам» (skip побеждает); `--scaffold-research <dir>` создаёт авто-секции `### T-NN`; выбранные темы в очередь и последовательно по одной карточке в общий MR-воркер ресерча/углубления (один на MR, сессия переиспользуется между темами и раундами; не по воркеру на тему и не весь список одним промптом; `AX_MR_DEEPEN_WORKER_REUSE`); гейт перед следующей темой — `--validate-topic <dir> --topic <T-NN>` (поля, объём, источник; не FILL/TODO); `## База знаний`: used/added IDs, сжатый вывод, `research show <ID> --json` (citations mandatory; нет тем/пропуск — `n/a — <причина>`); после ресерча `research ingest <research.md> --report <dir> --ref <ref>` обогащает базу; результаты направляют треки; ресерч не смешивается с находками и может быть опубликован отдельным кластером в Actions Ask.
     - **Diagrams validated:** все Mermaid и PlantUML-блоки проверяются `inbox-review-plan --validate` (парсер Mermaid + render-check PlantUML) до синтеза/постинга; битая схема → fail, исправить или перевести на другой движок.
-    - **Synthesis ladder:** change map → C4 (всегда) → поведение (sequence\|before→after) → сценарии; фактура MR; точки обсуждения; сущности/риски/вердикты/кандидаты с proof; «Отозвано при проверке». README/HISTORY — из task-файлов на диске, не из пересказов.
+    - **Synthesis ladder (visual-first, text-last):** change map → C4 L1–L4 (L2 всегда, L1/L3/L4 по
+       сложности; каждый уровень подписан) → поведение (sequence\|before→after) → сценарии;
+       decision tree для выбора/гейтов, quadrant для риска, mindmap для идей/опций/причин,
+       state/ER/fishbone/timeline/class по смыслу; фактура MR; точки обсуждения; сущности/риски/вердикты/кандидаты
+       с proof и схемой; «Отозвано при проверке». Текст — только подписи/лейблы/однострочные
+       вердикты/минимальное воспроизведение; абзац >2 коротких предложений, пересказывающий схему, —
+       дефект. README/HISTORY — из task-файлов на диске, не из пересказов. Валидатор
+       (`inbox-review-plan --validate`) требует схему в «Архитектура» и diagram-or-n/a в
+       «Поведение»/«Сценарии» (плюс `api-dx-diff` в API/DX).
     - **Chat = проекция README:** доступный визуальный инструмент (если установлен) или Mermaid в чате (desktop-приложения рендерят Mermaid), ASCII — только fallback; иконки/скелет — `AX_CHAT_ICON_STANDARD`. `Проверки:` = пайплайн 🚦, конфликты словами, дубли 🔁, тесты 🧪 + `DONE:`.
-    - **H_CHAT_DIAGRAM_COUNT:** блоков схем в чате ≥ не-n/a mermaid в README (4 секции) + строка «Схемы в чате: …».
+    - **H_CHAT_DIAGRAM_COUNT:** блоков схем в чате ≥ не-n/a mermaid в README (4 секции) + строка «Схемы в чате: …»; в чате обязательны разнотипные схемы (карта, C4, поведение, сценарии, решения/риски/находки), а не один flowchart.
     - **Gates silent:** `--validate` не анонсировать; суржик «enriched пройдена» запрещён.
 
     ## Worker return contract (mandatory)
