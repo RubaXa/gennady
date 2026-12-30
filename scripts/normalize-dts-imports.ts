@@ -14,7 +14,8 @@ import { logger } from '../shared/common/logger.ts';
  */
 async function normalizeDtsImports(): Promise<void> {
   logger.info(`[normalizeDtsImports] [idle → scanning] Searching declaration files`);
-  const files = await fg('dist/**/*.d.ts');
+  const root = resolve(process.argv[2] ?? 'dist');
+  const files = await fg('**/*.d.ts', { cwd: root, absolute: true });
   let rewrites = 0;
 
   for (const filePath of files) {
@@ -55,7 +56,7 @@ async function normalizeDtsImports(): Promise<void> {
       const rewritten =
         alias === null
           ? specifier.replace(/\.ts$/, '.js')
-          : `./${relative(dirname(resolve(filePath)), resolve('dist', alias))
+          : `./${relative(dirname(resolve(filePath)), resolve(root, alias))
               .split('\\')
               .join('/')}`.replace(/\.ts$/, '.js');
       if (rewritten !== specifier) {

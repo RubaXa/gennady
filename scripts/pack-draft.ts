@@ -184,10 +184,7 @@ function packDraft(): void {
   let tgzName: string | undefined;
   try {
     logger.info(`[main] [bumping → building] Building publish artifacts`);
-    run('npm', ['run', 'build:publish']);
-
-    logger.info(`[main] [building → packing] Packing tarball`);
-    const packOutput = runCapture('npm', ['pack', '--json']);
+    const packOutput = runCapture('npm', ['run', '--silent', 'pack:local']);
     tgzName = (JSON.parse(packOutput) as Array<{ filename: string }>)[0].filename;
     const tgzPath = resolve(rootDir, tgzName);
 

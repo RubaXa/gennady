@@ -26,6 +26,10 @@ import ts from 'typescript';
 import { pathToFileURL } from 'node:url';
 import { cleanTestChildEnv } from '../../cli/__tests__/tool-behavior/run-cli.ts';
 
+const packageStart = performance.now();
+function timing(name: string, at: number) {
+  console.log('[package-test]', name, Math.round(performance.now() - at), 'ms');
+}
 const ROOT = resolve(import.meta.dirname, '../..');
 const ENTRIES = {
   '.': ['createMonitor', 'diff', 'observe', 'DuplicateProviderError', 'ProviderNotFoundError'],
@@ -314,19 +318,45 @@ describe('declared local package exports (R3)', () => {
     symlinkSync(realpathSync(join(ROOT, 'node_modules')), join(build, 'node_modules'), 'dir');
     // The runtime archives use the locked dependency tree, never files in build/dist.
     // Always join the compiler before a failure can release the fixture.
-    const compile = promisify(execFile)('npm', ['run', 'build:publish'], commandOptions(build));
+    const stale = join(build, 'dist/chunks/retired-fixture.js');
+    mkdirSync(dirname(stale), { recursive: true });
+    writeFileSync(stale, 'old build');
+    mkdirSync(join(build, 'dist/inbox-serve'));
+    writeFileSync(join(build, 'dist/inbox-serve/index.html'), 'dashboard');
+    timing('prepare', packageStart);
+    const compile = promisify(execFile)(
+      'npm',
+      ['run', '--silent', 'pack:local', '--', '--pack-destination', fixture],
+      commandOptions(build)
+    );
     if (availableParallelism() <= 2) await compile;
     let runtimePackages;
+    const runtimeStart = performance.now();
     try {
       runtimePackages = prepareRuntime(fixture);
+      timing('runtime', runtimeStart);
     } finally {
       await compile;
     }
-    const [pack] = JSON.parse(
-      run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', fixture], build)
-    ) as Array<{ filename: string; files: Array<{ path: string }> }>;
+    const result = await compile;
+    for (const line of result.stderr.split('\n'))
+      if (line.startsWith('[package]')) console.log(line);
+    const [pack] = JSON.parse(result.stdout) as Array<{
+      filename: string;
+      files: Array<{ path: string }>;
+    }>;
     context.files = new Set(pack.files.map(({ path }) => path));
 
+    assert.ok(!context.files.has('dist/chunks/retired-fixture.js'));
+    assert.ok(!context.files.has('dist/inbox-serve/index.html'));
+    assert.equal(readFileSync(stale, 'utf8'), 'old build');
+    assert.equal(readFileSync(join(build, 'dist/inbox-serve/index.html'), 'utf8'), 'dashboard');
+    for (const asset of [
+      'cli/cmd/README.md',
+      'cli/cmd/orient/README.md',
+      'dist/ai/agents/agent-review-verifier.xml',
+    ])
+      assert.ok(context.files.has(asset), asset);
     const dependency = `file:${join(fixture, pack.filename)}`;
     const original = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const consumerPackage = {
@@ -354,6 +384,7 @@ describe('declared local package exports (R3)', () => {
         },
       })
     );
+    const installStart = performance.now();
     // Native dependency peer/build readiness is not this export-layout contract. Preserve the
     // installed lock closure without re-solving its existing tree-sitter optional peer mismatch.
     run(
@@ -369,6 +400,7 @@ describe('declared local package exports (R3)', () => {
       ],
       consumer
     );
+    timing('npm-install', installStart);
     const installed = (context.installed = join(consumer, 'node_modules/gennady'));
     context.manifest = JSON.parse(
       readFileSync(join(installed, 'package.json'), 'utf8')
@@ -402,7 +434,9 @@ describe('declared local package exports (R3)', () => {
     }
   });
   after(() => {
+    const cleanupStart = performance.now();
     if (context.fixture) rmSync(context.fixture, { recursive: true, force: true });
+    timing('cleanup', cleanupStart);
   });
 
   it('installed CLI launches the shipped update worker and writes its cache without network access', async () => {

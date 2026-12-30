@@ -60,7 +60,9 @@ function preparePublishArtifacts(): void {
     pairs: copyPairs.length,
   });
 
-  for (const { source, target } of copyPairs) {
+  const destination = path.resolve(process.argv[2] ?? projectRoot);
+  for (const { source, target: original } of copyPairs) {
+    const target = path.join(destination, path.relative(projectRoot, original));
     if (!existsSync(source)) {
       throw new Error(`Missing publish artifact source: ${source}`);
     }

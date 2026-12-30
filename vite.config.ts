@@ -47,8 +47,8 @@ const nodeBuiltins = (() => {
 function executableBin(): Plugin {
   return {
     name: 'gennady:executable-bin',
-    writeBundle() {
-      chmodSync(resolve(__dirname, 'dist/gennady.js'), 0o755);
+    writeBundle(output) {
+      chmodSync(resolve(output.dir ?? resolve(__dirname, 'dist'), 'gennady.js'), 0o755);
     },
   };
 }
