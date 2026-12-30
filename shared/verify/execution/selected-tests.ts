@@ -88,7 +88,9 @@ export async function runTestSelection(root: string, phase: string, filter: stri
             else resolve(code ?? 1);
           });
         }),
-      controller.signal
+      controller.signal,
+      undefined,
+      [plan.phase]
     );
   } finally {
     process.off('SIGINT', stop);

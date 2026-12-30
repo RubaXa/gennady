@@ -74,6 +74,10 @@ export function selectPhase(
       level: trust as 'local-runner' | 'remote-provider',
       source: sources.sort().join('+'),
     },
-    steps: resolveDependencies(plan.steps, [...new Set(selectedIds)]),
+    steps: resolveDependencies(
+      plan.steps,
+      [...new Set(selectedIds)],
+      phase === 'ready' || phase.startsWith('ready-')
+    ),
   };
 }

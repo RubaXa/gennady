@@ -322,3 +322,28 @@ describe('verify planning', () => {
     );
   });
 });
+
+it('schedules expensive ready observations last without dropping gates or inverting dependencies', () => {
+  const { node } = createPlanningContext();
+  const phases = { ready: { include: ['code'] }, code: { include: ['code'] } };
+  const steps = ['a-build', 'b-test', 'c-check', 'd-check'].map((id) => ({
+    ...node.steps[0]!,
+    id,
+    needs: id === 'b-test' ? ['a-build'] : id === 'd-check' ? ['c-check'] : [],
+    tags: id === 'a-build' ? ['code', 'verify-last'] : ['code'],
+  }));
+  const ids = (plan: VerifyPreset, phase = 'ready') =>
+    selectPhase([plan], phase).steps.map((s) => s.id);
+  const original = steps.map((s) => 'node:' + s.id);
+  assert.deepEqual(ids({ ...node, phases, steps }), [
+    'node:c-check',
+    'node:d-check',
+    'node:a-build',
+    'node:b-test',
+  ]);
+  assert.deepEqual(ids({ ...node, phases, steps }, 'code'), original);
+  assert.deepEqual(
+    ids({ ...node, phases, steps: steps.map((s) => ({ ...s, tags: ['code'] })) }),
+    original
+  );
+});

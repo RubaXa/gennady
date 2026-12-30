@@ -83,6 +83,6 @@ it('keeps review and audit receipts distinct from draft placeholders at their or
       .map((f) => f.line);
   assert.deepEqual(lines(text), []);
   assert.deepEqual(lines(text + '\n<!-- fill me -->'), [text.split('\n').length + 1]);
-  assert.equal(lines(text.replace('"schema": 1', '"schema": 2')).length, 2);
+  assert.equal(lines(text.replace(/"schema":\s*1/, '"schema":2')).length, 2);
   assert.equal(lines(text.replace('<!--/SDD_REVIEW_RECEIPT-->', '')).length, 1);
 });

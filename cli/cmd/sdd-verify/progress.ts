@@ -8,6 +8,7 @@ import type { VerifyStepObserver } from '../../../shared/verify/execution/repair
 export type SddProgress = (event: {
   readonly event:
     | 'START'
+    | 'WARNING'
     | 'PREPARE'
     | 'PHASE_START'
     | 'STEP_START'

@@ -294,6 +294,32 @@ describe('Verify report projection', () => {
 });
 
 describe('runVerifyCommand target integration', () => {
+  it(
+    'checks the selected phase temporary peak before execution and leaves planning slot-free',
+    { skip: process.platform !== 'darwin' },
+    async (t) => {
+      const root = createNodeRepo({ sentinelTypecheck: true });
+      t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+      fs.writeFileSync(
+        path.join(root, 'gennady.yaml'),
+        'delivery:\n  buildResources: { slots: 1, jobs: 1, reserve: 1024, temporaryBytes: { code: 9007199254739967 } }\n'
+      );
+      const run = (planOnly: boolean) =>
+        runVerifyCommand(
+          root,
+          { phase: 'code', planOnly, format: 'json' },
+          { homeDirectory: root }
+        );
+      const plan = await run(true);
+      assert.equal(plan.exitCode, 0, plan.stderr);
+      assert.equal(fs.existsSync(path.join(root, '.git/gennady-build-0.lock')), false);
+      const result = await run(false);
+      assert.equal(result.exitCode, 4);
+      assert.match(result.stderr, /free space.*9007199254740991 bytes required/);
+      assert.equal(fs.existsSync(path.join(root, 'spawned')), false);
+    }
+  );
+
   it('executes declared phase=ci through exact-SHA remote proof and no local command', async () => {
     const root = createNodeRepo();
     try {

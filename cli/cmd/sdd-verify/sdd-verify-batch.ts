@@ -4,9 +4,9 @@
 
 import { BatchObservations } from '../../../shared/verify/execution/batch-observations.ts';
 import { RustRecheckObservations } from '../../../shared/verify/execution/rust-recheck-observations.ts';
-import { approvalExecutionIssue, approvalReport } from '../../../shared/sdd/delegation.ts';
-import { extractSection } from '../../../shared/sdd/section.ts';
-import { parsePhasesOverview } from '../../../shared/sdd/ticket.ts';
+import { approvalReport } from '../../../shared/sdd/delegation.ts';
+import { safeVerifyText } from '../../../shared/verify/reporting/report-safety.ts';
+import { runProjectPreflight } from './preflight.ts';
 import { inspectDelta } from './test-impact.ts';
 import { runSddVerifyFacade } from './sdd-verify.facade.ts';
 import { resolveTicketArg } from '../../../shared/sdd/ticket-resolve.ts';
@@ -51,6 +51,8 @@ export async function runSddVerifyBatch(
     readonly homeDirectory?: string;
     readonly recheck?: boolean;
     readonly progress?: SddProgress;
+    /** @purpose Stream advisory text separately from metadata-only progress and run logs. */
+    readonly warning?: (message: string) => void;
     readonly single?: boolean;
   } = {}
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
@@ -111,46 +113,75 @@ export async function runSddVerifyBatch(
   try {
     // Read-only admission of the entire batch. A preflight is never a grant:
     // the facade still checks the current ticket immediately before execution.
-    if (pairs.length > 1) {
-      const admitted = new Map<string, Set<string>>();
-      for (const [index, pair] of pairs.entries()) {
-        if (options.signal?.aborted) break;
-        let phases = admitted.get(pair.task);
-        if (!phases) {
-          const ticket = resolveTicketArg(pair.task, root, 'execution');
-          if (!ticket.ok) {
-            faultIndex = index;
-            reason = 'TICKET_UNAVAILABLE';
-            exitCode = 1;
-            break;
-          }
-          const issue = approvalExecutionIssue(root, ticket.path);
-          if (issue !== null) {
-            faultIndex = index;
-            reason = 'APPROVAL_REQUIRED';
-            stderr += '[sdd-verify] approval gate: ' + issue + '\n';
-            exitCode = 1;
-            break;
-          }
-          const overview = extractSection(ticket.content, 'PHASES_OVERVIEW');
-          phases = new Set(
-            overview.status === 'ok'
-              ? parsePhasesOverview(overview.content)
-                  .map((phase) => phase.id)
-                  .filter((id) => extractSection(ticket.content, 'PHASE_' + id).status === 'ok')
-              : []
-          );
-          admitted.set(pair.task, phases);
-        }
-        if (!phases.has(pair.phase)) {
-          faultIndex = index;
-          reason = 'PHASE_UNAVAILABLE';
-          exitCode = 1;
-          break;
+    const warn = (reason: string, detail: string) => {
+      emit({ event: 'WARNING', reason });
+      const message =
+        '[sdd-verify] warning ' +
+        reason +
+        ' ' +
+        safeVerifyText(detail, root)
+          .replace(/[\r\n]/g, ' ')
+          .slice(0, 2048) +
+        '\n';
+      if (options.warning) options.warning(message);
+      else stderr += message;
+    };
+    const queuePreflight = { specs: new Set<string>(), warn };
+    const admitted = new Set<string>();
+    let checkRejectedOutput = false;
+    for (const [index, pair] of pairs.entries()) {
+      if (options.signal?.aborted) break;
+      const key = JSON.stringify([pair.task, pair.phase]);
+      if (admitted.has(key)) continue;
+      faultIndex = index;
+      const prepared = await runSddVerifyFacade(root, pair.task, pair.phase, {
+        homeDirectory: options.homeDirectory,
+        signal: options.signal,
+        internalPlanOnly: true,
+        queuePreflight,
+      });
+      const blocked = prepared.report?.readiness.status === 'BLOCKED';
+      // A direct request to verify a promised output owns a failed attempt even when
+      // that file is missing. Recheck under the lease without admitting any commands.
+      // An invalid batch, including a batch of one, must leave every ticket untouched.
+      if (options.single && pairs.length === 1 && prepared.rejection === 'INVALID_OUTPUT') {
+        checkRejectedOutput = true;
+        break;
+      }
+      if (prepared.exitCode || !prepared.report || blocked) {
+        exitCode = prepared.exitCode || 1;
+        reason = prepared.rejection ?? (blocked ? 'READINESS_BLOCKED' : 'PREFLIGHT_FAILED');
+        stderr +=
+          '[sdd-verify] batch entry ' +
+          (index + 1) +
+          ' rejected: ' +
+          reason +
+          '\n' +
+          prepared.stderr;
+        if (blocked) stderr += prepared.stdout + '[sdd-verify] preflight VERDICT BLOCKED\n';
+        break;
+      }
+      admitted.add(key);
+    }
+    if (!exitCode && !checkRejectedOutput && !options.signal?.aborted) {
+      faultIndex = 0;
+      const project = await runProjectPreflight(root, {
+        homeDirectory: options.homeDirectory,
+        signal: options.signal,
+        warn,
+        start: () => emit({ event: 'PREPARE', phase: 'ready-preflight' }),
+      });
+      if (project) {
+        stdout += project.stdout;
+        stderr += project.stderr;
+        if ('report' in project)
+          for (const item of project.report?.results ?? [])
+            if (item.process) processIds.add(item.process.identity);
+        if (project.exitCode) {
+          reason = 'PROJECT_PREFLIGHT_FAILED';
+          exitCode = project.exitCode;
         }
       }
-      if (exitCode)
-        stderr += '[sdd-verify] batch entry ' + (faultIndex + 1) + ' rejected: ' + reason + '\n';
     }
     if (!exitCode && options.recheck && !options.signal?.aborted) {
       try {
@@ -208,6 +239,7 @@ export async function runSddVerifyBatch(
           wave === null
             ? await runSddVerifyFacade(root, pair.task, pair.phase, {
                 ...execution,
+                checkRejectedOutput,
                 rustGroup,
                 observations,
               })

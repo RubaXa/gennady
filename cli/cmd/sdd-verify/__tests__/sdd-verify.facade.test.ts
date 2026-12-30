@@ -191,6 +191,173 @@ function fixture(ruleSource = 'ai/directives/coding/typescript-rules.xml'): {
   return { root, ticket, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
+function readyPreflight(root: string, expression: string, effect = 'observe'): void {
+  const path = join(root, 'gennady.yaml');
+  const source = readFileSync(path, 'utf8');
+  const check = source
+    .slice(source.indexOf('        release-proof:'))
+    .replace('release-proof:', 'early-check:')
+    .replace('[release]', '[early]')
+    .replace('effect: observe', 'effect: ' + effect)
+    .replace('"process.exit(0)"', JSON.stringify(expression));
+  writeFileSync(
+    path,
+    source.replace(
+      '      phases:',
+      '      phases:\n        ready-preflight: { include: [early] }'
+    ) + check
+  );
+}
+
+describe('sdd-verify queue preflight', () => {
+  const task = 'specs/app/app.task.APP-rules.md';
+  const pair = { task, phase: 'P1' };
+  for (const [failure, diagnostic] of [
+    ['ownership', /HEADER_OWNER_CONFLICT|UNRESOLVED_HEADER/],
+    ['mapping', /MAPPING_REQUIRED/],
+    ['structure', /SDD_ANCHOR_UNBALANCED/],
+    ['size', /SDD_MODULE_SPEC_VERBOSE.*751 lines/],
+    ['selector', /UnknownKind/],
+  ] as const) {
+    it('rejects a later ticket before any project check or attempt: ' + failure, async (t) => {
+      const { root, ticket, cleanup } = fixture();
+      t.after(cleanup);
+      readyPreflight(root, 'process.exit(11)');
+      const later = 'specs/app/other.task.OTHER-work.md';
+      let spec = '<!--SECTION:SPEC_ID-->\nOTHER\n<!--/SECTION:SPEC_ID-->\n';
+      if (failure === 'mapping')
+        spec +=
+          '<!--SECTION:FILE_STRUCTURE-->\n**File Mapping:**\n- `src/another.ts`: different file\n<!--/SECTION:FILE_STRUCTURE-->\n';
+      if (failure === 'structure') spec += '<!--SECTION:OTHER-->\n';
+      if (failure === 'size') {
+        spec += '<!--SECTION:MODULE_VISION-->\nModule\n<!--/SECTION:MODULE_VISION-->';
+        spec += '\n'.repeat(751 - spec.split('\n').length);
+      }
+      writeFileSync(join(root, 'specs/app/other.spec.md'), spec);
+      writeFileSync(
+        join(root, 'src/other.ts'),
+        '// @spec: ' + (failure === 'ownership' ? 'APP' : 'OTHER') + '\n'
+      );
+      const first = readFileSync(ticket, 'utf8');
+      const second = first
+        .replaceAll('APP-rules', 'OTHER-work')
+        .replace('src/app.ts', 'src/other.ts')
+        .replace('ReleaseCandidate', failure === 'selector' ? 'UnknownKind' : 'ReleaseCandidate');
+      writeFileSync(join(root, later), second);
+      const result = await runSddVerifyBatch(root, [pair, { task: later, phase: 'P1' }], {
+        homeDirectory: root,
+        recheck: true,
+      });
+      assert.equal(result.exitCode, 1);
+      assert.match(result.stderr, diagnostic);
+      assert.match(result.stderr, /entry 2/);
+      assert.doesNotMatch(result.stdout + result.stderr, /early-check/);
+      assert.match(result.stdout, /"attempted":0,"notStarted":2/);
+      assert.equal(readFileSync(ticket, 'utf8'), first);
+      assert.equal(readFileSync(join(root, later), 'utf8'), second);
+    });
+  }
+
+  it('runs an opted-in observe-only plan once before the queue, without issuing SDD evidence for it', async (t) => {
+    const { root, ticket, cleanup } = fixture();
+    t.after(cleanup);
+    readyPreflight(root, 'process.exit(0)');
+    const result = await runSddVerifyBatch(root, [pair, pair], { homeDirectory: root });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.stdout.match(/PASS node:early-check/g)?.length, 1);
+    assert.match(result.stdout, /PASS node:early-check[\s\S]*PASS node:release-proof/);
+    assert.equal(attempts(readFileSync(ticket, 'utf8')).length, 2);
+  });
+
+  it('stops a single request on project preflight failure without touching the ticket', async (t) => {
+    const { root, ticket, cleanup } = fixture();
+    t.after(cleanup);
+    readyPreflight(root, 'process.exit(11)');
+    const before = readFileSync(ticket, 'utf8');
+    const result = runCli(['sdd-verify', '--task', task, '--phase', 'P1'], root);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stdout + result.stderr, /FAIL node:early-check/);
+    assert.doesNotMatch(result.stdout, /node:release-proof/);
+    assert.match(result.stderr, /"attempted":0,"notStarted":1/);
+    assert.equal(readFileSync(ticket, 'utf8'), before);
+  });
+
+  it('records the missing output of a direct request only, without starting a project step', async (t) => {
+    const { root, ticket, cleanup } = fixture();
+    t.after(cleanup);
+    readyPreflight(root, 'process.exit(11)');
+    const before = readFileSync(ticket, 'utf8').replace('src/app.ts', 'src/promised.ts');
+    writeFileSync(ticket, before);
+    for (const single of [false, true]) {
+      const result = await runSddVerifyBatch(root, [pair], { homeDirectory: root, single });
+      assert.equal(result.exitCode, 1);
+      assert.match(result.stderr, /promised\.ts.*Target File path is missing/);
+      assert.doesNotMatch(result.stdout + result.stderr, /early-check|release-proof/);
+      if (!single) assert.equal(readFileSync(ticket, 'utf8'), before);
+    }
+    const entries = attempts(readFileSync(ticket, 'utf8'));
+    assert.equal(entries.length, 1);
+    assert.notEqual(entries[0]!.state, 'PASS');
+  });
+
+  it('rejects a repair phase disguised as a project preflight', async (t) => {
+    const { root, ticket, cleanup } = fixture();
+    t.after(cleanup);
+    readyPreflight(root, 'process.exit(0)', 'repair');
+    const result = await runSddVerifyBatch(root, [pair], { homeDirectory: root });
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr, /observe|repair/);
+    assert.equal(attempts(readFileSync(ticket, 'utf8')).length, 0);
+  });
+
+  it('allows fresh verification to replace a stale PASS', async (t) => {
+    const { root, ticket, cleanup } = fixture();
+    t.after(cleanup);
+    assert.equal((await runSddVerifyBatch(root, [pair], { homeDirectory: root })).exitCode, 0);
+    writeFileSync(join(root, 'src/app.ts'), '// @spec: APP\nexport const app = false;\n');
+    const result = await runSddVerifyBatch(root, [pair], { homeDirectory: root, recheck: true });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.deepEqual(
+      attempts(readFileSync(ticket, 'utf8')).map((a) => a.state),
+      ['PASS', 'PASS']
+    );
+  });
+
+  it('warns about a missing branch receipt source before verification without blocking work', async (t) => {
+    const { root, ticket, cleanup } = fixture();
+    t.after(cleanup);
+    const config = join(root, 'gennady.yaml');
+    writeFileSync(config, readFileSync(config, 'utf8') + 'delivery:\n  receiptSources: true\n');
+    const group = 'specs/app/app.spec.md';
+    const receipt = {
+      schema: 1,
+      kind: 'audit',
+      group,
+      members: [],
+      gitRef: git(root, 'rev-parse', 'HEAD'),
+      verdict: 'PASS',
+      ts: 'now',
+      signature: 'sig',
+    };
+    writeFileSync(
+      join(root, group),
+      readFileSync(join(root, group), 'utf8') +
+        '<!--SDD_AUDIT_RECEIPT-->\n```json\n' +
+        JSON.stringify(receipt) +
+        '\n```\n<!--/SDD_AUDIT_RECEIPT-->\n'
+    );
+    const trace: string[] = [];
+    const result = await runSddVerifyBatch(root, [pair], {
+      homeDirectory: root,
+      warning: (message) => trace.push(message),
+      progress: (event) => trace.push(event.event),
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(trace.join(' '), /RECEIPT_SOURCES.*Missing independent audit[\s\S]*PHASE_START/);
+    assert.equal(attempts(readFileSync(ticket, 'utf8')).length, 1);
+  });
+});
+
 describe('runSddVerifyFacade RuleSnapshot integration', () => {
   for (const recheck of [false, true]) {
     it(`stops before an independent step and every later phase (recheck=${recheck})`, async () => {

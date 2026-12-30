@@ -293,28 +293,43 @@ export function parseGroupReceipts(
   content: string,
   kind: GroupReceiptKind
 ): GroupReceiptParseResult {
+  const { receipts, issues } = inspectGroupReceipts(content, kind);
+  return issues.length ? { ok: false, issue: issues[0]! } : { ok: true, receipts };
+}
+
+/**
+ * @purpose Collect every defect for delivery diagnostics, including bad siblings of valid records.
+ * @invariant Partial results cannot prove completion. Gates must reject any nonempty issues list.
+ * @param content Full spec markdown.
+ * @param kind Audit or review.
+ * @returns Independently readable receipts and every structural failure.
+ */
+export function inspectGroupReceipts(content: string, kind: GroupReceiptKind) {
   const marker = GROUP_RECEIPT_MARKER[kind];
   const receipts: GroupReceipt[] = [];
+  const issues: string[] = [];
   let consumed = 0;
   for (const match of content.matchAll(receiptBlockRe(marker))) {
+    consumed++;
     let parsed: unknown;
     try {
       parsed = JSON.parse(match[1] as string);
     } catch {
-      return { ok: false, issue: `${marker} block contains invalid JSON` };
+      issues.push(`${marker} block contains invalid JSON`);
+      continue;
     }
     if (!isGroupReceipt(parsed, kind)) {
       const issue = groupReceiptShapeIssue(parsed, kind);
-      return { ok: false, issue: `${marker} block is malformed${issue ? ` (${issue})` : ''}` };
+      issues.push(`${marker} block is malformed (${issue})`);
+      continue;
     }
     receipts.push(parsed);
-    consumed++;
   }
   const openCount = content.split(`<!--${marker}-->`).length - 1;
   const closeCount = content.split(`<!--/${marker}-->`).length - 1;
   if (openCount !== consumed || closeCount !== consumed)
-    return { ok: false, issue: `unpaired or malformed ${marker} marker` };
-  return { ok: true, receipts };
+    issues.push(`unpaired or malformed ${marker} marker`);
+  return { receipts, issues };
 }
 
 /**
@@ -358,29 +373,31 @@ export function hasValidGroupReceipt(
 /**
  * @purpose Render one group receipt as a paired HTML-comment-fenced block for atomic insertion.
  * @param receipt The complete group-completion fact.
- * @returns The paired block with a pretty JSON body.
+ * @returns The paired block with a single machine-readable JSON line.
  */
 function formatGroupReceipt(receipt: GroupReceipt): string {
   const marker = GROUP_RECEIPT_MARKER[receipt.kind];
-  return [
-    `<!--${marker}-->`,
-    '```json',
-    JSON.stringify(receipt, null, 2),
-    '```',
-    `<!--/${marker}-->`,
-  ].join('\n');
+  return [`<!--${marker}-->`, '```json', JSON.stringify(receipt), '```', `<!--/${marker}-->`].join(
+    '\n'
+  );
 }
 
 /**
  * @purpose Insert or replace one kind's receipt block on a spec, leaving every other byte untouched.
- * @invariant Removes ONLY prior blocks of the same kind, then appends the fresh block at end of file.
+ * @invariant Replace in place to preserve separators and the other kind. Append only a new kind.
  * @param specContent Full spec markdown.
  * @param receipt The receipt to persist.
  * @returns The replacement spec content.
  */
 export function upsertGroupReceipt(specContent: string, receipt: GroupReceipt): string {
-  const without = specContent.replace(receiptBlockRe(GROUP_RECEIPT_MARKER[receipt.kind]), '');
-  return `${without.replace(/\s*$/, '')}\n\n${formatGroupReceipt(receipt)}\n`;
+  const block = formatGroupReceipt(receipt);
+  let inserted = false;
+  const updated = specContent.replace(receiptBlockRe(GROUP_RECEIPT_MARKER[receipt.kind]), (old) => {
+    if (inserted) return '';
+    inserted = true;
+    return block + (old.endsWith('\n') ? '\n' : '');
+  });
+  return inserted ? updated : `${specContent.trimEnd()}\n\n${block}\n`;
 }
 
 /**

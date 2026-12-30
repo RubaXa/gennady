@@ -12,6 +12,8 @@ CLI-VERIFY
 
 ## 1. Module Vision
 
+Projects can tag expensive local observations `verify-last` in ready plans. Prefer other runnable steps, including newly released dependencies, then break ties by qualified id. Never change dependency closure, mixed-effect order, remote execution or ordinary phase order. Optional delivery.buildResources.temporaryBytes adds transient disk headroom to the reserve globally or by selected phase. Check the maximum applicable estimate before acquiring the build workload and report the deficit. Nested invocations keep their own phase budget.
+
 For incremental ready checks in Git, the selected phase may declare a local observe-only companion phase with suffix `-preflight`. Include it in the plan and cache identity. A failed companion blocks all subsequent build steps. On macOS and Linux with system Perl, recovery serializes claim publication on the worktree Git directory. Contention leaves the checkpoint intact.
 
 > **Target/cutover contract (ACK U0, 2026-09-24):** this section and VERIFY-DL-5..10 are the

@@ -26,6 +26,12 @@ export function printHelp(): void {
     '  Example: pending requires a decision, stale requires review of changed inputs, unbound requires sdd-state --review-patch after review.'
   );
   console.info('  Batch summary counts requested, attempted, notStarted and confirmed phases.');
+  console.info(
+    '  All requested phases must pass ownership, spec and readiness checks before execution.'
+  );
+  console.info(
+    '  Optional ready-preflight runs once per invocation (local observe-only). Receipt warnings do not grant handoff.'
+  );
   console.info('  A shared wave already admitted is finalized together. No later wave starts.');
   console.info('  GENNADY_SDD_BETA=1: use only the operator-authorized installed command once.');
   console.info(

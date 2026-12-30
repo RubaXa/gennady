@@ -297,7 +297,13 @@ export async function runVerifyCommand(
                 : {}),
             }),
           options.signal,
-          observation
+          observation,
+          [
+            executionPlanning.plan.phase,
+            ...(request?.additional
+              ? [request.additional.phase, ...(request.additional.also ?? [])]
+              : []),
+          ]
         );
     const report = buildVerifyRunReport({
       root: canonicalRoot,

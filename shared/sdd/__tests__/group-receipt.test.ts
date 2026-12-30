@@ -16,6 +16,7 @@ import {
   hasValidGroupReceipt,
   isGroupReceipt,
   isValidGroupVerdict,
+  parseGroupReceipts,
   upsertGroupReceipt,
   type GroupMemberInput,
   type GroupReceipt,
@@ -190,8 +191,12 @@ describe('upsertGroupReceipt', () => {
       )
     );
     assert.equal(receiptBlockCount(spec2, 'audit'), 1);
-    assert.ok(spec2.includes('"gitRef": "ref2"'));
-    assert.ok(!spec2.includes('"gitRef": "ref1"'));
+    const audit = parseGroupReceipts(spec2, 'audit');
+    assert.ok(audit.ok);
+    assert.equal(audit.receipts[0]?.gitRef, 'ref2');
+    const normalized = JSON.stringify(audit.receipts, null, 2);
+    assert.ok(normalized.includes('"gitRef": "ref2"'));
+    assert.ok(!normalized.includes('"gitRef": "ref1"'));
 
     // A review block coexists independently with the audit block.
     const spec3 = upsertGroupReceipt(
@@ -204,6 +209,34 @@ describe('upsertGroupReceipt', () => {
     assert.equal(receiptBlockCount(spec3, 'review'), 1);
     // The written blocks re-derive cleanly through the public checker.
     assert.deepEqual(checkGroupReceipts([{ specFile: 'x', specContent: spec3, members }]), []);
+  });
+
+  it('keeps the complete worker record on one JSON line and avoids blank-line growth', () => {
+    const members = Array.from({ length: 100 }, (_, i) => member(`core.task.T${i}.md`));
+    const group = 'specs/core/core.spec.md';
+    const ref = 'f'.repeat(40);
+    const verdict = 'PASS_RISK: оператор принял "$&"';
+    const make = (kind: 'audit' | 'review') => ({
+      ...receiptOf(buildGroupReceipt(kind, group, members, ref, verdict, 'now')),
+      conclusion: JSON.stringify([kind, group, ref, verdict]),
+    });
+    const audit = make('audit');
+    const review = make('review');
+    const body = 'line\n'.repeat(737);
+    const both = upsertGroupReceipt(upsertGroupReceipt(body, audit), review);
+    assert.equal(both.split('\n').length, 750);
+    for (const record of [audit, review]) {
+      assert.ok(both.split('\n').includes(JSON.stringify(record)));
+      assert.deepEqual(parseGroupReceipts(both, record.kind), { ok: true, receipts: [record] });
+    }
+    const legacy = both.replace(JSON.stringify(audit), () => JSON.stringify(audit, null, 2));
+    assert.deepEqual(parseGroupReceipts(legacy, 'audit'), { ok: true, receipts: [audit] });
+    assert.equal(upsertGroupReceipt(legacy, review), legacy);
+    let result = legacy;
+    for (let i = 0; i < 5; i++) {
+      result = upsertGroupReceipt(upsertGroupReceipt(result, audit), review);
+      assert.equal(result, both);
+    }
   });
 
   it('a malformed block is treated as no valid receipt by the checker', () => {
@@ -412,7 +445,7 @@ describe('group verdict validation — terminal tokens only', () => {
     assert.equal(hasValidGroupReceipt(passSpec, members, 'audit'), true);
     assert.equal(currentGroupReceiptVerdict(passSpec, members, 'audit'), 'PASS');
 
-    const failSpec = passSpec.replace('"verdict": "PASS"', '"verdict": "FAIL"');
+    const failSpec = passSpec.replace(/"verdict":\s*"PASS"/, '"verdict":"FAIL"');
     assert.equal(hasValidGroupReceipt(failSpec, members, 'audit'), false);
     assert.equal(currentGroupReceiptVerdict(failSpec, members, 'audit'), null);
     const findings = checkGroupReceipts([

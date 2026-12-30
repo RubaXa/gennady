@@ -79,6 +79,7 @@ if (parsed.ok) {
             signal: abort.signal,
             recheck: batch ? invocation.recheck : false,
             single: !batch,
+            warning: beta ? undefined : (message) => process.stderr.write(message),
             progress: (e) => {
               record?.(e);
               writeSddProgress(e);

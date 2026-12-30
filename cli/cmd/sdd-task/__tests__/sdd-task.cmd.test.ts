@@ -2219,7 +2219,7 @@ describe('SddTaskCommand', () => {
       const specPath = join(gDir, 'core.spec.md');
       writeFileSync(
         specPath,
-        readFileSync(specPath, 'utf-8').replace('"verdict": "PASS"', '"verdict": "FAIL"'),
+        readFileSync(specPath, 'utf-8').replace(/"verdict":\s*"PASS"/, '"verdict":"FAIL"'),
         'utf-8'
       );
       try {

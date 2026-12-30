@@ -32,16 +32,17 @@ export function buildEnvironment() {
 
 /** @purpose Read the opt-in resource policy for a checkout.
  * @param root Worktree containing gennady.yaml.
+ * @param [phases] Exact selectors combined in this verification plan.
  * @returns Validated scheduling limits or undefined for unmanaged projects.
  */
-export function resourcePolicy(root: string) {
+export function resourcePolicy(root: string, phases: readonly string[] = []) {
   const file = join(root, 'gennady.yaml');
   if (process.platform !== 'darwin' || !fs.existsSync(file)) return;
   const data = fs.readFileSync(file, 'utf8');
   if (!data.includes('buildResources')) return;
   const policy = parse(data, { maxAliasCount: 10 })?.delivery?.buildResources;
   if (!policy) return;
-  const { bytes, slots, jobs, reserve, quickSteps = [] } = policy;
+  const { bytes, slots, jobs, reserve, temporaryBytes = 0, quickSteps = [] } = policy;
   if (
     ![slots, jobs, reserve].every((x) => Number.isSafeInteger(x) && x > 0) ||
     !Array.isArray(quickSteps) ||
@@ -52,12 +53,37 @@ export function resourcePolicy(root: string) {
     (bytes !== undefined && (!Number.isSafeInteger(bytes) || reserve * slots >= bytes))
   )
     throw Error('Invalid delivery.buildResources: check bytes, slots, jobs and reserve per build');
+
+  // A phase estimate covers the whole plan, including its dependency closure.
+  // Combining selectors may share outputs, so use the largest declared peak.
+  const scalar = typeof temporaryBytes === 'number';
+  const estimates = scalar
+    ? [['all', temporaryBytes] as const]
+    : temporaryBytes && typeof temporaryBytes === 'object' && !Array.isArray(temporaryBytes)
+      ? Object.entries(temporaryBytes)
+      : [];
+  if (!estimates.length)
+    throw Error('Invalid delivery.buildResources.temporaryBytes: expected bytes or a phase map');
+  let peak = 0;
+  for (const [phase, value] of estimates) {
+    if (
+      !phase.trim() ||
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      !Number.isSafeInteger(reserve + value) ||
+      (bytes !== undefined && (reserve + value) * slots >= bytes)
+    )
+      throw Error('Invalid delivery.buildResources.temporaryBytes: check peak per build and quota');
+    if (scalar || phases.includes(phase)) peak = Math.max(peak, value);
+  }
   return {
     bytes: bytes === undefined ? undefined : Number(bytes),
     slots: Number(slots),
     quickSteps: quickSteps as string[],
     jobs: Number(jobs),
     reserve: Number(reserve),
+    temporaryBytes: peak,
   };
 }
 
@@ -155,15 +181,17 @@ async function acquire(common: string, first: number, end: number, signal?: Abor
  * @param run Local verification operation.
  * @param [signal] Cancels a pending reservation.
  * @param [observation] Exact ID for a single local read-only check.
+ * @param [phases] Primary and additional selectors resolved before execution.
  * @returns The unchanged verification result.
  */
 export async function withinBudget<T>(
   root: string,
   run: () => Promise<T>,
   signal?: AbortSignal,
-  observation?: string
+  observation?: string,
+  phases?: readonly string[]
 ): Promise<T> {
-  const policy = resourcePolicy(root);
+  const policy = resourcePolicy(root, phases);
   if (!policy) return run();
   signal?.throwIfAborted();
   const hasGit = fs.existsSync(join(root, '.git'));
@@ -185,20 +213,25 @@ export async function withinBudget<T>(
   const base = dirname(common);
   if (root !== base && !root.startsWith(base + '/'))
     throw Error('Budgeted builds need a worktree inside the project volume.');
-  function measure(limit: number | undefined) {
+  // Keep the reserve available while this build's temporary outputs are at their peak.
+  const required = policy.reserve + policy.temporaryBytes;
+  function measure(limit: number | undefined, slots: number) {
     const volume = fs.statfsSync(base);
     const capacity = volume.blocks * volume.bsize;
     const free = volume.bavail * volume.bsize;
     // Without an explicit quota the volume already accounts for all worktrees and
     // copy-on-write extents. Walking the repository double counts shared blocks.
-    if (limit === undefined) return { available: free, used: undefined };
+    // A volume shortfall already forces exclusive admission or rejection. Avoid
+    // a tree walk whose result could only reduce the available space further.
+    if (limit === undefined || free < required * slots)
+      return { free, available: free, used: undefined };
     const used =
       capacity <= limit
         ? capacity - free
         : Number(execFileSync('/usr/bin/du', ['-sk', base], { encoding: 'utf8' }).split('\t')[0]) *
           1024;
     const available = Math.min(free, limit - used);
-    return { available, used };
+    return { free, available, used };
   }
   const regular = policy.slots - (policy.quickSteps.length ? 1 : 0);
   const quick = observation !== undefined && policy.quickSteps.includes(observation);
@@ -207,8 +240,8 @@ export async function withinBudget<T>(
   const held = [fd];
   try {
     signal?.throwIfAborted();
-    let space = measure(policy.bytes);
-    if (policy.slots > 1 && space.available < policy.reserve * policy.slots) {
+    let space = measure(policy.bytes, policy.slots);
+    if (policy.slots > 1 && space.available < required * policy.slots) {
       // Drop the partial reservation before claiming all slots in a common order.
       // This prevents two low-space callers from waiting on one another.
       fs.closeSync(held.pop()!);
@@ -218,18 +251,21 @@ export async function withinBudget<T>(
         await wait(next, signal);
       }
       signal?.throwIfAborted();
-      space = measure(policy.bytes);
+      space = measure(policy.bytes, 1);
     }
-    if (!Number.isFinite(space.available) || space.available < policy.reserve)
-      throw Error(
+    if (!Number.isSafeInteger(space.available))
+      throw Error('Cannot measure build space. Check the project volume and quota, then retry.');
+    if (space.available < required) {
+      const reason =
         space.used === undefined
-          ? 'Insufficient free space for build. Need ' + policy.reserve + ' bytes available.'
-          : 'Project build budget: ' +
-              space.used +
-              ' bytes in use, need ' +
-              policy.reserve +
-              ' bytes headroom. Release completed build caches first.'
+          ? 'Insufficient free space for build.'
+          : `Project build budget of ${policy.bytes} bytes. ${space.used} bytes in use, ${space.free} bytes free on volume.`;
+      throw Error(
+        `${reason} ${Math.max(0, space.available)} bytes available, ${required} bytes required ` +
+          `(reserve ${policy.reserve} + temporaryBytes ${policy.temporaryBytes}). ` +
+          `Free at least ${required - space.available} bytes from your completed build outputs and retry.`
       );
+    }
     const cargo = join(base, '.tmp/cargo-home');
     const env: NodeJS.ProcessEnv = {
       CARGO_BUILD_JOBS: String(jobs),

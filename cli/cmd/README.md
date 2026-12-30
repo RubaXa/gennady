@@ -248,7 +248,7 @@ npx gennady yagni /path/to/repo
 | `sdd-check`         | Declared ownership checks; --all --authoring permits pending headers, strict phase/audit exit       |
 | `sdd-extract`       | Извлечение одной anchored-секции SDD-артефакта                                                      |
 | `sdd-new`           | Scaffold одного SDD v2 артефакта                                                                    |
-| `sdd-verify`        | SDD task/phase facade and ordered phase batch over the universal Verify engine                      |
+| `sdd-verify`        | SDD task/phase facade and preflighted ordered batch over the universal Verify engine                |
 | `sdd-artifacts`     | Read-only scratch status and explicit synchronous disposable subprocess adapter                     |
 | `verify`            | SDD-agnostic unified Verify; no task state/persistence; --plan read-only.                           |
 | `rules`             | Embedded rules: inventory/detail/explicit-scope resolve                                             |

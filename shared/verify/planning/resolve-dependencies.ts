@@ -53,11 +53,13 @@ function findCycle(
  * @purpose Return the deterministic dependency closure of selected qualified step ids.
  * @param steps Complete validated DAG available for dependency lookup.
  * @param selectedIds Qualified seed ids selected for the requested phase.
+ * @param [deferHeavy] Prefer ordinary ready steps in a pure local observation plan.
  * @returns Transitive dependency closure in deterministic topological order.
  */
 export function resolveDependencies(
   steps: readonly PlannedVerifyStep[],
-  selectedIds: readonly QualifiedStepId[]
+  selectedIds: readonly QualifiedStepId[],
+  deferHeavy = false
 ): PlannedVerifyStep[] {
   const stepById = new Map(steps.map((step) => [step.id, step]));
   const closure = new Set<QualifiedStepId>();
@@ -97,7 +99,21 @@ export function resolveDependencies(
     }
   }
 
-  const ready = [...closure].filter((stepId) => indegree.get(stepId) === 0).sort();
+  // Only break ties in the ready queue. The closure, its edges and all gates
+  // remain identical. Never reschedule a repair or a remote operation.
+  const delayed = new Set<QualifiedStepId>();
+  if (
+    deferHeavy &&
+    [...closure].every((id) => {
+      const step = stepById.get(id);
+      return step?.executor === 'local' && step.effect === 'observe';
+    })
+  ) {
+    for (const id of closure) if (stepById.get(id)?.tags.includes('verify-last')) delayed.add(id);
+  }
+  const order = (a: QualifiedStepId, b: QualifiedStepId) =>
+    Number(delayed.has(a)) - Number(delayed.has(b)) || (a < b ? -1 : a > b ? 1 : 0);
+  const ready = [...closure].filter((stepId) => indegree.get(stepId) === 0).sort(order);
   const ordered: PlannedVerifyStep[] = [];
   while (ready.length > 0) {
     const stepId = ready.shift();
@@ -117,7 +133,7 @@ export function resolveDependencies(
       indegree.set(dependentId, nextIndegree);
       if (nextIndegree === 0) {
         ready.push(dependentId);
-        ready.sort();
+        ready.sort(order);
       }
     }
   }
