@@ -2,12 +2,14 @@
 // @spec: CLI-SDD-LOG
 // @consumers: sdd-log.cmd
 
+import { execFileSync } from 'node:child_process';
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  groupReceiptShapeIssue,
   GROUP_RECEIPT_MARKER,
   type GroupReceipt,
   type GroupReceiptKind,
@@ -101,6 +103,57 @@ describe('sdd-log group-completion receipt', () => {
     process.argv = origArgv;
     process.chdir(origCwd);
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('preserves an independent risk verdict and rejects altered or stale conclusions', async () => {
+    writeGroup(true, true);
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
+    const config = join(dir, 'gennady.yaml');
+    const file = '.claude/tmp/conclusion.json';
+    mkdirSync(join(dir, '.claude/tmp'), { recursive: true });
+    const record = (...a: string[]) =>
+      mod.run(argv('specs/core/core.task.CORE-a.md', 'audit-receipt', ...a), CLOCK, dir);
+    try {
+      git('init', '-q');
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.org',
+        'commit',
+        '--allow-empty',
+        '-qm',
+        'base'
+      );
+      const head = git('rev-parse', 'HEAD');
+      writeFileSync(config, 'delivery:\n  receiptSources: true\n');
+      assert.equal((await record('PASS')).ok, false);
+      const group = 'specs/core/core.spec.md';
+      for (const data of [
+        ['review', group, head],
+        ['audit', group, 'wrong'],
+        ['audit', 'other', head],
+      ]) {
+        writeFileSync(join(dir, file), JSON.stringify([...data, 'PASS']));
+        assert.equal((await record('--content-file', file)).ok, false);
+      }
+      const conclusion = JSON.stringify(['audit', group, head, 'PASS_RISK']);
+      writeFileSync(join(dir, file), conclusion);
+      assert.equal((await record('PASS', '--content-file', file)).ok, false);
+      const result = await record('--content-file', file);
+      assert.equal(result.ok, true, JSON.stringify(result));
+      const receipt = readReceipt(readFileSync(join(dir, group), 'utf8'), 'audit')!;
+      assert.equal(receipt.verdict, 'PASS_RISK');
+      assert.equal(receipt.conclusion, conclusion);
+      assert.throws(() => readFileSync(join(dir, file)), /ENOENT/);
+      assert.match(
+        groupReceiptShapeIssue({ ...receipt, verdict: 'PASS' }, 'audit') ?? '',
+        /differs/
+      );
+    } finally {
+      rmSync(join(dir, '.git'), { recursive: true, force: true });
+      rmSync(config, { force: true });
+    }
   });
 
   it('refuses when a group member is not DONE and leaves the spec byte-identical', async () => {

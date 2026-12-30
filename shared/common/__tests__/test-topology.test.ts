@@ -13,6 +13,10 @@ import { integrationGitPath } from '../../../scripts/test-cli-bundle.ts';
 import { testWorkerBudget } from '../../../scripts/test-topology.ts';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
+// Preserve process isolation. Use Node's native TypeScript loader for repeated probes
+// when available. Keep a real tsx entry-point exercise on every supported runtime.
+const probeLoader =
+  'typescript' in process.features && process.features.typescript ? [] : ['--import', 'tsx'];
 const RUNNER = join(ROOT, 'scripts/test-topology.ts');
 const BUNDLE_ENV = 'GENNADY_TEST_CLI_BUNDLE_MANIFEST';
 const bundleMock = `
@@ -283,14 +287,7 @@ process.stdout.write(${JSON.stringify(probeMarker)} + JSON.stringify(calls.map((
   for (const key of CREDENTIAL_KEYS) env[key] = `secret-${key}`;
   const result = spawnSync(
     process.execPath,
-    [
-      '--import',
-      'tsx',
-      '--experimental-test-module-mocks',
-      '--input-type=module',
-      '--eval',
-      source,
-    ],
+    [...probeLoader, '--experimental-test-module-mocks', '--input-type=module', '--eval', source],
     { cwd: ROOT, encoding: 'utf8', env, timeout: 5_000 }
   );
   assert.strictEqual(result.status, 0, result.stderr);
@@ -301,6 +298,11 @@ process.stdout.write(${JSON.stringify(probeMarker)} + JSON.stringify(calls.map((
   return structuredClone(probes);
 }
 
+// Only simulated reporter failures share a process. Each case freshly imports the
+// actual runner and must independently set its exit status. Real exits and timeouts
+// are exercised in dedicated child processes below.
+type ProbeOutput = { status: number | null; stdout: string; stderr: string };
+const failureOutputs = new Map<string, ProbeOutput>();
 function probeFailingCommand(
   mode: 'unit' | 'deterministic' | 'coverage' | 'experimental',
   failure: 'assertion' | 'cancelled' | 'missing' | 'incoherent' | 'unaccounted-exit' = 'assertion',
@@ -310,18 +312,21 @@ function probeFailingCommand(
   stdout: string;
   stderr: string;
 } {
+  const key = JSON.stringify([mode, failure, contradictoryExit]);
+  const cached = failureOutputs.get(key);
+  if (cached) return cached;
   const source = `
 import { mock } from 'node:test';
 import { writeFileSync } from 'node:fs';
 ${bundleMock}
-let call = 0;
+let call,kind,contradiction;
 mock.module('node:child_process', {
   namedExports: {
     spawnSync: (_command, args) => {
       call += 1;
       const reporter = args.find((value) => value.startsWith('--test-reporter-destination=') && value !== '--test-reporter-destination=stdout');
       const failing = ${JSON.stringify(mode === 'deterministic' || mode === 'coverage')} ? call === 2 : true;
-      const kind = ${JSON.stringify(failure)};
+
       const reports = {
         assertion: '# tests 3\\n# pass 2\\n# fail 1\\n# skipped 0\\n# todo 0\\n# cancelled 0\\n',
         cancelled: 'not ok 3 - timed out\\n  ---\\n  failureType: testTimeoutFailure\\n  ...\\n# tests 3\\n# pass 2\\n# fail 0\\n# skipped 0\\n# todo 0\\n# cancelled 1\\n',
@@ -332,26 +337,43 @@ mock.module('node:child_process', {
         writeFileSync(reporter.slice('--test-reporter-destination='.length), failing
           ? reports[kind]
           : '# tests 2\\n# pass 2\\n# fail 0\\n# skipped 0\\n# todo 0\\n# cancelled 0\\n');
-      return { status: failing && !${JSON.stringify(contradictoryExit)} ? 1 : 0 };
+      return { status: failing && !contradiction ? 1 : 0 };
     },
   },
 });
-process.argv = [process.execPath, ${JSON.stringify(RUNNER)}, ${JSON.stringify(mode)}];
-await import(${JSON.stringify(`${pathToFileURL(RUNNER).href}?failure-proof-${mode}`)});
+const stdout=process.stdout.write.bind(process.stdout),stderr=process.stderr.write.bind(process.stderr);
+const mode=${JSON.stringify(mode)};
+const cases=['assertion','cancelled','missing','incoherent','unaccounted-exit'].map(v=>[v,false]);
+if(mode==='unit')cases.push(['assertion',true],['cancelled',true]);
+const results=[];
+for([kind,contradiction] of cases){
+  call=0;
+  process.exitCode=0;
+  process.argv = [process.execPath, ${JSON.stringify(RUNNER)}, mode];
+  let out='',err='';
+  process.stdout.write=value=>{out+=value;return true};
+  process.stderr.write=value=>{err+=value;return true};
+  try{
+    await import(${JSON.stringify(pathToFileURL(RUNNER).href)}+'?failure-proof-'+mode+'-'+kind+'-'+contradiction);
+    results.push([JSON.stringify([mode,kind,contradiction]),{status:process.exitCode,stdout:out,stderr:err}]);
+  }finally{
+    process.stdout.write=stdout;
+    process.stderr.write=stderr;
+  }
+}
+stdout(JSON.stringify(results));
 `;
   const result = spawnSync(
     process.execPath,
-    [
-      '--import',
-      'tsx',
-      '--experimental-test-module-mocks',
-      '--input-type=module',
-      '--eval',
-      source,
-    ],
+    [...probeLoader, '--experimental-test-module-mocks', '--input-type=module', '--eval', source],
     { cwd: ROOT, encoding: 'utf8', timeout: 5_000 }
   );
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  assert.equal(result.status, 1, result.stderr);
+  const cases = JSON.parse(result.stdout) as [string, ProbeOutput][];
+  for (const [id, item] of cases) failureOutputs.set(id, item);
+  const out = failureOutputs.get(key);
+  assert.ok(out, key);
+  return out;
 }
 
 describe('test topology contract', () => {
@@ -483,8 +505,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
       const helper = spawnSync(
         process.execPath,
         [
-          '--import',
-          'tsx',
+          ...probeLoader,
           '--experimental-test-module-mocks',
           '--input-type=module',
           '--eval',
@@ -526,8 +547,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
       const helper = spawnSync(
         process.execPath,
         [
-          '--import',
-          'tsx',
+          ...probeLoader,
           '--input-type=module',
           '--eval',
           `import { runNodeTests } from ${JSON.stringify(pathToFileURL(RUNNER).href)};
@@ -567,8 +587,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
       const helper = spawnSync(
         process.execPath,
         [
-          '--import',
-          'tsx',
+          ...probeLoader,
           '--input-type=module',
           '--eval',
           `import { runNodeTests } from ${JSON.stringify(pathToFileURL(RUNNER).href)}; const result = runNodeTests([${JSON.stringify(failingTest)}], { coverage: false, networkGuard: false, concurrency: 1 }); process.stdout.write(${JSON.stringify(marker)} + JSON.stringify(result) + '\\n');`,

@@ -3,7 +3,8 @@
 // @consumers: gennady.ts
 
 import { relative, resolve, sep } from 'node:path';
-import { realpathSync } from 'node:fs';
+import { realpathSync, readFileSync, lstatSync } from 'node:fs';
+import { parse as parseYaml } from 'yaml';
 import { logger } from '#logger';
 import { parseArgs } from '../../../shared/common/parse-args.ts';
 import { resolveAuditGroup } from '../../../shared/sdd/audit-group.ts';
@@ -393,8 +394,34 @@ async function runCommand(
   // #region START_GROUP_RECEIPT — invariant: the group-completion boundary (never close) re-resolves the group, refuses unless every member is DONE, and writes one CLI-owned durable fact on the owning spec
   if (mode === 'audit-receipt' || mode === 'review-receipt') {
     const kind: GroupReceiptKind = mode === 'audit-receipt' ? 'audit' : 'review';
-    if (contentFile) return badInvocation(`--content-file does not apply to mode "${mode}"`);
     let verdict = inlinePayload.trim();
+    const conclusion = contentFile ? payload.trim() : undefined;
+    if (conclusion !== undefined) {
+      try {
+        const record: unknown = JSON.parse(conclusion);
+        if (
+          !Array.isArray(record) ||
+          record.length !== 4 ||
+          !record.every((v) => typeof v === 'string')
+        )
+          return groupReceiptError('Expected [kind,group,gitRef,verdict] from the reviewer.');
+        verdict = record[3];
+      } catch {
+        return groupReceiptError('Malformed reviewer conclusion.');
+      }
+    } else {
+      const config = resolve(root, 'gennady.yaml');
+      const info = lstatSync(config, { throwIfNoEntry: false });
+      if (
+        info &&
+        (!info.isFile() ||
+          parseYaml(readFileSync(config, 'utf8'), { maxAliasCount: 10 })?.delivery
+            ?.receiptSources === true)
+      )
+        return groupReceiptError(
+          'Pass the reviewer terminal tuple with --content-file .claude/tmp/NAME. Inline verdicts are disabled.'
+        );
+    }
     if (verdict === '') return badInvocation(`mode "${mode}" requires a <verdict>`);
     if (hasPlaceholder(verdict)) return placeholderError(verdict);
     if (!GROUP_VERDICT_SHAPE_RE.test(verdict)) {
@@ -490,6 +517,13 @@ async function runCommand(
     }
     const groupId = specRel.split(sep).join('/');
     const gitRef = getHeadRef(root);
+    if (
+      conclusion !== undefined &&
+      (gitRef === 'no-head' || conclusion !== JSON.stringify([kind, groupId, gitRef, verdict]))
+    )
+      return groupReceiptError(
+        'Use the exact canonical reviewer tuple for this kind, group, HEAD and verdict. Refresh stale review.'
+      );
     const built = buildGroupReceipt(kind, groupId, members, gitRef, verdict, now.toISOString());
     if (!built.ok) {
       return groupReceiptError(
@@ -504,9 +538,12 @@ async function runCommand(
       const coverageIssue = sddCoverageIssue(root, { kind: 'spec', id: groupId }, 'audit');
       if (coverageIssue) return groupReceiptError(coverageIssue);
     }
+    if (conclusion !== undefined) built.receipt.conclusion = conclusion;
     const nextSpec = upsertGroupReceipt(observed.content, built.receipt);
     const written = writeProvenRepoFile(proven.identity, nextSpec);
     if (!written.ok) return groupReceiptError(`owning spec ${specRel} (${written.detail})`);
+    const cleanup = scratch?.consume();
+    if (cleanup) return fileError('Receipt recorded but scratch cleanup failed: ' + cleanup);
     logger.debug(`[SddLogCommand#run] recorded ${kind} receipt on ${specRel}`);
     return {
       ok: true,

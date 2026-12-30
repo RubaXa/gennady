@@ -294,6 +294,20 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
   const planning = resolveMultistackVerifyPlan(root, request.phase, context);
   if (planning.plan.steps.some((s) => s.executor !== 'local') || !planning.plan.steps.length)
     throw Error('Incremental requires a nonempty local plan.');
+  const earlyPhase = request.phase + '-preflight';
+  const early =
+    repo &&
+    (request.phase === 'ready' ||
+      (request.phase.startsWith('ready-') && !request.phase.endsWith('-preflight'))) &&
+    configured(root, earlyPhase)
+      ? resolveMultistackVerifyPlan(root, earlyPhase, { scope })
+      : undefined;
+  if (
+    early &&
+    (!early.plan.steps.length ||
+      early.plan.steps.some((s) => s.executor !== 'local' || s.effect !== 'observe'))
+  )
+    throw Error('Preflight requires a nonempty local observe-only plan.');
   const key = keyFor(request.phase);
   const entry = () => {
     const paths = inputs(root, repo, staged);
@@ -318,7 +332,9 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
       )
       .sort();
     const tools = runtime(root, [
-      ...planning.plan.steps.flatMap((s) => (s.command?.argv[0] ? [s.command.argv[0]] : [])),
+      ...[...planning.plan.steps, ...(early?.plan.steps ?? [])].flatMap((s) =>
+        s.command?.argv[0] ? [s.command.argv[0]] : []
+      ),
       ...[
         'git',
         'node',
@@ -342,6 +358,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
           root,
           head,
           scope,
+          ...(early ? [early.plan, early.readiness] : []),
           planning.plan,
           planning.readiness,
           env,
@@ -352,7 +369,14 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         ])
       );
     const parts = {
-      plan: hash(JSON.stringify([scope, planning.plan, planning.readiness])),
+      plan: hash(
+        JSON.stringify([
+          scope,
+          ...(early ? [early.plan, early.readiness] : []),
+          planning.plan,
+          planning.readiness,
+        ])
+      ),
       environment: hash(JSON.stringify(env)),
       tools: hash(JSON.stringify([tools, toolPaths, process.version])),
     };
@@ -411,7 +435,13 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         JSON.stringify(
           {
             ...report,
-            incremental: { reusable, checksToRun: reusable ? 0 : planning.plan.steps.length },
+            ...(early ? { preflight: early.plan } : {}),
+            incremental: {
+              reusable,
+              checksToRun: reusable
+                ? 0
+                : planning.plan.steps.length + (early?.plan.steps.length ?? 0),
+            },
           },
           null,
           2
@@ -441,6 +471,23 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
               .map(([k]) => k)
               .join(', ') || 'revision'))
   );
+  if (early) {
+    const result = await runVerifyCommand(
+      root,
+      { ...request, phase: earlyPhase },
+      {
+        stagedCandidate: staged,
+        signal,
+        failFast: true,
+        expectedPlan: early.plan,
+        request: { scope },
+      }
+    );
+    process.stdout.write(result.stdout);
+    process.stderr.write(result.stderr);
+    if (result.exitCode !== 0 || signal.aborted) return result.exitCode || 1;
+    if (before.identity !== entry().identity) throw Error('Inputs changed during preflight.');
+  }
   const result = repo
     ? await runVerifyCommand(root, request, {
         stagedCandidate: staged,

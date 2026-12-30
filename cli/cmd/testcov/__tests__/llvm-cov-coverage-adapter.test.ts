@@ -27,6 +27,10 @@ import { istanbulCoverageAdapter } from '../istanbul-coverage-adapter.ts';
 import { xccovCoverageAdapter } from '../xccov-coverage-adapter.ts';
 import { selectCoverageAdapter } from '../coverage-adapter-registry.ts';
 
+import { cliNodeArgs, cleanTestChildEnv } from '../../../__tests__/tool-behavior/run-cli.ts';
+// Run repeated black-box probes through the exact CLI built for this checkout.
+// Direct script tests below still exercise the source entry with tsx.
+const probe = cliNodeArgs(['testcov']);
 const CMD = resolve(import.meta.dirname, '..', 'testcov.cmd.ts');
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..', '..');
 
@@ -779,10 +783,10 @@ describe('llvm-cov-rust — testcov integration with a fake cargo shim', () => {
       'exit 0',
     ].join('\n');
     const bin = writeCargoShim(root, shim);
-    const result = spawnSync(process.execPath, ['--import', 'tsx', CMD, ...args], {
+    const result = spawnSync(process.execPath, [...probe, ...args], {
       cwd: root,
       encoding: 'utf-8',
-      env: envWithFakeCargo(bin, options.env),
+      env: cleanTestChildEnv(envWithFakeCargo(bin, options.env)),
     });
     return { stdout: result.stdout, stderr: result.stderr, status: result.status, root };
   }
@@ -987,10 +991,10 @@ describe('llvm-cov-rust — e2e with real cargo llvm-cov', () => {
         args: string[],
         extraEnv: NodeJS.ProcessEnv = {}
       ): ReturnType<typeof spawnSync> =>
-        spawnSync(process.execPath, ['--import', 'tsx', CMD, ...args], {
+        spawnSync(process.execPath, [...probe, ...args], {
           cwd,
           encoding: 'utf-8',
-          env: { ...env, ...extraEnv },
+          env: cleanTestChildEnv({ ...env, ...extraEnv }),
           timeout: 120_000,
         });
       const run = (args: string[], extraEnv: NodeJS.ProcessEnv = {}) => runIn(root, args, extraEnv);

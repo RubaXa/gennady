@@ -198,14 +198,12 @@
         an explicit new limit (Decision Log), or move the class to follow-up/backlog; never reopen
         again automatically.
 
-        The read-only workers persist NOTHING (`AX_EPHEMERAL_OUTPUT`). Per
-        `AX_GROUP_AUDIT_LEAVES_A_RECEIPT`, once the audit returns with no open reopen, THIS step —
-        not the worker — records the durable ran+verdict fact on the owning spec at group completion
-        (never at `sdd-log close`). The CLI re-derives the group, refuses unless every member is `[x] DONE`, and writes a forge-resistant receipt:
-        <ToolCall owner="this-step" result="auditReceipt">npx gennady sdd-log &lt;group&gt; audit-receipt &lt;verdict&gt;</ToolCall>
-        After the code-review returns, per `AX_GROUP_REVIEW_LEAVES_A_RECEIPT`, record its receipt the
-        same way:
-        <ToolCall owner="this-step" result="reviewReceipt">npx gennady sdd-log &lt;group&gt; review-receipt &lt;verdict&gt;</ToolCall>
+        Read-only workers persist NOTHING (`AX_EPHEMERAL_OUTPUT`). Each returns compact JSON
+        [kind,group spec path,HEAD,verdict] (audit/review, repo-relative, full commit).
+        Once all members are `[x] DONE` with no open reopen, THIS step records each unchanged
+        line on the owning spec (`AX_GROUP_AUDIT_LEAVES_A_RECEIPT`, `AX_GROUP_REVIEW_LEAVES_A_RECEIPT`).
+        <ToolCall owner="this-step" result="auditReceipt">npx gennady sdd-log &lt;group&gt; audit-receipt --content-file .claude/tmp/NAME</ToolCall>
+        <ToolCall owner="this-step" result="reviewReceipt">npx gennady sdd-log &lt;group&gt; review-receipt --content-file .claude/tmp/NAME</ToolCall>
         Consume `auditReceipt` then `reviewReceipt`. `&lt;group&gt;` is any member ticket path/Task-ID
         resolving to the whole group; `&lt;verdict&gt;` is the terminal token: `PASS`; `PASS_RISK`
         (open `MAJOR`/limits explicitly accepted by the operator in the Decision Log →
@@ -224,23 +222,21 @@
     <Step id="STEP_7_CLOSE">
       <Goal>Close the ticket group and choose the next durable queue item.</Goal>
       <Action>
-        Ticket and trackers were already transitioned to coherent DONE state in STEP_5 so audit
-        could inspect the final artifact graph. Do not repeat `sdd-log close` or `sdd-sync`.
-        Refresh the map after STEP_6 and continue until every ticket in the bounded selection has
-        finished execution and its group has real audit/review receipts. A pending deviation does not
-        authorize another ticket phase, but does not interrupt the remaining selected queue.
+        STEP_5 already closed and synced DONE tickets. Do not repeat `sdd-log close` or `sdd-sync`.
+        Pending deviations neither authorize a phase nor interrupt the bounded selection.
         <ToolCall owner="this-step" result="refreshedExecutionMap">npx gennady sdd-task</ToolCall>
-        Consume `refreshedExecutionMap`; continue the bounded selection while execution/audit work
-        remains. Once complete, dynamically
+        Consume `refreshedExecutionMap` until all selected groups have audit/review receipts. Once complete,
         `READ_AND_USE_DIRECTIVE("ai/directives/sdd-v2/deviation-review.directive.xml")` exactly once
-        for all collected deviations (a single group is a batch of size one); never run that review
-        between tickets. After its verdict persistence and final integrity check, assert closure:
+        for all deviations, never between tickets. After verdict persistence and integrity check:
         <ToolCall owner="this-step" result="groupReceiptGate">npx gennady sdd-check --all .</ToolCall>
         Consume `groupReceiptGate`; it must carry no `SDD_GROUP_AUDIT_MISSING` /
         `SDD_GROUP_REVIEW_MISSING` / `SDD_DEVIATION_VERDICT_MISSING` for any selected group. A
         stale/absent receipt returns to STEP_6; an unresolved deviation returns to the one review,
-        never to phase execution. Only then emit the execute summary and next Task-ID/path, or state
-        the queue is complete; no session close operation exists.
+        never to phase execution. Only then summarize the queue and next Task-ID/path.
+        Product delivery requires sdd-state --handoff origin/main (or origin/master) after commit.
+        On success use AskUserQuestion for Install demo / Later. After consent launch that revision,
+        show real steps and outcomes and ask for acceptance or feedback. Reopen defects. Deferral
+        stays pending. Never infer merge permission.
       </Action>
     </Step>
   </ExecutionPlan>

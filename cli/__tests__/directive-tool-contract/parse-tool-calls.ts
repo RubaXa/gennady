@@ -396,7 +396,12 @@ const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           ? null
           : 'deviation-verdict requires exactly a <D-id> and <verdict>';
       if (op === 'audit-receipt' || op === 'review-receipt')
-        return p.length === 3 && f.size === 0 ? null : `${op} requires exactly a <verdict>`;
+        return (p.length === 3 && f.size === 0) ||
+          (p.length === 2 &&
+            f.size === 1 &&
+            /^\.claude\/tmp\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(f.get('--content-file')?.[0] ?? ''))
+          ? null
+          : `${op} requires exactly a <verdict> or a reviewer file`;
       if (op === 'close') return p.length === 2 && f.size === 0 ? null : 'close takes only ticket';
       if (op === 'authoring-complete')
         return p.length === 2 && f.size === 0

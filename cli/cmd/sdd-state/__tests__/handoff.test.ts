@@ -1,6 +1,8 @@
 // @file: Regressions for stale or bypassed feature delivery.
 // @spec: CLI-SDD-STATE
 // @consumers: node:test
+import { createHash } from 'node:crypto';
+import { packageUpdate } from '../package-update.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -36,8 +38,41 @@ test('a commit alone is not acceptance and shipped skills belong to the maintain
       }),
     /verification failed/
   );
+  const delivery = check();
+  assert.equal(delivery.complete, false);
+  assert.equal(delivery.action.type, 'AskUserQuestion');
+  assert.equal(delivery.action.revision, delivery.head);
+  assert.equal(delivery.acceptance, 'PENDING');
   assert.equal(check().head, git('rev-parse', 'HEAD').toString().trim());
   assert.throws(() => check(() => writeFileSync(join(dir, 'feature'), 'c')), /uncommitted/);
+  writeFileSync(join(dir, 'gennady.yaml'), 'delivery:\n  receiptSources: true\n');
+  const file = 'sample.spec.md';
+  const receipt = {
+    schema: 1,
+    kind: 'audit',
+    group: file,
+    members: [],
+    gitRef: delivery.head,
+    verdict: 'PASS',
+    ts: 'now',
+    signature: 'example',
+  };
+  const save = (r: unknown) => {
+    writeFileSync(
+      join(dir, file),
+      '<!--SDD_AUDIT_RECEIPT-->\n```json\n' +
+        JSON.stringify(r) +
+        '\n```\n<!--/SDD_AUDIT_RECEIPT-->\n'
+    );
+    commit();
+  };
+  save(receipt);
+  assert.throws(() => check(), /Missing independent/);
+  const conclusion = JSON.stringify(['audit', file, delivery.head, 'PASS_RISK']);
+  save({ ...receipt, conclusion });
+  assert.throws(() => check(), /differs/);
+  save({ ...receipt, verdict: 'PASS_RISK', conclusion });
+  assert.equal(check().complete, false);
   mkdirSync(join(dir, '.claude/skills'), { recursive: true });
   writeFileSync(join(dir, '.claude/skills/SKILL.md'), 'edit');
   commit();
@@ -83,4 +118,26 @@ test('the feature route ends with a verdict and interactive delivery, not a diff
   ])
     assert.ok(final.includes(status));
   assert.doesNotMatch(xml, /flow ends at the report|Ничего не закоммичено|or three spec files/);
+});
+
+test('same bytes avoid a dependency edit, changed bytes require it and inconsistent locks fail closed', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'package-check-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ref = 'file:vendor/old.tgz';
+  const integrity = 'sha512-' + createHash('sha512').update('one').digest('base64');
+  const manifest = { devDependencies: { gennady: ref } };
+  const lock = { packages: { '': manifest, 'node_modules/gennady': { resolved: ref, integrity } } };
+  mkdirSync(join(root, 'vendor'));
+  writeFileSync(join(root, 'package.json'), JSON.stringify(manifest));
+  writeFileSync(join(root, 'package-lock.json'), JSON.stringify(lock));
+  writeFileSync(join(root, 'vendor/old.tgz'), 'one');
+  const check = () => packageUpdate(root, 'new.tgz');
+  writeFileSync(join(root, 'new.tgz'), 'one');
+  assert.equal(check().status, 'UNCHANGED');
+  writeFileSync(join(root, 'new.tgz'), 'two');
+  assert.equal(check().status, 'UPDATE_REQUIRED');
+  writeFileSync(join(root, 'vendor/old.tgz'), 'two');
+  assert.throws(check, /integrity/);
+  writeFileSync(join(root, 'package.json'), '{}');
+  assert.throws(check, /locked/);
 });

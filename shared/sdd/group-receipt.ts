@@ -98,6 +98,8 @@ const PARTIALLY_MARKED_CODE = 'SDD_GROUP_RECEIPT_PARTIALLY_MARKED';
 export type GroupReceipt = {
   /** @purpose Receipt schema version. */
   schema: 1;
+  /** @purpose Literal terminal record from a read-only reviewer, when supplied. */
+  conclusion?: string;
   /** @purpose Which review transition produced this fact. */
   kind: GroupReceiptKind;
   /** @purpose Human-readable group identity — the owning spec's repo-relative path. */
@@ -249,6 +251,11 @@ export function groupReceiptShapeIssue(value: unknown, kind: GroupReceiptKind): 
   if (typeof r.verdict !== 'string') return 'receipt verdict must be a string';
   if (typeof r.ts !== 'string') return 'receipt ts must be a string';
   if (typeof r.signature !== 'string') return 'receipt signature must be a string';
+  if (
+    r.conclusion !== undefined &&
+    r.conclusion !== JSON.stringify([kind, r.group, r.gitRef, r.verdict])
+  )
+    return 'reviewer conclusion differs from receipt';
   return groupVerdictIssue(r.verdict, kind);
 }
 
@@ -282,7 +289,10 @@ type GroupReceiptParseResult =
  * @param kind Audit or review.
  * @returns The receipts (possibly empty), or the first structural issue.
  */
-function parseGroupReceipts(content: string, kind: GroupReceiptKind): GroupReceiptParseResult {
+export function parseGroupReceipts(
+  content: string,
+  kind: GroupReceiptKind
+): GroupReceiptParseResult {
   const marker = GROUP_RECEIPT_MARKER[kind];
   const receipts: GroupReceipt[] = [];
   let consumed = 0;

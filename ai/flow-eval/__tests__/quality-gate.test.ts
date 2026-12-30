@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSddCheckResult, checkR1Structure } from '../live-structure.ts';
+import { checkProductAcceptance } from '../product-acceptance.ts';
 import { checkCompletion, checkCheckpointResults } from '../quality-gate.ts';
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -369,4 +370,28 @@ describe('checkCompletion (R-COMPLETE, both outcomes, from disk)', () => {
       assert.strictEqual(r.pass, true, r.detail);
     });
   });
+});
+
+it('requires interactive installation, a demonstrated scenario and acceptance on the same revision', () => {
+  const revision = 'checked';
+  const events = (['offer', 'install-consent', 'launched', 'scenario', 'accepted'] as const).map(
+    (kind) => ({ revision, kind })
+  );
+  for (let n = 0; n < events.length; n++) {
+    assert.equal(checkProductAcceptance(revision, events.slice(0, n)).pass, false);
+    assert.equal(
+      checkProductAcceptance(
+        revision,
+        events.filter((_, i) => i !== n)
+      ).pass,
+      false
+    );
+  }
+  assert.equal(checkProductAcceptance(revision, events).pass, true);
+  assert.equal(checkProductAcceptance('changed', events).pass, false);
+  for (const kind of ['feedback', 'later'] as const)
+    assert.equal(
+      checkProductAcceptance(revision, [...events.slice(0, -1), { revision, kind }]).pass,
+      false
+    );
 });

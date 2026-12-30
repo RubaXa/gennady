@@ -10,6 +10,9 @@ export function printHelp(): void {
   console.info('');
   console.info('Usage:');
   console.info(
+    '  npx gennady sdd-state --package-update FILE.tgz   (compare with locked local archive before renaming or installing, never waives checks)'
+  );
+  console.info(
     '  npx gennady sdd-state --release-merged (dry run; local Git post-merge passes 0 to release recognized idle caches)'
   );
   console.info(

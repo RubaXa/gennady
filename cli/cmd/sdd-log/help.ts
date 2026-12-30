@@ -110,6 +110,12 @@ export function printHelp(): void {
   console.info(
     '  Replan operations serialize corpus claims; arbitrary editors/other authoring do not share that lease. Refresh sdd-task after ACK; reverify stale prerequisite attempts before dispatch. Same ID/payload replay is byte-idempotent, not reuse of old worker authority.'
   );
+  console.info(
+    '  npx gennady sdd-log <group> audit-receipt|review-receipt --content-file .claude/tmp/NAME'
+  );
+  console.info(
+    '    Exact compact JSON [kind,group spec path,HEAD,verdict] from the independent worker. Required with delivery.receiptSources.'
+  );
   console.info('  npx gennady sdd-log <ticket> round --content-file .claude/tmp/<name>');
   console.info(
     '  npx gennady sdd-log <ticket> line --content-file .claude/tmp/<name> [--phase P<N>]'

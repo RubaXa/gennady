@@ -30,7 +30,7 @@ export function printHelp(): void {
     '  npx gennady verify --related <source|test|spec> [...]   Show links without executing tests.'
   );
   console.info(
-    '  npx gennady verify --phase=<phase> --incremental   Reuse matching local success only.'
+    '  npx gennady verify --phase=<phase> --incremental   Reuse matching local success only. Optional ready-preflight runs before a fresh ready build.'
   );
   console.info('  npx gennady verify --phase=<phase> [--json]');
   console.info('  npx gennady verify --plan --json [--phase=<phase>] [--incremental]');

@@ -10,6 +10,8 @@ CLI-SDD-LOG
 
 ## Обзор
 
+При `delivery.receiptSources: true` исполнитель передаёт через `--content-file` точную строку проверяющего с видом проверки, путём спецификации, HEAD и вердиктом. Несовпадение блокирует запись. Личность проверяющего подтверждает хост.
+
 Execution Log, authoring-complete и group receipts записываются только для V2 owning scope.
 Anchored V1 intermediate tickets и исторические evidence paths остаются read-only input;
 до записи требуется `sdd-migrate bootstrap` и завершённая V1→V2 scope migration. Mixed repo

@@ -7,6 +7,15 @@ if (process.argv[3] === '--release-merged') {
   const apply = process.argv.length === 5 && process.argv[4] === '0';
   const result = releaseMerged(process.cwd(), apply);
   if (result.length) console.info(JSON.stringify(result));
+} else if (process.argv[3] === '--package-update') {
+  try {
+    if (process.argv.length !== 5) throw Error('Supply one local package archive');
+    const { packageUpdate } = await import('./package-update.ts');
+    console.info(JSON.stringify(packageUpdate(process.cwd(), process.argv[4]!)));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Package comparison unavailable');
+    process.exitCode = 1;
+  }
 } else if (process.argv[3] === '--handoff') {
   try {
     if (process.argv.length !== 5) throw new Error('Supply the integration ref');

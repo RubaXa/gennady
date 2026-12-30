@@ -12,6 +12,8 @@ CLI-VERIFY
 
 ## 1. Module Vision
 
+For incremental ready checks in Git, the selected phase may declare a local observe-only companion phase with suffix `-preflight`. Include it in the plan and cache identity. A failed companion blocks all subsequent build steps.
+
 > **Target/cutover contract (ACK U0, 2026-09-24):** this section and VERIFY-DL-5..10 are the
 > normative release contract. The V-02..V-19 material below remains historical evidence for the
 > currently shipped compatibility runtime; it must not be read as the target architecture. Cutover

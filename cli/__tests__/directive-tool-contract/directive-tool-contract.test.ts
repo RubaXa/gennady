@@ -232,6 +232,31 @@ describe('callable SDD-v2 action-call inventory', () => {
     );
   });
 
+  it('requires one source for each receipt and rejects mixed or outside paths', () => {
+    for (const op of ['audit-receipt', 'review-receipt']) {
+      const check = (arg: string) => {
+        const argsRaw = 'T-1 ' + op + ' ' + arg;
+        return validateToolCallSyntax({
+          cmd: 'sdd-log',
+          argsRaw,
+          raw: 'npx gennady sdd-log ' + argsRaw,
+        });
+      };
+      const file = '--content-file .claude/tmp/NAME';
+      assert.equal(check(file), null);
+      assert.equal(check('PASS_RISK'), null);
+      for (const invalid of [
+        '',
+        file + ' PASS',
+        file + ' ' + file,
+        '--content-file ../file',
+        '--content-file .claude/tmp/../NAME',
+        '--phase P1',
+      ])
+        assert.notEqual(check(invalid), null);
+    }
+  });
+
   it('coverage Action schemas accept exact queries and reject mixed, duplicate and invalid contexts', () => {
     for (const cmd of ['orient', 'sdd-check']) {
       const check = (argsRaw: string) =>

@@ -21,6 +21,10 @@ import {
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
+import { cliNodeArgs, cleanTestChildEnv } from '../../../__tests__/tool-behavior/run-cli.ts';
+// Run repeated black-box probes through the exact CLI built for this checkout.
+// Direct script tests below still exercise the source entry with tsx.
+const probe = cliNodeArgs(['testcov']);
 const CMD = resolve(import.meta.dirname, '..', 'testcov.cmd.ts');
 // cli/cmd/testcov/__tests__ → repo root, 4 levels up — needed to symlink node_modules into each
 // fixture dir so `node --import tsx` resolves `tsx` from the fixture's own cwd (module resolution
@@ -30,8 +34,9 @@ const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..', '..');
 let dir: string;
 
 function runCheck(cwd: string): { stdout: string; stderr: string; status: number | null } {
-  const res = spawnSync(process.execPath, ['--import', 'tsx', CMD, '--check', '--json'], {
+  const res = spawnSync(process.execPath, [...probe, '--check', '--json'], {
     cwd,
+    env: cleanTestChildEnv(process.env),
     encoding: 'utf-8',
   });
   return { stdout: res.stdout, stderr: res.stderr, status: res.status };
@@ -199,8 +204,9 @@ describe('testcov --min', () => {
   let minDir: string;
 
   function runMin(args: string[]): { stdout: string; stderr: string; status: number | null } {
-    const res = spawnSync(process.execPath, ['--import', 'tsx', CMD, ...args], {
+    const res = spawnSync(process.execPath, [...probe, ...args], {
       cwd: minDir,
+      env: cleanTestChildEnv(process.env),
       encoding: 'utf-8',
     });
     return { stdout: res.stdout, stderr: res.stderr, status: res.status };

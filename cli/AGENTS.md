@@ -36,7 +36,7 @@
 | agent-mon         | [cmd/agent-mon/](cmd/agent-mon/)                 | Интерактивный терминальный дашборд для мониторинга AI-агентов                                    |
 | orient            | [cmd/orient/](cmd/orient/)                       | Owner/task relations; --coverage: bounded declared SDD map, no source-tree scan                  |
 | sdd-orient        | [cmd/sdd-orient/](cmd/sdd-orient/)               | SDD-граф; legacy numbered headings — labelled read-only migration context                        |
-| sdd-state         | [cmd/sdd-state/](cmd/sdd-state/)                 | Детерминированный снимок SDD-состояния проекта                                                   |
+| sdd-state         | [cmd/sdd-state/](cmd/sdd-state/)                 | Снимок SDD, --handoff, --package-update                                                          |
 | sdd-check         | [cmd/sdd-check/](cmd/sdd-check/)                 | SDD checks; --all --authoring permits pending headers; --coverage is not Verify evidence         |
 | sdd-extract       | [cmd/sdd-extract/](cmd/sdd-extract/)             | Извлечение одной anchored-секции SDD-артефакта                                                   |
 | sdd-new           | [cmd/sdd-new/](cmd/sdd-new/)                     | Scaffold одного SDD v2 артефакта                                                                 |
@@ -44,7 +44,7 @@
 | sdd-artifacts     | [cmd/sdd-artifacts/](cmd/sdd-artifacts/)         | Read-only resource status and explicit synchronous disposable subprocess adapter                 |
 | verify            | [cmd/verify/](cmd/verify/)                       | Unified phases, `--actions` discovery and scoped `--action` execution. `--plan` stays read-only  |
 | rules             | [cmd/rules/](cmd/rules/)                         | Read-only embedded rule inventory/detail and explicit-scope resolver                             |
-| sdd-log           | [cmd/sdd-log/](cmd/sdd-log/)                     | V2 lifecycle, canonical ticket/module proposals + bounded technical replan; history read-only    |
+| sdd-log           | [cmd/sdd-log/](cmd/sdd-log/)                     | V2 lifecycle, proposals, bounded replan, exact reviewer conclusions, read-only history           |
 | sdd-sync          | [cmd/sdd-sync/](cmd/sdd-sync/)                   | V2 tracker synchronization; V1 scope requires migration before writes                            |
 | sdd-task          | [cmd/sdd-task/](cmd/sdd-task/)                   | Phase-aware V2 map/context; project-selector routing; legacy scopes migration-blocked            |
 | sdd-migrate       | [cmd/sdd-migrate/](cmd/sdd-migrate/)             | Детерминированная миграция SDD v1 → v2                                                           |
