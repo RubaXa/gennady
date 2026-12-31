@@ -103,16 +103,33 @@ export function testWorkerBudget(cpus = availableParallelism()) {
 }
 const { outer: OUTER_TEST_CONCURRENCY, local: LOCAL_PARTITION_CONCURRENCY } = testWorkerBudget();
 
-// These full-flow suites each compose several real CLI/Git operations. Isolate their bounded
-// workloads from sibling suites while keeping the ordinary 30s file deadline and local pool.
-const SERIAL_LOCAL_FILES = new Set([
+// These full-flow suites keep the ordinary 30s deadline. Independent workspaces
+// can share a pair of slots, while the load-sensitive suites need an exclusive slot.
+const PAIRED_LOCAL_FILES = new Set([
   'ai/flow-eval/__tests__/pilot-verify-probe.test.ts',
-  'cli/__tests__/tool-behavior/verify.test.ts',
   'cli/__tests__/tool-behavior/bootstrap-path.test.ts',
   'cli/__tests__/tool-behavior/clean-repo-composition.test.ts',
+]);
+const SERIAL_LOCAL_FILES = new Set([
+  'cli/__tests__/tool-behavior/verify.test.ts',
   'cli/cmd/sdd-verify/__tests__/sdd-verify.facade.test.ts',
   'cli/__tests__/tool-behavior/sdd-verify-repair-adapters.test.ts',
 ]);
+const POOL_ORDER = ['ordinary', 'paired', 'heavy', 'exclusive'] as const;
+type TestPool = (typeof POOL_ORDER)[number];
+const LONG_PROBES = new Set([
+  'cli/__tests__/tool-behavior/clean-repo-composition.test.ts',
+  'plugins/swift/__tests__/swift-hardening.test.ts',
+]);
+
+/** @purpose Keep workloads separate even when CPU limits or a timeout floor equalize budgets. */
+function testPool(file: string): TestPool {
+  if (file === 'scripts/__tests__/declared-exports.test.ts' || SERIAL_LOCAL_FILES.has(file))
+    return 'exclusive';
+  if (PAIRED_LOCAL_FILES.has(file)) return 'paired';
+  return OWNED_FILE_BUDGETS[file] ? 'heavy' : 'ordinary';
+}
+
 const DEFAULT_FILE_TIMEOUT_MS = 30_000;
 const FILE_TIMEOUT_OVERRIDE_ENV = 'GENNADY_TEST_FILE_TIMEOUT_MS';
 
@@ -451,7 +468,11 @@ function assertTopology(): TestTopology {
   if (issues.length > 0)
     throw new Error(`[test-topology] invalid classification:\n${issues.join('\n')}`);
   for (const layer of TEST_LAYERS) topology[layer].sort();
-  for (const file of [...Object.keys(OWNED_FILE_BUDGETS), ...SERIAL_LOCAL_FILES]) {
+  for (const file of [
+    ...Object.keys(OWNED_FILE_BUDGETS),
+    ...SERIAL_LOCAL_FILES,
+    ...PAIRED_LOCAL_FILES,
+  ]) {
     if (!topology.local.includes(file))
       throw new Error(
         `[test-topology] isolated file must remain mandatory local/noncoverage: ${file}`
@@ -608,31 +629,24 @@ export function runNodeTests(
     cliBundle?: TestCliBundle;
   }
 ): TestRunResult {
-  if (
-    options.coverage &&
-    files.some((file) => OWNED_FILE_BUDGETS[file] || SERIAL_LOCAL_FILES.has(file))
-  )
+  if (options.coverage && files.some((file) => testPool(file) !== 'ordinary'))
     throw new Error('[test-topology] isolated local files cannot split c8 observed coverage');
   const timeoutFloor = testFileTimeoutFloor();
-  const groups = new Map<string, { timeoutMs: number; concurrency: number; files: string[] }>();
+  const groups = new Map<string, { timeoutMs: number; pool: TestPool; files: string[] }>();
+  const slots: Record<TestPool, number> = {
+    ordinary: options.concurrency,
+    paired: Math.min(2, options.concurrency),
+    heavy: Math.min(2, options.concurrency),
+    exclusive: 1,
+  };
   for (const file of files) {
     const timeoutMs = Math.max(
       OWNED_FILE_BUDGETS[file]?.timeoutMs ?? DEFAULT_FILE_TIMEOUT_MS,
       timeoutFloor
     );
-    // Keep the real package installation exclusive. The seven other owned suites
-    // mutate private fixtures. Their deadlines must not serialize unrelated work.
-    const serial =
-      file === 'scripts/__tests__/declared-exports.test.ts' || SERIAL_LOCAL_FILES.has(file);
-    // Keep the owned budget independent of a temporary deadline override. The
-    // override can make the ordinary pool and the heavy suites share a deadline.
-    const concurrency = serial
-      ? 1
-      : OWNED_FILE_BUDGETS[file]
-        ? Math.min(2, options.concurrency)
-        : options.concurrency;
-    const key = `${timeoutMs}:${serial}:${concurrency}`;
-    const group = groups.get(key) ?? { timeoutMs, concurrency, files: [] };
+    const pool = testPool(file);
+    const key = `${timeoutMs}:${pool}`;
+    const group = groups.get(key) ?? { timeoutMs, pool, files: [] };
     group.files.push(file);
     groups.set(key, group);
   }
@@ -641,11 +655,18 @@ export function runNodeTests(
   // a serial 30s suite must not serialize every other default-deadline file. The observed corpus
   // stays one c8 invocation; no file is omitted or repeated by this grouping.
   for (const group of [...groups.values()].sort(
-    (left, right) => left.timeoutMs - right.timeoutMs || right.concurrency - left.concurrency
+    (left, right) =>
+      left.timeoutMs - right.timeoutMs ||
+      POOL_ORDER.indexOf(left.pool) - POOL_ORDER.indexOf(right.pool)
   )) {
+    // Start the longest probes first so their real timeout scenarios overlap
+    // work in the other slot. Preserve discovery order for ties.
+    if (group.pool === 'paired' || group.pool === 'heavy') {
+      group.files.sort((a, b) => Number(LONG_PROBES.has(b)) - Number(LONG_PROBES.has(a)));
+    }
     const result = runNodeTestBatch(group.files, {
       ...options,
-      concurrency: group.concurrency,
+      concurrency: slots[group.pool],
       timeoutMs: group.timeoutMs,
     });
     if (result.stats !== undefined) stats.push(result.stats);
@@ -849,7 +870,7 @@ function help(): string {
     '  File deadlines: default 30s; owned local Git/Swift suites 120s; offline package acceptance 360s.',
     '  GENNADY_TEST_FILE_TIMEOUT_MS=120000: temporary deadline floor (30000..600000 ms); never lowers owned budgets.',
     '  The override is reported and removed from child-test environments; concurrency and assertions are unchanged.',
-    '  Ordinary local files use up to four slots on 8+ CPUs. Heavy suites stay at two or fewer; exclusive suites use one.',
+    '  Ordinary local files use up to four slots on 8+ CPUs. Paired flows and heavy suites stay at two or fewer; exclusive suites use one.',
     '  Local black-box partitions build one fresh source-bound CLI; observed coverage and standalone suites keep source execution.',
     '  --help    Show this help.',
   ].join('\n');

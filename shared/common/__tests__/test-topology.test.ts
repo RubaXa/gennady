@@ -151,11 +151,13 @@ it('fits both pools to small CI runners and caps nested CLI fan-out', () => {
   assert.deepEqual(testWorkerBudget(8), { outer: 4, local: 4 });
   assert.deepEqual(testWorkerBudget(64), { outer: 4, local: 4 });
 });
-const SERIAL_LOCAL_FILES = [
-  'ai/flow-eval/__tests__/pilot-verify-probe.test.ts',
-  'cli/__tests__/tool-behavior/verify.test.ts',
-  'cli/__tests__/tool-behavior/bootstrap-path.test.ts',
+const PAIRED_LOCAL_FILES = new Set([
   'cli/__tests__/tool-behavior/clean-repo-composition.test.ts',
+  'ai/flow-eval/__tests__/pilot-verify-probe.test.ts',
+  'cli/__tests__/tool-behavior/bootstrap-path.test.ts',
+]);
+const SERIAL_LOCAL_FILES = [
+  'cli/__tests__/tool-behavior/verify.test.ts',
   'cli/cmd/sdd-verify/__tests__/sdd-verify.facade.test.ts',
   'cli/__tests__/tool-behavior/sdd-verify-repair-adapters.test.ts',
 ] as const;
@@ -175,7 +177,7 @@ const OWNED_FILE_TIMEOUTS: Readonly<Record<string, string>> = {
 
 function expectedLocalPool(args: string[]) {
   if (args.some(needsExclusiveSlot)) return '--test-concurrency=1';
-  return args.some((file) => OWNED_FILE_TIMEOUTS[file])
+  return args.some((file) => OWNED_FILE_TIMEOUTS[file] || PAIRED_LOCAL_FILES.has(file))
     ? HEAVY_CONCURRENCY
     : LOCAL_PARTITION_CONCURRENCY;
 }
@@ -452,7 +454,7 @@ describe('test topology contract', () => {
     }
   });
 
-  it('isolates full-flow CLI suites serially without changing their 30s deadlines or the ordinary pool', () => {
+  it('isolates serial and paired CLI suites without changing their 30s deadlines or the ordinary pool', () => {
     for (const mode of ['deterministic', 'coverage'] as const) {
       const spawns = probeSpawns(mode);
       const serial = spawns.filter(({ args }) =>
@@ -467,6 +469,21 @@ describe('test topology contract', () => {
         [...SERIAL_LOCAL_FILES].sort(),
         `${mode}: serial isolation must not change the ordinary local pool`
       );
+      const paired = spawns.filter(({ args }) => args.some((file) => PAIRED_LOCAL_FILES.has(file)));
+      assert.equal(paired.length, 1, mode);
+      assert.ok(paired[0].args.includes(HEAVY_CONCURRENCY));
+      assert.ok(paired[0].args.includes('--test-timeout=30000'));
+      assert.deepEqual(
+        paired[0].args.filter((file) => /\.test\.(?:ts|mjs)$/.test(file)),
+        [...PAIRED_LOCAL_FILES],
+        `${mode}: start clean-repo-composition first in the paired pool`
+      );
+      const heavy = spawns.filter(({ args }) => args.includes('--test-timeout=120000'));
+      assert.equal(heavy.length, 1, mode);
+      const heavyFiles = heavy[0].args.filter((file) => /\.test\.(?:ts|mjs)$/.test(file));
+      assert.equal(heavyFiles.length, 7);
+      assert.equal(heavyFiles[0], 'plugins/swift/__tests__/swift-hardening.test.ts');
+      assert.ok(heavy[0].args.includes(HEAVY_CONCURRENCY));
       const ordinary = spawns.find(({ args }) => args.includes(TOPOLOGY_RUNNER_TEST));
       assert.ok(ordinary?.args.includes(LOCAL_PARTITION_CONCURRENCY));
       assert.ok(ordinary, `${mode}: ordinary local pool respects CPU allocation`);
@@ -804,27 +821,30 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
     // Set identity + exactly-once are still asserted below and by the sorted comparison here.
     assert.deepStrictEqual([...deterministic].sort(), expected);
     assert.strictEqual(new Set(deterministic).size, deterministic.length);
-    // Local scheduling separates ordinary, serial-default and the two owned deadline groups.
-    assert.strictEqual(deterministicSpawns.length, 5, 'four local groups + rest partition');
+    // Local scheduling separates ordinary, paired, serial-default and the two owned deadline groups.
+    assert.strictEqual(deterministicSpawns.length, 6, 'five local groups + rest partition');
     assert.deepStrictEqual(
       deterministicSpawns[0].args.filter((arg) => /\.test\.(?:ts|mjs)$/.test(arg)),
       topology.local.filter(
-        (file) => !OWNED_FILE_TIMEOUTS[file] && !SERIAL_LOCAL_FILE_SET.has(file)
+        (file) =>
+          !OWNED_FILE_TIMEOUTS[file] &&
+          !SERIAL_LOCAL_FILE_SET.has(file) &&
+          !PAIRED_LOCAL_FILES.has(file)
       )
     );
     assert.ok(deterministicSpawns[0].args.includes(LOCAL_PARTITION_CONCURRENCY));
     assert.deepStrictEqual(
-      deterministicSpawns[4].args.filter((arg) => /\.test\.(?:ts|mjs)$/.test(arg)),
+      deterministicSpawns[5].args.filter((arg) => /\.test\.(?:ts|mjs)$/.test(arg)),
       [...topology.contract, ...topology.external, ...topology.unit]
     );
-    assert.ok(deterministicSpawns[4].args.includes(BOUNDED_OUTER_CONCURRENCY));
+    assert.ok(deterministicSpawns[5].args.includes(BOUNDED_OUTER_CONCURRENCY));
     assert.deepStrictEqual([...coverage].sort(), expected);
     assert.strictEqual(new Set(coverage).size, coverage.length);
     // D-60: neither mode may ever touch the experimental layer.
     assert.ok(topology.experimental.length > 0);
     assert.ok(!deterministic.some((file) => topology.experimental.includes(file)));
     assert.ok(!coverage.some((file) => topology.experimental.includes(file)));
-    assert.strictEqual(coverageSpawns.length, 5);
+    assert.strictEqual(coverageSpawns.length, 6);
     assert.strictEqual(
       coverageSpawns.filter(({ args }) => args.some((arg) => arg.endsWith('/c8/bin/c8.js'))).length,
       1,
@@ -854,7 +874,12 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
       coverageSpawns[1].args.filter((arg) => /\.test\.(?:ts|mjs)$/.test(arg)),
       [...topology.local, ...topology.external]
         .sort()
-        .filter((file) => !OWNED_FILE_TIMEOUTS[file] && !SERIAL_LOCAL_FILE_SET.has(file))
+        .filter(
+          (file) =>
+            !OWNED_FILE_TIMEOUTS[file] &&
+            !SERIAL_LOCAL_FILE_SET.has(file) &&
+            !PAIRED_LOCAL_FILES.has(file)
+        )
     );
     assert.ok(coverageSpawns[0].args.includes(BOUNDED_OUTER_CONCURRENCY));
     for (const mode of [deterministicSpawns, coverageSpawns]) {
@@ -920,7 +945,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
 
   it('deterministic bounds each local group by CPU and workload and serializes exclusive suites', () => {
     const spawns = probeSpawns('deterministic');
-    assert.strictEqual(spawns.length, 5, 'four local groups + rest partition');
+    assert.strictEqual(spawns.length, 6, 'five local groups + rest partition');
     for (const { args } of spawns) {
       assert.strictEqual(
         args.filter((arg) => arg.startsWith('--test-concurrency=')).length,
@@ -928,7 +953,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
         JSON.stringify(args)
       );
     }
-    for (const { args } of spawns.slice(0, 4)) {
+    for (const { args } of spawns.slice(0, 5)) {
       const expected = expectedLocalPool(args);
       assert.ok(args.includes(expected), `local partition: ${JSON.stringify(args)}`);
       assert.ok(
@@ -937,8 +962,8 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
       );
     }
     assert.ok(
-      spawns[4].args.includes(BOUNDED_OUTER_CONCURRENCY),
-      `rest partition: ${JSON.stringify(spawns[4].args)}`
+      spawns[5].args.includes(BOUNDED_OUTER_CONCURRENCY),
+      `rest partition: ${JSON.stringify(spawns[5].args)}`
     );
   });
 
