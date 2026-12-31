@@ -98,7 +98,7 @@ export function testWorkerBudget(cpus = availableParallelism()) {
   const available = Math.max(1, Math.floor(cpus));
   return {
     outer: Math.min(4, available),
-    local: Math.max(1, Math.min(2, Math.floor(available / 2))),
+    local: available >= 8 ? 4 : Math.max(1, Math.min(2, Math.floor(available / 2))),
   };
 }
 const { outer: OUTER_TEST_CONCURRENCY, local: LOCAL_PARTITION_CONCURRENCY } = testWorkerBudget();
@@ -545,7 +545,7 @@ function coveragePartitions(topology: TestTopology): TestPartition[] {
 }
 
 // REL-7: `deterministic` splits into two sequential partitions, the same pattern already used by
-// `coveragePartitions()` above — `local` runs alone at the reduced `LOCAL_PARTITION_CONCURRENCY`,
+// `coveragePartitions()` above — `local` runs alone at the CPU-bound `LOCAL_PARTITION_CONCURRENCY`,
 // then the rest of `DETERMINISTIC_LAYER_ORDER` (contract, external, unit — order unchanged) runs at
 // the existing `OUTER_TEST_CONCURRENCY`. Local-first dispatch (the PR #36 makespan win) is
 // preserved since `local` is now the first partition to run, not merely first in a single list.
@@ -614,7 +614,7 @@ export function runNodeTests(
   )
     throw new Error('[test-topology] isolated local files cannot split c8 observed coverage');
   const timeoutFloor = testFileTimeoutFloor();
-  const groups = new Map<string, { timeoutMs: number; serial: boolean; files: string[] }>();
+  const groups = new Map<string, { timeoutMs: number; concurrency: number; files: string[] }>();
   for (const file of files) {
     const timeoutMs = Math.max(
       OWNED_FILE_BUDGETS[file]?.timeoutMs ?? DEFAULT_FILE_TIMEOUT_MS,
@@ -624,8 +624,15 @@ export function runNodeTests(
     // mutate private fixtures. Their deadlines must not serialize unrelated work.
     const serial =
       file === 'scripts/__tests__/declared-exports.test.ts' || SERIAL_LOCAL_FILES.has(file);
-    const key = `${timeoutMs}:${serial}`;
-    const group = groups.get(key) ?? { timeoutMs, serial, files: [] };
+    // Keep the owned budget independent of a temporary deadline override. The
+    // override can make the ordinary pool and the heavy suites share a deadline.
+    const concurrency = serial
+      ? 1
+      : OWNED_FILE_BUDGETS[file]
+        ? Math.min(2, options.concurrency)
+        : options.concurrency;
+    const key = `${timeoutMs}:${serial}:${concurrency}`;
+    const group = groups.get(key) ?? { timeoutMs, concurrency, files: [] };
     group.files.push(file);
     groups.set(key, group);
   }
@@ -634,11 +641,11 @@ export function runNodeTests(
   // a serial 30s suite must not serialize every other default-deadline file. The observed corpus
   // stays one c8 invocation; no file is omitted or repeated by this grouping.
   for (const group of [...groups.values()].sort(
-    (left, right) => left.timeoutMs - right.timeoutMs || Number(left.serial) - Number(right.serial)
+    (left, right) => left.timeoutMs - right.timeoutMs || right.concurrency - left.concurrency
   )) {
     const result = runNodeTestBatch(group.files, {
       ...options,
-      concurrency: group.serial ? 1 : options.concurrency,
+      concurrency: group.concurrency,
       timeoutMs: group.timeoutMs,
     });
     if (result.stats !== undefined) stats.push(result.stats);
@@ -842,6 +849,7 @@ function help(): string {
     '  File deadlines: default 30s; owned local Git/Swift suites 120s; offline package acceptance 360s.',
     '  GENNADY_TEST_FILE_TIMEOUT_MS=120000: temporary deadline floor (30000..600000 ms); never lowers owned budgets.',
     '  The override is reported and removed from child-test environments; concurrency and assertions are unchanged.',
+    '  Ordinary local files use up to four slots on 8+ CPUs. Heavy suites stay at two or fewer; exclusive suites use one.',
     '  Local black-box partitions build one fresh source-bound CLI; observed coverage and standalone suites keep source execution.',
     '  --help    Show this help.',
   ].join('\n');

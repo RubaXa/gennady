@@ -103,10 +103,10 @@ export default defineConfig({
                   ? 'chunks/update-check-worker.js'
                   : '[name].js',
         manualChunks(id) {
-          // Worker top-level execution must never be hoisted into the shared runtime chunk.
-          if (id.endsWith('/cli/cmd/_shared/update-check-worker.ts')) return undefined;
-          if (id.includes('shared/')) return 'shared';
-          if (id.includes('services/')) return 'services';
+          // Only the startup check needs a stable location next to update-check-worker.js.
+          // Grouping every */shared/ or */services/ file by path also matched _shared/,
+          // eagerly importing both product trees (and their cycle) even for --version.
+          if (id.endsWith('/cli/cmd/_shared/update-check.ts')) return 'update-check';
           return undefined;
         },
       },

@@ -20,7 +20,7 @@ import {
 } from 'node:fs';
 import { isBuiltin, createRequire } from 'node:module';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import ts from 'typescript';
 import { pathToFileURL } from 'node:url';
@@ -437,6 +437,27 @@ describe('declared local package exports (R3)', () => {
     const cleanupStart = performance.now();
     if (context.fixture) rmSync(context.fixture, { recursive: true, force: true });
     timing('cleanup', cleanupStart);
+  });
+
+  it('keeps installed CLI startup independent of commands and providers', () => {
+    const { installed, files } = context;
+    const imports = (path: string) => {
+      assert.ok(files.has(path), path);
+      const js = ts.createSourceFile(
+        path,
+        readFileSync(join(installed, path), 'utf8'),
+        ts.ScriptTarget.Latest
+      );
+      return js.statements.flatMap((statement) => {
+        if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
+        const name = statement.moduleSpecifier;
+        return name && ts.isStringLiteral(name) && !isBuiltin(name.text) ? [name.text] : [];
+      });
+    };
+    const eager = imports('dist/gennady.js');
+    assert.equal(eager.length, 1, 'only the update check is needed before dispatch');
+    assert.match(eager[0], /^\.\/chunks\/update-check-[\w-]+\.js$/);
+    assert.deepEqual(imports(posix.join('dist', eager[0])), []);
   });
 
   it('installed CLI launches the shipped update worker and writes its cache without network access', async () => {

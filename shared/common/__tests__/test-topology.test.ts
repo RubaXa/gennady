@@ -140,12 +140,16 @@ const CREDENTIAL_KEYS = [
 const NETWORK_MARKER = 'ERR_TEST_UNEXPECTED_NETWORK';
 const COVERAGE_CHILD_ENV_GUARD_MARKER = "process.env.NODE_V8_COVERAGE%20%3D%20''";
 const BOUNDED_OUTER_CONCURRENCY = `--test-concurrency=${Math.max(1, Math.min(4, availableParallelism()))}`;
-const LOCAL_PARTITION_CONCURRENCY = `--test-concurrency=${Math.max(1, Math.min(2, Math.floor(availableParallelism() / 2)))}`;
+const HEAVY_CONCURRENCY = `--test-concurrency=${Math.max(1, Math.min(2, Math.floor(availableParallelism() / 2)))}`;
+const LOCAL_PARTITION_CONCURRENCY =
+  availableParallelism() >= 8 ? '--test-concurrency=4' : HEAVY_CONCURRENCY;
 it('fits both pools to small CI runners and caps nested CLI fan-out', () => {
   assert.deepEqual(testWorkerBudget(1), { outer: 1, local: 1 });
   assert.deepEqual(testWorkerBudget(2), { outer: 2, local: 1 });
   assert.deepEqual(testWorkerBudget(4), { outer: 4, local: 2 });
-  assert.deepEqual(testWorkerBudget(64), { outer: 4, local: 2 });
+  assert.deepEqual(testWorkerBudget(7), { outer: 4, local: 2 });
+  assert.deepEqual(testWorkerBudget(8), { outer: 4, local: 4 });
+  assert.deepEqual(testWorkerBudget(64), { outer: 4, local: 4 });
 });
 const SERIAL_LOCAL_FILES = [
   'ai/flow-eval/__tests__/pilot-verify-probe.test.ts',
@@ -168,6 +172,13 @@ const OWNED_FILE_TIMEOUTS: Readonly<Record<string, string>> = {
   'plugins/swift/__tests__/swift-hardening.test.ts': '--test-timeout=120000',
   'shared/verify/execution/__tests__/workspace-guard.test.ts': '--test-timeout=120000',
 };
+
+function expectedLocalPool(args: string[]) {
+  if (args.some(needsExclusiveSlot)) return '--test-concurrency=1';
+  return args.some((file) => OWNED_FILE_TIMEOUTS[file])
+    ? HEAVY_CONCURRENCY
+    : LOCAL_PARTITION_CONCURRENCY;
+}
 
 type Layer = (typeof TEST_LAYERS)[number];
 type RunnerProbe = { args: string[]; env: NodeJS.ProcessEnv };
@@ -456,7 +467,8 @@ describe('test topology contract', () => {
         [...SERIAL_LOCAL_FILES].sort(),
         `${mode}: serial isolation must not change the ordinary local pool`
       );
-      const ordinary = spawns.find(({ args }) => args.includes(LOCAL_PARTITION_CONCURRENCY));
+      const ordinary = spawns.find(({ args }) => args.includes(TOPOLOGY_RUNNER_TEST));
+      assert.ok(ordinary?.args.includes(LOCAL_PARTITION_CONCURRENCY));
       assert.ok(ordinary, `${mode}: ordinary local pool respects CPU allocation`);
       assert.ok(ordinary.args.includes('--test-timeout=30000'));
     }
@@ -836,8 +848,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
           (arg) => arg.startsWith('data:text/javascript,') && arg.includes('NODE_V8_COVERAGE')
         )
       );
-      const serial = spawn.args.some(needsExclusiveSlot);
-      assert.ok(spawn.args.includes(serial ? '--test-concurrency=1' : LOCAL_PARTITION_CONCURRENCY));
+      assert.ok(spawn.args.includes(expectedLocalPool(spawn.args)));
     }
     assert.deepStrictEqual(
       coverageSpawns[1].args.filter((arg) => /\.test\.(?:ts|mjs)$/.test(arg)),
@@ -853,7 +864,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
         assert.ok(spawn.args.includes(timeout), `${file}: ${timeout}`);
         assert.ok(
           spawn.args.includes(
-            needsExclusiveSlot(file) ? '--test-concurrency=1' : LOCAL_PARTITION_CONCURRENCY
+            needsExclusiveSlot(file) ? '--test-concurrency=1' : HEAVY_CONCURRENCY
           ),
           `${file}: preserve exclusive install and CPU-bounded fixture pool`
         );
@@ -907,7 +918,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
     }
   });
 
-  it('deterministic bounds independent fixtures at two and serializes exclusive suites', () => {
+  it('deterministic bounds each local group by CPU and workload and serializes exclusive suites', () => {
     const spawns = probeSpawns('deterministic');
     assert.strictEqual(spawns.length, 5, 'four local groups + rest partition');
     for (const { args } of spawns) {
@@ -918,15 +929,11 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({ ordinary, owne
       );
     }
     for (const { args } of spawns.slice(0, 4)) {
-      const serial = args.some(needsExclusiveSlot);
+      const expected = expectedLocalPool(args);
+      assert.ok(args.includes(expected), `local partition: ${JSON.stringify(args)}`);
       assert.ok(
-        args.includes(serial ? '--test-concurrency=1' : LOCAL_PARTITION_CONCURRENCY),
-        `local partition: ${JSON.stringify(args)}`
-      );
-      assert.ok(
-        BOUNDED_OUTER_CONCURRENCY === '--test-concurrency=1' ||
-          !args.includes(BOUNDED_OUTER_CONCURRENCY),
-        'local partition must not carry unpartitioned concurrency'
+        expected === BOUNDED_OUTER_CONCURRENCY || !args.includes(BOUNDED_OUTER_CONCURRENCY),
+        'a smaller local pool must not inherit the outer concurrency'
       );
     }
     assert.ok(

@@ -17,6 +17,8 @@ infrastructure
 > D-001..D-005 и workflow ниже сохранены как provenance прежнего infra scope, но не являются
 > исполняемым acceptance current track.
 
+До выбора команды установленный CLI загружает только встроенные модули Node и проверку обновлений. Команды и провайдеры загружаются по необходимости. Модуль проверки и отдельный worker остаются соседями в dist/chunks. Это проверяется на установленном архиве.
+
 Пакетная структура и build/export остаются проверяемыми, однако все repository-owned registry
 publication entrypoints обязаны остановиться одним `UV27B_NPM_PUBLICATION_DENIED` до version write,
 build, npm whoami/view/publish, git commit/tag/push или registry access.
