@@ -214,10 +214,16 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     }
   };
   let additional: { plugin: 'anystack'; phase: string; also?: readonly string[] } | undefined;
+  const range = process.env.GENNADY_INTERNAL_HANDOFF_RANGE;
+  delete process.env.GENNADY_INTERNAL_HANDOFF_RANGE;
+  if (range !== undefined && (!repo || staged || request.phase !== 'ready'))
+    throw Error('Unexpected handoff range.');
+  const head = repo ? git(root, ['rev-parse', 'HEAD']).trim() : null;
   let committed: { parent: string; tree: string } | undefined;
+  let rangeBase: string | undefined;
   let scope: VerifyScope = { mode: 'all', files: [] };
   if (repo && ['code', 'unit', 'ready'].includes(request.phase)) {
-    const files = [
+    let files = [
       ...new Set(
         [
           ...git(root, ['diff', 'HEAD', '--no-renames', '--name-only', '-z', '--']).split('\0'),
@@ -225,40 +231,44 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         ].filter(Boolean)
       ),
     ].sort();
-    if (request.phase === 'ready') {
-      if (!files.length && !staged) {
-        const [parents, tree] = git(root, ['show', '-s', '--format=%P%n%T', 'HEAD'])
-          .trim()
-          .split('\n');
-        // A server may wrap one verified topic commit in a merge without changing
-        // its tree or base. Never infer equivalence from the result tree alone.
-        const [parent, topic, third] = parents?.split(' ') ?? [];
+    if (request.phase === 'ready' && head) {
+      if (range !== undefined) {
+        const [base, tip] = range.split('..');
         if (
+          !base ||
+          !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(base) ||
+          tip !== head ||
+          range !== base + '..' + head ||
+          base === head ||
+          files.length ||
+          git(root, ['merge-base', '--all', base, head]).trim() !== base
+        )
+          throw Error('Cannot verify handoff range.');
+        rangeBase = base;
+      }
+      if (!files.length) {
+        // Plan from repository evidence, including a metadata-only amend. A cache
+        // miss (or a failed earlier attempt) cannot subtract a required phase.
+        const [parents, tree] = git(root, ['show', '-s', '--format=%P%n%T', head])
+          .trimEnd()
+          .split('\n');
+        const [parent, topic, third] = parents?.split(' ') ?? [];
+        const direct =
           parent &&
           tree &&
           !third &&
           (!topic ||
-            git(root, ['show', '-s', '--format=%P%n%T', topic]).trim() === parent + '\n' + tree)
-        ) {
+            git(root, ['show', '-s', '--format=%P%n%T', topic]).trim() === parent + '\n' + tree);
+        if (direct && (!rangeBase || rangeBase === parent)) {
           committed = { parent, tree };
-          if (
-            [
-              'ready',
-              'ready-specs',
-              ...BUILTIN_STACK_PLUGINS.filter((plugin) => plugin.developmentScope).map(
-                (plugin) => 'ready-' + plugin.id
-              ),
-            ].some((name) => {
-              const ref = readCache(keyFor(name))?.stagedRef;
-              return ref?.parent === parent && ref.tree === tree;
-            })
-          )
-            files.push(
-              ...git(root, ['diff', '--no-renames', '--name-only', '-z', parent, 'HEAD', '--'])
-                .split('\0')
-                .filter(Boolean)
-            );
+          rangeBase = undefined;
         }
+        const from = rangeBase ?? committed?.parent;
+        if (from)
+          files = git(root, ['diff', '--no-renames', '--name-only', '-z', from, head, '--'])
+            .split('\0')
+            .filter(Boolean)
+            .sort();
       }
     }
     const selected = focusedPhase(root, files, request.phase);
@@ -357,6 +367,7 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
         JSON.stringify([
           root,
           head,
+          rangeBase,
           scope,
           ...(early ? [early.plan, early.readiness] : []),
           planning.plan,
@@ -380,31 +391,42 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
       environment: hash(JSON.stringify(env)),
       tools: hash(JSON.stringify([tools, toolPaths, process.version])),
     };
-    const identity = fingerprint(repo ? git(root, ['rev-parse', 'HEAD']) : null);
-    const previous = committed && fingerprint(committed.parent + '\n');
+    const revision = repo ? git(root, ['rev-parse', 'HEAD']).trim() : null;
+    if (revision !== head) throw Error('Revision changed during verification.');
+    const identity = fingerprint(revision);
+    const previous = committed && fingerprint(committed.parent);
     return { identity, paths, previous, parts };
   };
   const before = entry();
   // The hook checks the index against its parent. The new HEAD has a different id
   // even though it contains that exact tree. Retain the association on cache hits too.
   const stagedRef = () =>
-    staged && (request.phase === 'ready' || request.phase.startsWith('ready-'))
-      ? { parent: git(root, ['rev-parse', 'HEAD']).trim(), tree: git(root, ['write-tree']).trim() }
-      : undefined;
-  const save = () => {
+    committed ??
+    (staged && (request.phase === 'ready' || request.phase.startsWith('ready-'))
+      ? { parent: head, tree: git(root, ['write-tree']).trim() }
+      : undefined);
+  const last = readCache(key);
+  // Keep at most two other successful environments, without their path maps.
+  // A failed B must invalidate B only. Never reuse a result by environment alone.
+  const records = [last, ...(Array.isArray(last?.others) ? last.others : [])].filter(
+    (r) => r?.parts?.environment
+  );
+  const prior = records.find((r) => r.parts.environment === before.parts.environment);
+  const others = records
+    .filter((r) => r.parts.environment !== before.parts.environment)
+    .slice(0, 2)
+    .map(({ identity, previous, parts, stagedRef }) => ({ identity, previous, parts, stagedRef }));
+  const save = (record: object) => {
     const tmp = key + '.' + randomUUID();
     try {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(tmp, JSON.stringify({ ...before, stagedRef: stagedRef() }), {
+      fs.writeFileSync(tmp, JSON.stringify(record), {
         mode: 0o600,
         flag: 'wx',
       });
       fs.renameSync(tmp, key);
     } catch (error) {
-      console.error(
-        '[verify] Checks passed. Reuse unavailable:',
-        (error as NodeJS.ErrnoException).code
-      );
+      console.error('[verify] Reuse unavailable:', (error as NodeJS.ErrnoException).code);
       try {
         fs.rmSync(tmp, { force: true });
       } catch {
@@ -412,12 +434,18 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
       }
     }
   };
-  const prior = readCache(key);
+  const remember = () => save({ ...before, stagedRef: stagedRef(), others });
+  const revisionSensitive = [...planning.plan.steps, ...(early?.plan.steps ?? [])].some(
+    (step) =>
+      step.tags.includes('revision-sensitive') ||
+      path.basename(step.command?.argv[0] ?? '') === 'git'
+  );
   const justCommitted =
+    !revisionSensitive &&
     committed &&
     prior?.stagedRef?.parent === committed.parent &&
     prior.stagedRef.tree === committed.tree &&
-    prior.identity === before.previous;
+    (prior.identity === before.previous || prior.previous === before.previous);
   const reusable = Boolean(
     (prior?.identity === before.identity || justCommitted) && !signal.aborted
   );
@@ -451,25 +479,31 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     return result.exitCode;
   }
   if (reusable) {
-    if (staged) save();
+    if (staged) remember();
     console.log('[verify] No changes. Reused successful local verification. 0 checks started.');
     return 0;
   }
-  if (prior) fs.rmSync(key, { force: true });
-  const changed = Object.keys({ ...prior?.paths, ...before.paths }).filter(
-    (p) => before.paths[p] !== prior?.paths?.[p]
-  );
+  if (prior) {
+    fs.rmSync(key, { force: true });
+    if (others.length) save({ ...others[0], others: others.slice(1) });
+  }
+  const comparison = prior ?? last;
+  const changed = comparison?.paths
+    ? Object.keys({ ...comparison.paths, ...before.paths }).filter(
+        (p) => before.paths[p] !== comparison.paths[p]
+      )
+    : [];
   console.log(
     '[verify] ' +
-      (!prior
+      (!comparison
         ? 'Initial verification'
         : changed.length
           ? JSON.stringify(changed.slice(0, 12))
           : 'Changed: ' +
             (Object.entries(before.parts)
-              .filter(([k, value]) => prior.parts?.[k] !== value)
+              .filter(([k, value]) => comparison.parts?.[k] !== value)
               .map(([k]) => k)
-              .join(', ') || 'revision'))
+              .join(', ') || 'revision or integration base'))
   );
   if (early) {
     const result = await runVerifyCommand(
@@ -504,6 +538,6 @@ export async function incremental(request: VerifyInvocation, staged: boolean, si
     console.error('[verify] Inputs changed during verification. Verify the new inputs.');
     return 1;
   }
-  save();
+  remember();
   return 0;
 }

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliNodeArgs } from '../../../__tests__/tool-behavior/run-cli.ts';
-test('ready, normal commit and post-commit verification run a local check once and a changed input fails', (t) => {
+function fixture(t: import('node:test').TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ready ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const entry = cliNodeArgs([]);
@@ -77,6 +77,10 @@ verify:
     '#!/bin/sh\nexport GENNADY_INTERNAL_PRECOMMIT_INDEX=1\nexec "$NODE_BIN" ${LOADER:+--import "$LOADER"} "$CLI" verify --phase ready --incremental\n',
     { mode: 0o755 }
   );
+  return { root, write, git, verify, env, entry };
+}
+test('ready, normal commit and post-commit verification run a local check once and a changed input fails', (t) => {
+  const { root, write, git, verify } = fixture(t);
   write('good', 'ok');
   verify();
   git('add', '.');
@@ -111,5 +115,73 @@ verify:
   write('lib.rs', '// mixed');
   write('bad', 'invalid');
   assert.throws(verify);
+  assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'xxx');
+});
+
+test('handoff retries keep the full branch plan and metadata-only amend retains the proven candidate', (t) => {
+  const { root, write, git, verify, env, entry } = fixture(t);
+  mkdirSync(join(root, 'tray-app/Sources'), { recursive: true });
+  write('tray-app/Sources/Panel.swift', '// panel');
+  write('lib.rs', '// mixed');
+  write(
+    'swift.js',
+    "require('fs').appendFileSync('.git/swift','s');if(process.env.FAIL_PANEL)process.exit(1)"
+  );
+  const count = () => readFileSync(join(root, '.git/swift'), 'utf8');
+  const handoff = (fail: boolean) =>
+    execFileSync(process.execPath, [...entry, 'sdd-state', '--handoff', 'main'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: 'pipe',
+      env: fail ? { ...env, FAIL_PANEL: '1' } : env,
+    });
+  const blocked = () =>
+    assert.throws(
+      () => handoff(true),
+      (err: Error & { stdout: string; stderr: string; status: number }) => {
+        assert.equal(err.status, 1);
+        assert.doesNotMatch(err.stdout, /VERIFIED/);
+        assert.match(err.stderr, /ready-swift/);
+        return true;
+      }
+    );
+  git('add', '.');
+  verify();
+  git('commit', '-qm', 'mixed');
+  blocked();
+  blocked();
+  assert.equal(count(), 'sss');
+  git('commit', '--amend', '-qm', 'mixed with trailer');
+  assert.match(verify(), /0 checks started/);
+  assert.match(handoff(false), /VERIFIED/);
+  assert.equal(count(), 'sss');
+  assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'xxx');
+  write('lib.rs', '// later');
+  git('add', '.');
+  git('commit', '-qm', 'core only');
+  rmSync(join(root, '.git/gennady/development'), { recursive: true, force: true });
+  blocked();
+  assert.equal(count(), 'ssss');
+  assert.match(handoff(false), /VERIFIED/);
+  assert.equal(count(), 'sssss');
+  assert.match(handoff(false), /VERIFIED/);
+  assert.equal(count(), 'sssss');
+});
+
+test('a revision-sensitive check runs again on a new HEAD, then reuses that exact revision', (t) => {
+  const { root, write, git, verify } = fixture(t);
+  write(
+    'gennady.yaml',
+    readFileSync(join(root, 'gennady.yaml'), 'utf8').replace(
+      'tags: [commit]',
+      'tags: [commit, revision-sensitive]'
+    )
+  );
+  git('add', '.');
+  git('commit', '-qm', 'history gate');
+  assert.doesNotMatch(verify(), /0 checks started/);
+  assert.match(verify(), /0 checks started/);
+  git('commit', '--amend', '-qm', 'replacement');
+  assert.doesNotMatch(verify(), /0 checks started/);
   assert.equal(readFileSync(join(root, '.git/count'), 'utf8'), 'xxx');
 });

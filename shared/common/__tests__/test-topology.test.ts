@@ -311,8 +311,8 @@ process.stdout.write(${JSON.stringify(probeMarker)} + JSON.stringify(calls.map((
   return structuredClone(probes);
 }
 
-// Only simulated reporter failures share a process. Each case freshly imports the
-// actual runner and must independently set its exit status. Real exits and timeouts
+// Only simulated reporter failures share a process. Each mode discovers the real
+// checkout once. Each report runs the same command and must set its own exit status. Real exits and timeouts
 // are exercised in dedicated child processes below.
 type ProbeOutput = { status: number | null; stdout: string; stderr: string };
 const failureOutputs = new Map<string, ProbeOutput>();
@@ -359,6 +359,8 @@ const mode=${JSON.stringify(mode)};
 const cases=['assertion','cancelled','missing','incoherent','unaccounted-exit'].map(v=>[v,false]);
 if(mode==='unit')cases.push(['assertion',true],['cancelled',true]);
 const results=[];
+const {prepareTestCommand}=await import(${JSON.stringify(pathToFileURL(RUNNER).href)});
+const run=prepareTestCommand([mode]);
 for([kind,contradiction] of cases){
   call=0;
   process.exitCode=0;
@@ -367,7 +369,7 @@ for([kind,contradiction] of cases){
   process.stdout.write=value=>{out+=value;return true};
   process.stderr.write=value=>{err+=value;return true};
   try{
-    await import(${JSON.stringify(pathToFileURL(RUNNER).href)}+'?failure-proof-'+mode+'-'+kind+'-'+contradiction);
+    run();
     results.push([JSON.stringify([mode,kind,contradiction]),{status:process.exitCode,stdout:out,stderr:err}]);
   }finally{
     process.stdout.write=stdout;
@@ -382,6 +384,7 @@ stdout(JSON.stringify(results));
     { cwd: ROOT, encoding: 'utf8', timeout: 5_000 }
   );
   assert.equal(result.status, 1, result.stderr);
+  assert.ok(result.stdout, result.stderr);
   const cases = JSON.parse(result.stdout) as [string, ProbeOutput][];
   for (const [id, item] of cases) failureOutputs.set(id, item);
   const out = failureOutputs.get(key);

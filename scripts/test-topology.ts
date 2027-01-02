@@ -948,18 +948,29 @@ function runPartitions(partitions: TestPartition[], coverageMode: boolean): numb
   }
 }
 
-function main(argv: string[]): number {
+/**
+ * @purpose Discover and validate one checkout for a single command. Reporter contract
+ * probes can replay distinct child outcomes over this fixed test set. No test
+ * results or environments are shared. Each CLI invocation prepares its own set.
+ * @param argv Test runner arguments.
+ * @returns Command that publishes the actual exit code on every execution.
+ */
+export function prepareTestCommand(argv: string[]): () => void {
   const command = argv[0] ?? '--help';
   if (command === '--help' || command === '-h') {
     process.stdout.write(`${help()}\n`);
-    return 0;
+    return () => {
+      process.exitCode = 0;
+    };
   }
   let timeoutFloor: number;
   try {
     timeoutFloor = testFileTimeoutFloor();
   } catch (cause) {
     process.stderr.write(`[test-topology] ${String((cause as Error).message)}\n`);
-    return 2;
+    return () => {
+      process.exitCode = 2;
+    };
   }
   if (process.env[FILE_TIMEOUT_OVERRIDE_ENV] !== undefined)
     process.stdout.write(
@@ -970,6 +981,16 @@ function main(argv: string[]): number {
   // above) — a repo test file nobody classified or explicitly excluded must stop every mode, not just
   // `check`.
   const ownership = assertExhaustiveOwnership(topology);
+  return () => {
+    process.exitCode = runCommand(command, topology, ownership);
+  };
+}
+
+function runCommand(
+  command: string,
+  topology: TestTopology,
+  ownership: ReturnType<typeof assertExhaustiveOwnership>
+): number {
   if (command === 'check') {
     const partitions = coveragePartitions(topology);
     process.stdout.write(
@@ -1039,5 +1060,5 @@ function main(argv: string[]): number {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2));
+  prepareTestCommand(process.argv.slice(2))();
 }

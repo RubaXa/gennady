@@ -151,29 +151,23 @@ function collectSourceIssues(
  * @param [verify] Normal verification entry point, injectable for isolated tests.
  * @returns Exact revision and the next operator-visible action.
  */
-export function handoff(
-  root: string,
-  base: string,
-  verify = () =>
-    execFileSync(
-      process.execPath,
-      [process.argv[1]!, 'verify', '--phase', 'ready', '--incremental'],
-      { cwd: root, stdio: ['ignore', 2, 2] }
-    )
-) {
+export function handoff(root: string, base: string, verify?: () => unknown) {
   const git = repository(root);
   if (!bases.includes(base)) throw new Error('Use the integration main or master ref.');
   const branch = git('branch', '--show-current');
   if (!branch || ['main', 'master'].includes(branch))
     throw new Error('Use a dedicated feature branch.');
   const head = git('rev-parse', 'HEAD');
-  const ancestor = git('merge-base', head, base);
+  const integration = git('rev-parse', '--verify', base + '^{commit}');
+  const ancestor = git('merge-base', '--all', head, integration);
+  if (!ancestor || ancestor.includes('\n')) throw Error('Expected a single integration ancestor.');
   if (ancestor === head) throw new Error('No feature commit to present.');
   const clean = () => {
     if (
       git('status', '--porcelain') ||
       git('rev-parse', 'HEAD') !== head ||
-      git('branch', '--show-current') !== branch
+      git('branch', '--show-current') !== branch ||
+      git('rev-parse', '--verify', base + '^{commit}') !== integration
     )
       throw new Error('Feature revision changed or uncommitted work remains.');
   };
@@ -198,7 +192,22 @@ export function handoff(
     );
   const issues = collectSourceIssues(root, ancestor, head);
   if (issues.length) throw new Error(issues.join('\n'));
-  verify();
+  if (verify) verify();
+  else {
+    const entry = process.argv[1]!;
+    // Source CLI runs with the TypeScript loader. Never forward test/debug flags.
+    const at = entry.endsWith('.ts') ? process.execArgv.indexOf('--import') : -1;
+    const loader = at < 0 ? [] : process.execArgv.slice(at, at + 2);
+    execFileSync(
+      process.execPath,
+      [...loader, entry, 'verify', '--phase', 'ready', '--incremental'],
+      {
+        cwd: root,
+        stdio: ['ignore', 2, 2],
+        env: { ...process.env, GENNADY_INTERNAL_HANDOFF_RANGE: ancestor + '..' + head },
+      }
+    );
+  }
   clean();
   return {
     status: 'VERIFIED',

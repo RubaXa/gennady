@@ -106,6 +106,7 @@
     "lint": "npm run format && npm run type-check && npm run lint:contracts",
     "lint:fix": "tsx cli/gennady.ts lint --autofix",
     "check": "tsx cli/gennady.ts verify --phase full",
+    "check:local": "npm run check -- --incremental",
     "gate:sdd-check-baseline": "node --import tsx ai/flow-eval/scripts/sdd-check-zero-new-error.ts --baseline ai/flow-eval/.baseline/sdd-check-9af9b627.json",
     "audit:release-boundary": "node --import tsx --test scripts/__tests__/release-boundary.test.ts scripts/__tests__/publish-contract.test.ts",
     "audit:e18": "node --import tsx --test scripts/__tests__/e18-exact-evidence.test.ts",

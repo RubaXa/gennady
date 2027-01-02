@@ -414,9 +414,20 @@ function gitText(root: string, args: readonly string[], allowFailure = false): s
   return typeof output === 'string' ? output.trim() : null;
 }
 
-function gitObject(root: string, revision: string): string | null {
-  const value = gitText(root, ['rev-parse', '--verify', `${revision}^{commit}`], true);
-  return value !== null && FULL_SHA.test(value) ? value : null;
+// Resolve related commits together in one Git process. A missing or ambiguous
+// result still needs individual --verify diagnostics. Never cache across observations.
+function gitObjects(root: string, ...refs: string[]): (string | null)[] {
+  const revisions = refs.map((ref) => ref + '^{commit}');
+  const lines = gitText(
+    root,
+    ['rev-parse', '--revs-only', '--end-of-options', ...revisions],
+    true
+  )?.split('\n');
+  if (lines?.length === refs.length && lines.every((value) => FULL_SHA.test(value))) return lines;
+  return revisions.map((revision) => {
+    const value = gitText(root, ['rev-parse', '--verify', '--end-of-options', revision], true);
+    return value !== null && FULL_SHA.test(value) ? value : null;
+  });
 }
 
 function defaultRemoteRef(root: string, trackingRef: string): string | null {
@@ -466,7 +477,7 @@ function diffManifest(
   headSha: string | null
 ): DiffEntry[] {
   if (mainBaseSha === null || headSha === null) return [];
-  if (gitObject(root, mainBaseSha) === null || gitObject(root, headSha) === null) return [];
+  if (gitObjects(root, mainBaseSha, headSha).includes(null)) return [];
   const output = git(
     root,
     ['diff-tree', '-r', '--raw', '-z', '--no-renames', mainBaseSha, headSha],
@@ -968,9 +979,12 @@ function inspect(
     ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
     true
   );
-  const headSha = gitObject(root, 'HEAD');
-  const upstreamSha = gitObject(root, policy.releaseUpstream);
-  const mainBaseSha = gitObject(root, policy.mainRef);
+  const [headSha = null, upstreamSha = null, mainBaseSha = null] = gitObjects(
+    root,
+    'HEAD',
+    policy.releaseUpstream,
+    policy.mainRef
+  );
   const resolveRemoteRef = ports.resolveRemoteRef ?? defaultRemoteRef;
   const releaseRemoteSha = resolveRemoteRef(root, policy.releaseUpstream);
   const mainRemoteSha = resolveRemoteRef(root, policy.mainRef);

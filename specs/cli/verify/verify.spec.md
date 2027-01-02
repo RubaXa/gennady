@@ -14,6 +14,8 @@ CLI-VERIFY
 
 Projects can tag expensive local observations `verify-last` in ready plans. Prefer other runnable steps, including newly released dependencies, then break ties by qualified id. Never change dependency closure, mixed-effect order, remote execution or ordinary phase order. Optional delivery.buildResources.temporaryBytes adds transient disk headroom to the reserve globally or by selected phase. Check the maximum applicable estimate before acquiring the build workload and report the deficit. Nested invocations keep their own phase budget.
 
+Choose ready checks from Git before reading local success records. A clean single commit or a metadata-only amend uses its parent diff. A clean handoff always uses the complete integration range, including earlier commits. A unique parent and exact tree may link a verified index, a message-only replacement and a single-topic merge wrapper only when every input, tool, environment and planned check matches. A direct Git step or a step tagged `revision-sensitive` requires the exact HEAD. Use this tag on scripts inspecting commit metadata. Keep up to three environment results per phase. Invalidate the matching result before a failed retry can be reused. Never infer user acceptance from a technical check.
+
 For incremental ready checks in Git, the selected phase may declare a local observe-only companion phase with suffix `-preflight`. Include it in the plan and cache identity. A failed companion blocks all subsequent build steps. On macOS and Linux with system Perl, recovery serializes claim publication on the worktree Git directory. Contention leaves the checkpoint intact.
 
 > **Target/cutover contract (ACK U0, 2026-09-24):** this section and VERIFY-DL-5..10 are the
